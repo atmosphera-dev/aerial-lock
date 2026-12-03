@@ -37,18 +37,53 @@ signals:
     void jobChanged(const QString &id);
     void contentChanged();
 private:
+    struct ManagedCapBlocker {
+        Representation rep;
+        QString victim;
+    };
+    struct FitAssessment {
+        QList<ManagedCapBlocker> managedCap;
+        quint64 diskNeeded = 0;
+        bool storageError = false;
+        bool fits(CacheStore &cache, const Representation &rep, const QString &victim);
+    };
+    struct CapacityDeferral {
+        QString reason;
+        QJsonObject settings, rotation;
+        QJsonArray entries;
+        QList<ManagedCapBlocker> managedCap;
+        quint64 nonManifestBytes = 0, manifestBytes = 0, partial = 0, diskNeeded = 0;
+        qint64 wake = 0, lastRotation = 0;
+        QHash<QString, bool> eligibility;
+        bool reader = false;
+    };
     QString submit(const QString &kind, const QStringList &sources, int limit = 0, bool dryRun = false);
     QString automaticReason() const;
     void schedule();
     void armCheck();
     void pump();
     void nextManifest();
+    void admitAutomatic();
+    void rememberCapacity(const QString &reason, bool reader = false, quint64 diskNeeded = 0,
+        const QList<ManagedCapBlocker> &managedCap = {});
+    bool capacityUnchanged() const;
+    void checkManifestSpace(const CacheUsage &usage, quint64 maximum);
+    qint64 manifestDeadline() const;
+    qint64 rotationDeadline() const;
+    bool observationAllowed() const;
+    void retireObservation();
+    void observeManifests();
+    void nextObservation();
+    void finishObservation(const QJsonObject &source, const QString &key, const QList<Representation> &before);
+    bool flushObservationCheck();
     bool reconcile();
     void sizeCandidates();
     void nextTransfer();
     void startTransfer(const Representation &rep);
+    bool finishAutomaticCapacityFailure(const Representation &rep);
     void plan();
-    void finish(const QString &error = {});
+    void finish(const QString &error = {}, bool reader = false, quint64 diskNeeded = 0,
+        const QList<ManagedCapBlocker> &managedCap = {});
     void save(std::function<void()> continuation);
     void retryPersistence();
     void invalidate();
@@ -70,18 +105,25 @@ private:
     QTimer timer, persistenceTimer;
     std::function<void()> afterPersistence;
     QPointer<ManifestStore> manifest;
+    QPointer<ManifestStore> observation;
     QPointer<RepresentationSizer> sizer;
     QPointer<Transfer> transfer;
     QStringList pending, topics;
     QString active, phase = "idle", reason, policyReason;
     QJsonObject current;
     QList<QJsonObject> sources;
+    QList<QJsonObject> observationSources;
     QList<Representation> catalogue;
     QSet<QString> attempted;
     QMap<QString, int> available;
     qsizetype sourceIndex = 0;
     qint64 next = 0;
     quint64 decision = 0;
+    std::optional<CapacityDeferral> capacity;
+    std::optional<QJsonObject> cachedWakeSettings;
+    QJsonObject observationSettings;
+    QString observationError;
+    bool observationCheckPending = false, observationAttempted = false, useCachedManifest = false;
     bool running = false, scheduled = false, invalidated = false;
 };
 }

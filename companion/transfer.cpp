@@ -161,7 +161,7 @@ QString Transfer::headers(const HttpResult &response)
         validator = newValidator;
     }
     effectiveUrl = response.url;
-    if (!persist()) return "CacheFull";
+    if (!persist()) return failure;
     if (expected >= 0 && !cache.reserve(expected - offset)) return "CacheFull";
     emit progress();
     return {};
@@ -180,18 +180,21 @@ QString Transfer::chunk(const QByteArray &bytes)
     // and metadata flushes. Errors/cancellation and successful termination also
     // persist, so restart loses at most the uncheckpointed received tail.
     if ((offset - checkpointOffset >= 8 * 1024 * 1024 || checkpointClock() - checkpointTime >= 2000)
-        && !persist()) return "CacheFull";
+        && !persist()) return failure;
     emit progress();
     return {};
 }
 
 bool Transfer::persist()
 {
-    if (file < 0) return false;
-    if (fsync(file)) return false;
+    if (file < 0 || fsync(file)) { failure = "StorageError"; return false; }
+    WriteFit writeFailure = WriteFit::StorageError;
     if (!cache.writeMetadata("partials/" + rep.key + ".json", {{"version", 1}, {"key", rep.key},
         {"url", rep.url.toString(QUrl::FullyEncoded)}, {"effectiveUrl", effectiveUrl.toString(QUrl::FullyEncoded)}, {"validator", QString::fromLatin1(validator)},
-        {"received", offset}, {"total", expected}})) return false;
+        {"received", offset}, {"total", expected}}, &writeFailure)) {
+        failure = writeFailure == WriteFit::StorageError ? "StorageError" : "CacheFull";
+        return false;
+    }
     checkpointOffset = offset; checkpointTime = checkpointClock();
     return true;
 }

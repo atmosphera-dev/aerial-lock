@@ -165,6 +165,7 @@ bool CacheStore::Ledger::set(const QString &relative, const struct stat *st)
     const quint64 size = st ? st->st_size : 0;
     bytes = bytes - old + size;
     if (relative.startsWith("partials/")) partial = partial - old + size;
+    if (relative.startsWith("manifests/")) manifests = manifests - old + size;
     if (st) {
         files.insert(relative, *st);
         if (generationPath(relative)) generations.insert(relative);
@@ -328,16 +329,29 @@ bool CacheStore::updateFile(const QString &relative)
     return false;
 }
 
-bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap)
+bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap, WriteFit *failure, quint64 *diskNeeded)
 {
+    if (failure) *failure = WriteFit::StorageError;
     if (!checkFile(relative)) return false;
     if (!recovering) {
         const auto available = directory.available();
         if (bypassCap) {
             if (available < freeReserve || quint64(bytes.size()) > available - freeReserve) return false;
-        } else if (writeFit(bytes.size(), false, usage(), available) != WriteFit::Fits) return false;
+        } else {
+            const auto fit = writeFit(bytes.size(), false, usage(), available);
+            if (fit != WriteFit::Fits) {
+                if (failure) *failure = fit;
+                if (fit == WriteFit::DiskPressure && diskNeeded)
+                    *diskNeeded = freeReserve + std::min<quint64>(bytes.size(), std::numeric_limits<quint64>::max() - freeReserve);
+                return false;
+            }
+        }
     }
-    if (directory.replace(relative, bytes)) return updateFile(relative);
+    if (directory.replace(relative, bytes)) {
+        const bool updated = updateFile(relative);
+        if (updated && failure) *failure = WriteFit::Fits;
+        return updated;
+    }
     if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) { invalidateUsage(); owned = false; }
     return false;
 }
@@ -406,7 +420,7 @@ bool CacheStore::recoverTransaction()
 
 CacheUsage CacheStore::usage() const
 {
-    return {ledger.bytes, ledger.partial, remaining, owned && usageKnown};
+    return {ledger.bytes, ledger.partial, remaining, owned && usageKnown, ledger.manifests};
 }
 
 WriteFit CacheStore::writeFit(quint64 bytes, bool useReservation)
@@ -433,28 +447,54 @@ bool CacheStore::reserve(quint64 bytes)
     return true;
 }
 
-bool CacheStore::canAcquire(const Representation &rep, const QString &evict)
+std::optional<bool> CacheStore::playbackBlocked() const
+{
+    const int lock = directory.open("playback.lock", O_RDWR);
+    if (lock < 0) return std::nullopt;
+    const bool exclusive = flock(lock, LOCK_EX | LOCK_NB) == 0;
+    const int error = errno;
+    close(lock);
+    if (exclusive) return false;
+    if (error == EWOULDBLOCK) return true;
+    return std::nullopt;
+}
+
+WriteFit CacheStore::acquisitionFit(const Representation &rep, const QString &evict, quint64 *diskNeeded)
 {
     // Unknown-length downloads can use ordinary streamed enforcement, but are
     // not evidence that deleting a verified clip will make a replacement fit.
-    if (!checkChanges()) return false;
-    if (containsReceipt(rep.key) && !contains(rep.key)) return false;
-    if (rep.bytes < 0) return evict.isEmpty() && canWrite(1);
+    if (!checkChanges()) return WriteFit::StorageError;
+    if (containsReceipt(rep.key) && !contains(rep.key)) return WriteFit::StorageError;
     auto used = usage();
     auto available = directory.available();
+    const auto initialAvailable = available;
+    const auto fit = [&](quint64 bytes) {
+        const auto result = writeFit(bytes, false, used, available);
+        if (result == WriteFit::DiskPressure && diskNeeded) {
+            const auto missing = freeReserve - std::min(available, freeReserve);
+            const auto headroom = available - std::min(available, freeReserve);
+            const auto maximum = std::numeric_limits<quint64>::max();
+            const auto deficit = bytes - std::min(bytes, headroom);
+            const auto base = initialAvailable + std::min(maximum - initialAvailable, missing);
+            *diskNeeded = base + std::min(maximum - base, deficit);
+        }
+        return result;
+    };
+    if (rep.bytes < 0) return evict.isEmpty() ? fit(1) : WriteFit::ManagedCap;
     auto inventory = completed;
     if (!evict.isEmpty()) {
-        if (!owned || !used.safe || !pending.isEmpty() || rep.key == evict) return false;
+        if (!owned || !used.safe || !pending.isEmpty()) return WriteFit::StorageError;
+        if (rep.key == evict) return WriteFit::ManagedCap;
         const auto victim = entryOffset(inventory, evict);
-        if (victim < 0) return false;
+        if (victim < 0) return WriteFit::ManagedCap;
         const auto entry = inventory[victim].toObject();
         const auto usable = [this](const QJsonValue &value) {
             return !playbackSources || playbackSources->contains(value.toObject().value("sourceId").toString());
         };
-        if (!contains(evict)) return false;
-        if (usable(entry) && std::count_if(verified.begin(), verified.end(), usable) <= 1) return false;
+        if (!contains(evict)) return WriteFit::StorageError;
+        if (usable(entry) && std::count_if(verified.begin(), verified.end(), usable) <= 1) return WriteFit::ManagedCap;
         struct stat file{};
-        if (!directory.identity(entry.value("path").toString(), file) || !matches(file, entry)) return false;
+        if (!directory.identity(entry.value("path").toString(), file) || !matches(file, entry)) return WriteFit::StorageError;
         quint64 removed = file.st_size;
         inventory.removeAt(victim);
         // prune replaces the commit/pointer, creates one generation and removes
@@ -467,11 +507,14 @@ bool CacheStore::canAcquire(const Representation &rep, const QString &evict)
         const auto hash = contentDigest(bytes);
         const quint64 added = bytes.size() + encoded({{"version", 1}, {"generation", hash}, {"index", index}}).size()
             + encoded({{"version", 1}, {"generation", hash}}).size();
-        if (removed > used.bytes || added > std::numeric_limits<quint64>::max() - (used.bytes - removed)) return false;
+        if (removed > used.bytes || added > std::numeric_limits<quint64>::max() - (used.bytes - removed)) return WriteFit::StorageError;
         used.bytes = used.bytes - removed + added;
         // Disk-free projection never wraps, even on a saturated filesystem API.
         available = available > std::numeric_limits<quint64>::max() - removed ? std::numeric_limits<quint64>::max() : available + removed;
-        if (available < added) return false;
+        if (available < added) {
+            if (diskNeeded) *diskNeeded = initialAvailable + (added - available);
+            return WriteFit::DiskPressure;
+        }
         available -= added;
     }
     struct stat partial{};
@@ -491,22 +534,23 @@ bool CacheStore::canAcquire(const Representation &rep, const QString &evict)
     inventory.append(entry);
     const QJsonObject index{{"version", 1}, {"entries", inventory}};
     const auto bytes = encoded(index);
-    if (bytes.size() > 8 * 1024 * 1024) return false;
+    if (bytes.size() > 8 * 1024 * 1024) return WriteFit::StorageError;
     const auto hash = contentDigest(bytes);
     const quint64 overhead = encoded({{"version", 1}, {"operation", "publish"}, {"entry", entry}}).size()
         + bytes.size() + encoded({{"version", 1}, {"generation", hash}, {"index", index}}).size()
         + encoded({{"version", 1}, {"generation", hash}}).size()
         + 2 * (2 * rep.url.toEncoded().size() + 2048);
     const auto remainingBytes = quint64(rep.bytes) - std::min(quint64(rep.bytes), received);
-    return remainingBytes <= std::numeric_limits<quint64>::max() - overhead
-        && writeFit(remainingBytes + overhead, false, used, available) == WriteFit::Fits;
+    if (remainingBytes > std::numeric_limits<quint64>::max() - overhead) return WriteFit::ManagedCap;
+    return fit(remainingBytes + overhead);
 }
 
-bool CacheStore::writeMetadata(const QString &relative, const QJsonObject &object)
+bool CacheStore::writeMetadata(const QString &relative, const QJsonObject &object, WriteFit *failure, quint64 *diskNeeded)
 {
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     // Count the old and replacement bytes while atomic replacement is staged.
-    return bytes.size() <= SourceResolver::maximumManifest && replaceFile(relative, bytes);
+    if (bytes.size() > SourceResolver::maximumManifest) { if (failure) *failure = WriteFit::StorageError; return false; }
+    return replaceFile(relative, bytes, false, failure, diskNeeded);
 }
 
 QJsonObject CacheStore::metadata(const QString &relative) const

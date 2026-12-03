@@ -34,6 +34,7 @@ public:
     QJsonObject jobs() const { return document.value("jobs").toObject(); }
     bool saveJob(const QString &key, const QJsonObject &job);
     qint64 lastCheck() const { return document.value("lastCheck").toInteger(); }
+    bool checkedManifests();
     QJsonObject rotation() const { return document.value("rotation").toObject(); }
     bool beginRotation(const QString &victim, const QString &replacement);
     bool finishRotation();

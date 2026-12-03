@@ -14,6 +14,8 @@ public:
     void cancel();
     QList<Representation> result() const { return items; }
     QString error() const { return failure; }
+    WriteFit writeFailure() const { return fit; }
+    quint64 diskNeeded() const { return needed; }
     HttpResult response() const { return lastResponse; }
     QString path(const QJsonObject &source) const;
 signals:
@@ -29,6 +31,8 @@ private:
     QList<Representation> items;
     QString failure;
     HttpResult lastResponse;
+    WriteFit fit = WriteFit::Fits;
+    quint64 needed = 0;
     int links = 0;
     bool retried304 = false;
 };

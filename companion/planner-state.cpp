@@ -147,6 +147,12 @@ bool PlannerState::reconcile(const QSet<QString> &catalogue, const QSet<QString>
     return next == document ? ready : save(next);
 }
 
+bool PlannerState::checkedManifests()
+{
+    if (clock() <= lastCheck()) return ready;
+    auto next = document; next["lastCheck"] = clock(); return save(next);
+}
+
 bool PlannerState::saveJob(const QString &key, const QJsonObject &job)
 {
     if (!contentKey(key)) return false;

@@ -2264,6 +2264,7 @@ private slots:
             QCOMPARE(cache.usage().reserved, quint64(0));
             server.modes["/first.mp4"] = "full"; queue->setPolicyReason({});
             QTRY_VERIFY_WITH_TIMEOUT(cache.contains(first) && state.rotation().isEmpty(), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(ended(*queue, automatic), 10000);
         } else {
             QTRY_VERIFY_WITH_TIMEOUT(ended(*queue, automatic), 15000);
             if (exit == "transient") {
@@ -2364,6 +2365,310 @@ private slots:
         }
         QCOMPARE(cache.usage().reserved, quint64(0));
     }
+    void queueCapacityDeferralAndManifestWake()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "too-large"});
+        server.bodies["/too-large.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [&now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheFull");
+        QCOMPARE(queue.status(), "deferred"); QCOMPARE(cache.entries().size(), 1); QCOMPARE(jobs.size(), 1);
+        const auto first = jobs.first().first().toString();
+        QCOMPARE(queue.job(first).value("state"), "deferred"); QCOMPARE(queue.job(first).value("downloaded"), 1);
+        const auto full = server.requests.size();
+        for (int i = 0; i < 20; ++i) { ++now; queue.ensure({QString::number(i)}); queue.evaluate(); }
+        queue.setPolicyReason("Metered"); QCOMPARE(queue.deferReason(), "Metered");
+        queue.setPolicyReason({}); QCOMPARE(queue.deferReason(), "CacheFull");
+        QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), full);
+
+        server.modes["/fixture.json"] = "conditional";
+        now = 103600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QCOMPARE(server.requests.size(), full + 1); QVERIFY(server.requests.last().contains("If-None-Match:"));
+        QCOMPARE(jobs.size(), 1); QCOMPARE(queue.deferReason(), "CacheFull");
+        server.modes["/fixture.json"] = "full";
+        now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QCOMPARE(server.requests.size(), full + 2); QCOMPARE(jobs.size(), 1);
+
+        const auto manual = queue.acquire({}, 1);
+        QTRY_VERIFY(ended(queue, manual)); QCOMPARE(queue.job(manual).value("state"), "succeeded");
+        QCOMPARE(jobs.size(), 2); QCOMPARE(cache.entries().size(), 1);
+
+        server.bodies["/fixture.json"] = manifest({"one", "two", "too-large"});
+        now += 3600; queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 2); QTRY_COMPARE(queue.deferReason(), "CacheFull");
+        QCOMPARE(jobs.size(), 3);
+        int newGets = 0, manifestGets = 0;
+        for (const auto &request : server.requests) {
+            if (request.startsWith("GET /two.mp4 ")) ++newGets;
+            if (request.startsWith("GET /fixture.json ")) ++manifestGets;
+            QVERIFY(!request.startsWith("GET /too-large.mp4 "));
+        }
+        QCOMPARE(newGets, 1); QCOMPARE(manifestGets, 5);
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 1000000}}}}).ok());
+        QTRY_COMPARE(cache.entries().size(), 3); QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 4);
+        qInfo() << "CAPACITY_WAKES" << "firstRequests" << full << "quietChecks" << 2
+                << "jobsAfterManualCatalogueAndCap" << jobs.size();
+    }
+
+    void queueRetiresManifestObservation_data()
+    {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("metered") << QString("policy");
+        QTest::newRow("stale-source") << QString("source");
+        QTest::newRow("still-eligible") << QString("language");
+    }
+
+    void queueRetiresManifestObservation()
+    {
+        QFETCH(QString, change);
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "too-large"});
+        server.bodies["/too-large.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [&] { return now; });
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheFull");
+        const auto before = server.requests.size();
+        const auto lastCheck = state.lastCheck();
+        server.modes["/fixture.json"] = "controlled";
+        now += 3600; queue.evaluate(); QTRY_VERIFY(server.controlled);
+        const auto manual = queue.prune(true); QVERIFY(!manual.isEmpty());
+        if (change == "policy") {
+            queue.setPolicyReason("Metered");
+            QCOMPARE(queue.deferReason(), "Metered");
+        } else if (change == "source") {
+            QVERIFY(config.update(config.document().revision, {{"sources", QJsonArray{}}}).ok());
+        } else {
+            QVERIFY(config.update(config.document().revision, {{"language", "fr"}}).ok());
+            QCoreApplication::processEvents();
+            QVERIFY(server.controlled); QVERIFY(!ended(queue, manual));
+            server.controlled->write(server.bodies["/fixture.json"]);
+            server.controlled->disconnectFromHost();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(ended(queue, manual), 3000);
+        QCOMPARE(queue.job(manual).value("state"), "succeeded");
+        QTRY_VERIFY(!server.controlled);
+        QCOMPARE(state.lastCheck(), change == "language" ? now : lastCheck);
+        QCOMPARE(server.requests.size(), before + 1);
+    }
+
+    void queueManifestShrinkReopensCapacity()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/two.mp4"] = media + QByteArray(100000, 'x');
+        const auto assets = QJsonDocument::fromJson(manifest({"one", "two"})).object().value("assets").toArray();
+        const auto padded = [assets](qsizetype padding) {
+            auto entries = assets;
+            if (padding > 0) entries.append(QJsonObject{{"id", "excluded"}, {"url-4K-SDR", "excluded.mp4"},
+                {"pointsOfInterest", QJsonObject{{"0", QString(padding, 'x')}}}});
+            return QJsonDocument(QJsonObject{{"assets", entries}}).toJson();
+        };
+        server.bodies["/fixture.json"] = padded(55000);
+        const auto fixture = source(server);
+        const auto paths = queueConfig(directory.path(), {fixture}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 150000}}},
+            {"acquisition", QJsonObject{{"automatic", QJsonObject{{"allowedResolutions", QJsonArray{1080}}}}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [&] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheFull");
+        QCOMPARE(cache.entries().size(), 1); QCOMPARE(jobs.size(), 1);
+        ManifestStore stored(cache, network, {});
+        const auto storedItems = stored.cached(fixture);
+        QCOMPARE(storedItems.size(), 3);
+        auto candidate = storedItems[1]; QCOMPARE(candidate.assetId, "two");
+        candidate.bytes = server.bodies["/two.mp4"].size();
+        QCOMPARE(cache.acquisitionFit(candidate), WriteFit::ManagedCap);
+        const auto before = server.requests.size();
+        const auto initialManifestBytes = cache.usage().manifestBytes;
+
+        server.bodies["/fixture.json"] = padded(54800);
+        now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QCOMPARE(cache.usage().manifestBytes, initialManifestBytes - 200);
+        QCOMPARE(cache.acquisitionFit(candidate), WriteFit::ManagedCap);
+        QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), before + 1);
+        QCOMPARE(queue.deferReason(), "CacheFull");
+
+        server.bodies["/fixture.json"] = padded(0);
+        now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QTRY_COMPARE_WITH_TIMEOUT(cache.entries().size(), 2, 3000);
+        QCOMPARE(jobs.size(), 2);
+        QCOMPARE(server.requests.size(), before + 4); // Two observations, then HEAD and GET for two.
+        QCOMPARE(server.requests[before + 2].split(' ').value(1), "/two.mp4");
+        QCOMPARE(server.requests[before + 3].split(' ').value(1), "/two.mp4");
+    }
+
+    void queueCatalogueWakeSurvivesCheckTimeFailure()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "too-large"});
+        server.bodies["/too-large.mp4"] = media + QByteArray(300000, 'x');
+        const auto fixture = source(server);
+        const auto paths = queueConfig(directory.path(), {fixture}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [&] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheFull");
+        const auto lastCheck = state.lastCheck();
+        const auto requests = server.requests.size();
+        server.bodies["/fixture.json"] = manifest({"one", "two", "too-large"});
+        bool failed = false;
+        {
+            SyncFault fault([&](int fd) {
+                if (!QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)).startsWith(paths.state + "/.write-"))
+                    return false;
+                failed = true; return true;
+            });
+            now += 3600; queue.evaluate(); QTRY_COMPARE(queue.deferReason(), "StorageError");
+            QCOMPARE(queue.status(), "error"); QVERIFY(failed); QCOMPARE(state.lastCheck(), lastCheck);
+            ManifestStore stored(cache, network, {});
+            QCOMPARE(stored.cached(fixture).size(), 3); // The catalogue has already committed.
+            queue.ensure(); queue.evaluate();
+            QCOMPARE(queue.deferReason(), "StorageError"); QCOMPARE(jobs.size(), 1);
+            QCOMPARE(server.requests.size(), requests + 1);
+        }
+        ++now; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QTRY_COMPARE_WITH_TIMEOUT(cache.entries().size(), 2, 3000);
+        QCOMPARE(jobs.size(), 2);
+        QCOMPARE(std::count_if(server.requests.cbegin() + requests, server.requests.cend(), [](const QByteArray &request) {
+            return request.startsWith("GET /fixture.json ");
+        }), 1);
+    }
+
+    void queueRetriesStorageFailureWithCapacity_data()
+    {
+        QTest::addColumn<bool>("checkpoint");
+        QTest::newRow("partial-checkpoint") << true;
+        QTest::newRow("publication") << false;
+    }
+
+    void queueRetriesStorageFailureWithCapacity()
+    {
+        QFETCH(bool, checkpoint);
+        QTemporaryDir directory; HttpFixture server;
+        server.media = checkpoint ? media + QByteArray(9 * 1024 * 1024, '\0') : media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto fixture = source(server);
+        const auto paths = queueConfig(directory.path(), {fixture}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 16 * 1024 * 1024}}}}).ok());
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&] { return now; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [&] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        bool failed = false, received = false;
+        connect(&queue, &TransferQueue::jobChanged, this, [&](const QString &id) {
+            received |= queue.job(id).value("received").toInteger() == server.media.size();
+        });
+        SyncFault fault([&](int fd) {
+            if (failed) return false;
+            const auto path = QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd));
+            struct stat st{};
+            failed = checkpoint ? path.startsWith(paths.cache + "/partials/") && path.endsWith(".part") && !fstat(fd, &st)
+                && st.st_size >= 8 * 1024 * 1024 && st.st_size < server.media.size()
+                : received && path.startsWith(paths.cache + "/.write-");
+            return failed;
+        });
+        queue.start(); QCOMPARE(jobs.size(), 1);
+        const auto job = jobs.first().first().toString();
+        QTRY_VERIFY(ended(queue, job)); QVERIFY(failed); QVERIFY(cache.entries().isEmpty());
+        ManifestStore stored(cache, network, {});
+        const auto items = stored.cached(fixture); QCOMPARE(items.size(), 1);
+        auto candidate = items.first(); candidate.bytes = server.media.size();
+        QCOMPARE(cache.acquisitionFit(candidate), WriteFit::Fits);
+        QCOMPARE(queue.job(job).value("sourceResults").toObject().value("fixture").toObject().value("code"), "StorageError");
+        QCOMPARE(state.nextAttempt(candidate.key), now + 30);
+        QCOMPARE(queue.nextCheck(), now + 30);
+        const auto requests = server.requests.size();
+        now += 30; queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 1);
+        QCOMPARE(jobs.size(), 2);
+        QCOMPARE(std::count_if(server.requests.cbegin() + requests, server.requests.cend(), [](const QByteArray &request) {
+            return request.startsWith("GET /one.mp4 ");
+        }), 1);
+    }
+
+    void queueCapacityReaderWake()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "two"});
+        server.bodies["/one.mp4"] = media + QByteArray(90000, 'x');
+        server.bodies["/two.mp4"] = server.bodies["/one.mp4"];
+        server.bodies["/replacement.mp4"] = media + QByteArray(110000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&now] { return now; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [&now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); const auto seed = queue.acquire(); QTRY_VERIFY(ended(queue, seed));
+        QCOMPARE(cache.entries().size(), 2);
+        const auto old = cache.entries();
+        auto reader = std::make_unique<ContentSnapshot>(paths.cache); QVERIFY(reader->valid());
+        server.bodies["/fixture.json"] = manifest({"one", "two", "replacement"});
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 275000}}},
+            {"acquisition", QJsonObject{{"automatic", QJsonObject{{"enabled", true}}}}}}).ok());
+        QTRY_COMPARE(queue.deferReason(), "CacheFull"); QCOMPARE(jobs.size(), 2);
+        now += 7 * 86400; queue.evaluate();
+        QTRY_COMPARE(queue.deferReason(), "PlaybackProtected"); QCOMPARE(jobs.size(), 3);
+        QCOMPARE(cache.entries(), old);
+        const auto blocked = server.requests.size();
+        for (int i = 0; i < 20; ++i) { ++now; queue.evaluate(); queue.ensure(); }
+        QCOMPARE(jobs.size(), 3); QCOMPARE(server.requests.size(), blocked); QCOMPARE(cache.entries(), old);
+        reader.reset(); queue.evaluate();
+        QTRY_VERIFY(state.lastRotation() == now); QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 4); QCOMPARE(cache.entries().size(), 2);
+        QCOMPARE(cache.entries().last().toObject().value("assetId"), "replacement");
+        qInfo() << "CAPACITY_ROTATION" << "blockedRequests" << blocked << "jobsAfterRelease" << jobs.size();
+    }
+
+    void queueCapacityWithoutFallback_data()
+    {
+        QTest::addColumn<qint64>("cap"); QTest::addColumn<QString>("reason");
+        QTest::newRow("off") << qint64(0) << QString("CacheOff");
+        QTest::newRow("too-small") << qint64(2) << QString("CacheTooSmall");
+        QTest::newRow("disk-reserve") << qint64(1000000) << QString("DiskPressure");
+    }
+
+    void queueCapacityWithoutFallback()
+    {
+        QFETCH(qint64, cap); QFETCH(QString, reason);
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        const qint64 now = 100000;
+        PlannerState state(paths.state, [now] { return now; }, [] { return 0; });
+        const auto reserve = reason == "DiskPressure" ? qint64(cache.diskAvailable() + 1048576) : 0;
+        const auto maxBytes = reason == "CacheTooSmall" ? qint64(cache.usage().bytes) + cap : cap;
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", maxBytes}, {"minFreeBytes", reserve}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), reason);
+        QCOMPARE(queue.status(), reason == "DiskPressure" ? "error" : "deferred");
+        const int initial = cap == 0 ? 0 : 1;
+        for (int i = 0; i < 10; ++i) queue.ensure();
+        QCOMPARE(jobs.size(), initial); QCOMPARE(server.requests.size(), initial);
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 1000000}, {"minFreeBytes", 0}}}}).ok());
+        QTRY_COMPARE(cache.entries().size(), 1); QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), initial + 1);
+    }
+
     void queueRotationCadenceAndPins()
     {
         QTemporaryDir directory; HttpFixture server; server.media = media;

@@ -11,7 +11,7 @@
 #include <optional>
 
 namespace Aerial {
-struct CacheUsage { quint64 bytes = 0, partial = 0, reserved = 0; bool safe = false; };
+struct CacheUsage { quint64 bytes = 0, partial = 0, reserved = 0; bool safe = false; quint64 manifestBytes = 0; };
 enum class WriteFit { Fits, ManagedCap, DiskPressure, StorageError };
 
 class CacheStore : public QObject {
@@ -33,8 +33,11 @@ public:
     void releaseReservation() { remaining = 0; }
     WriteFit writeFit(quint64 bytes, bool useReservation = false);
     bool canWrite(quint64 bytes, bool useReservation = false) { return writeFit(bytes, useReservation) == WriteFit::Fits; }
-    bool canAcquire(const Representation &representation, const QString &evict = {});
-    bool writeMetadata(const QString &relative, const QJsonObject &object);
+    WriteFit acquisitionFit(const Representation &representation, const QString &evict = {}, quint64 *diskNeeded = nullptr);
+    bool canAcquire(const Representation &representation, const QString &evict = {}) { return acquisitionFit(representation, evict) == WriteFit::Fits; }
+    std::optional<bool> playbackBlocked() const;
+    quint64 diskAvailable() const { return directory.available(); }
+    bool writeMetadata(const QString &relative, const QJsonObject &object, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     QJsonObject metadata(const QString &relative) const;
     bool contains(const QString &key) const;
     bool publishedBy(const QString &key, const QString &job) const;
@@ -59,7 +62,7 @@ private:
     struct Ledger {
         QHash<QString, struct stat> files;
         QSet<QString> generations;
-        quint64 bytes = 0, partial = 0;
+        quint64 bytes = 0, partial = 0, manifests = 0;
         bool set(const QString &relative, const struct stat *identity);
     };
     WriteFit writeFit(quint64 bytes, bool useReservation, const CacheUsage &usage, quint64 available) const;
@@ -76,7 +79,8 @@ private:
     bool checkFile(const QString &relative);
     bool updateFile(const QString &relative);
     QString checkPartial(int fd);
-    bool replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap = false);
+    bool replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap = false,
+        WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool renameFile(const QString &from, const QString &to);
     bool removeFile(const QString &relative);
     bool recoverTransaction();

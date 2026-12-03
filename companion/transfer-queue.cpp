@@ -7,6 +7,7 @@
 #include <QScopeGuard>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace Aerial {
 namespace {
@@ -21,6 +22,53 @@ QStringList ids(const QJsonObject &job)
     QStringList result;
     for (const auto &id : job.value("sources").toArray()) result.append(id.toString());
     return result;
+}
+
+bool remoteSource(const QJsonObject &source)
+{
+    return sourceEnabled(source) && (source.value("type") == "apple" || source.value("type") == "community");
+}
+
+QJsonObject capacitySettings(const QJsonObject &settings)
+{
+    QJsonArray sources;
+    for (const auto &value : settings.value("sources").toArray()) {
+        auto source = value.toObject();
+        if (!remoteSource(source)) continue;
+        source.remove("name"); sources.append(source);
+    }
+    return {{"cache", settings.value("cache")}, {"sources", sources},
+        {"preferredResolution", settings.value("preferredResolution")}, {"allowedResolutions",
+            settings.value("acquisition").toObject().value("automatic").toObject().value("allowedResolutions")}};
+}
+
+qint64 deadline(qint64 start, qint64 interval)
+{
+    return start + std::min(interval, std::numeric_limits<qint64>::max() - std::max<qint64>(0, start));
+}
+
+QList<Representation> automaticSelection(const QList<Representation> &items, const QJsonObject &source, const QJsonObject &settings)
+{
+    QList<int> allowed;
+    for (const auto &value : settings.value("allowedResolutions").toArray()) allowed.append(value.toInt());
+    auto selected = SourceResolver::select(items, source, settings.value("preferredResolution").toInt(), allowed, false);
+    std::sort(selected.begin(), selected.end(), [](const Representation &a, const Representation &b) { return a.key < b.key; });
+    return selected;
+}
+
+bool sameRepresentation(const Representation &a, const Representation &b)
+{
+    return a.key == b.key && a.bytes == b.bytes && a.metadata == b.metadata && a.checksum == b.checksum;
+}
+
+bool sameCatalogue(const QList<Representation> &before, const QList<Representation> &after)
+{
+    return std::equal(before.begin(), before.end(), after.begin(), after.end(), sameRepresentation);
+}
+
+bool capacityReason(const QString &reason)
+{
+    return reason == "CacheFull" || reason == "CacheTooSmall" || reason == "PlaybackProtected" || reason == "DiskPressure";
 }
 }
 
@@ -41,6 +89,7 @@ TransferQueue::TransferQueue(ConfigRepository &config, CacheStore &cache, Planne
 TransferQueue::~TransferQueue()
 {
     // Accepted jobs remain nonterminal on disk and are re-evaluated on restart.
+    retireObservation();
     for (QObject *operation : {static_cast<QObject *>(manifest), static_cast<QObject *>(sizer), static_cast<QObject *>(transfer)}) {
         if (operation) { disconnect(operation, nullptr, this, nullptr); delete operation; }
     }
@@ -88,13 +137,185 @@ QString TransferQueue::automaticReason() const
 void TransferQueue::ensure(const QStringList &requestedTopics)
 {
     topics = requestedTopics;
+    evaluate();
+}
+
+void TransferQueue::admitAutomatic()
+{
     for (const auto &id : pending) if (job(id).value("kind") == "automatic") return;
-    if (!active.isEmpty() && current.value("kind") == "automatic") return;
-    if (!automaticReason().isEmpty()) {
-        if (active.isEmpty()) publishState(automaticReason() == "Paused" ? "paused" : "deferred", automaticReason());
+    if (!active.isEmpty() || observation) return;
+    const auto blocked = automaticReason();
+    if (!blocked.isEmpty()) { publishState(blocked == "Paused" ? "paused" : "deferred", blocked); return; }
+    const auto settings = capacitySettings(config.document().effective);
+    if (settings.value("cache").toObject().value("maxBytes").toInteger() == 0) {
+        publishState("deferred", "CacheOff"); return;
+    }
+    if (capacityUnchanged()) {
+        const auto &reason = observationError.isEmpty() ? capacity->reason : observationError;
+        publishState(observationError.isEmpty() && reason != "DiskPressure" ? "deferred" : "error", reason);
+        if (pending.isEmpty() && clock() >= manifestDeadline()) observeManifests();
         return;
     }
+    capacity.reset(); observationError.clear();
     submit("automatic", {});
+}
+
+qint64 TransferQueue::rotationDeadline() const
+{
+    const auto days = config.document().effective.value("cache").toObject().value("rotationDays").toInteger();
+    if (days <= 0 || cache.entries().isEmpty()) return 0;
+    return deadline(state.lastRotation(), std::min(days, std::numeric_limits<qint64>::max() / 86400) * 86400);
+}
+
+qint64 TransferQueue::manifestDeadline() const
+{
+    const auto interval = config.document().effective.value("acquisition").toObject().value("checkIntervalSeconds").toInteger();
+    return deadline(state.lastCheck(), std::max<qint64>(1, interval));
+}
+
+bool TransferQueue::FitAssessment::fits(CacheStore &cache, const Representation &rep, const QString &victim)
+{
+    quint64 threshold = 0;
+    const auto fit = cache.acquisitionFit(rep, victim, &threshold);
+    storageError |= fit == WriteFit::StorageError;
+    if (threshold && (!diskNeeded || threshold < diskNeeded)) diskNeeded = threshold;
+    if (fit == WriteFit::ManagedCap && rep.bytes >= 0) managedCap.append({rep, victim});
+    return fit == WriteFit::Fits;
+}
+
+void TransferQueue::rememberCapacity(const QString &reason, bool reader, quint64 diskNeeded,
+    const QList<ManagedCapBlocker> &managedCap)
+{
+    const auto usage = cache.usage();
+    if (!usage.safe) { capacity.reset(); return; }
+    CapacityDeferral snapshot;
+    snapshot.reason = reason; snapshot.settings = capacitySettings(config.document().effective);
+    snapshot.entries = cache.entries(); snapshot.nonManifestBytes = usage.bytes - usage.manifestBytes;
+    snapshot.manifestBytes = usage.manifestBytes; snapshot.managedCap = managedCap;
+    snapshot.partial = usage.partial; snapshot.reader = reader; snapshot.diskNeeded = diskNeeded;
+    snapshot.rotation = state.rotation(); snapshot.lastRotation = state.lastRotation();
+    const auto rotation = rotationDeadline();
+    if (rotation > clock()) snapshot.wake = rotation;
+    if (current.value("kind") == "automatic") {
+        for (const auto &rep : selected()) {
+            if (cache.contains(rep.key)) continue;
+            snapshot.eligibility[rep.key] = state.eligible(rep.key);
+            const auto retry = state.nextAttempt(rep.key);
+            if (retry > clock() && (!snapshot.wake || retry < snapshot.wake)) snapshot.wake = retry;
+        }
+    }
+    capacity = std::move(snapshot);
+}
+
+bool TransferQueue::capacityUnchanged() const
+{
+    if (!capacity) return false;
+    const auto &snapshot = *capacity;
+    const auto usage = cache.usage();
+    if (!usage.safe || usage.bytes - usage.manifestBytes != snapshot.nonManifestBytes || usage.partial != snapshot.partial
+        || cache.entries() != snapshot.entries || snapshot.settings != capacitySettings(config.document().effective)
+        || state.rotation() != snapshot.rotation || state.lastRotation() != snapshot.lastRotation
+        || (snapshot.wake && clock() >= snapshot.wake)
+        || (snapshot.reader && cache.playbackBlocked() != true)
+        || (snapshot.diskNeeded && cache.diskAvailable() >= snapshot.diskNeeded)) return false;
+    for (auto it = snapshot.eligibility.cbegin(); it != snapshot.eligibility.cend(); ++it)
+        if (state.eligible(it.key()) != it.value()) return false;
+    return true;
+}
+
+void TransferQueue::checkManifestSpace(const CacheUsage &usage, quint64 maximum)
+{
+    if (!capacity || usage.manifestBytes >= capacity->manifestBytes || !capacityUnchanged()) return;
+    // Conditional checks can rewrite validators and excluded representations.
+    // Recheck only known fits actually blocked by the cap, using their sized
+    // representations and exact eviction projection. No new network sizing.
+    capacity->manifestBytes = usage.manifestBytes;
+    bool reopened = capacity->reason == "OverCap" && usage.bytes <= maximum;
+    for (const auto &blocker : std::as_const(capacity->managedCap)) {
+        if (reopened) break;
+        quint64 threshold = 0;
+        const auto fit = cache.acquisitionFit(blocker.rep, blocker.victim, &threshold);
+        reopened = fit == WriteFit::Fits;
+        // The cap may now permit work still blocked by physical disk space.
+        if (threshold && (!capacity->diskNeeded || threshold < capacity->diskNeeded)) capacity->diskNeeded = threshold;
+    }
+    if (reopened) { cachedWakeSettings = capacity->settings; capacity.reset(); }
+}
+
+bool TransferQueue::observationAllowed() const
+{
+    return automaticReason().isEmpty() && observationSettings == capacitySettings(config.document().effective);
+}
+
+void TransferQueue::retireObservation()
+{
+    observationSources.clear();
+    auto *store = observation.data();
+    observation.clear();
+    if (!store) return;
+    // Cancellation can deliver finished inline. The stale store no longer owns
+    // the queue or has a callback that can apply results or start another fetch.
+    disconnect(store, nullptr, this, nullptr);
+    delete store;
+}
+
+void TransferQueue::observeManifests()
+{
+    observationSettings = capacitySettings(config.document().effective);
+    observationAttempted = false;
+    for (const auto &value : observationSettings.value("sources").toArray())
+        observationSources.append(value.toObject());
+    nextObservation();
+}
+
+void TransferQueue::nextObservation()
+{
+    if (!observationAllowed()) { retireObservation(); evaluate(); return; }
+    while (!observationSources.isEmpty()) {
+        const auto source = observationSources.takeFirst();
+        const auto key = manifestKey(source);
+        if (!state.eligible(key)) continue;
+        if (!observationAttempted) { observationAttempted = true; observationError.clear(); }
+        observation = new ManifestStore(cache, transport, appleRoot, this);
+        const auto before = automaticSelection(observation->cached(source), source, observationSettings);
+        connect(observation, &ManifestStore::finished, this, [this, source, key, before] {
+            finishObservation(source, key, before);
+        });
+        observation->refresh(source); return;
+    }
+    observationCheckPending = true;
+    evaluate();
+}
+
+void TransferQueue::finishObservation(const QJsonObject &source, const QString &key, const QList<Representation> &before)
+{
+    const auto failure = observation->error();
+    const auto response = observation->response();
+    const auto after = automaticSelection(observation->result(), source, observationSettings);
+    const auto fit = observation->writeFailure();
+    observation->deleteLater(); observation = nullptr;
+    if (failure.isEmpty()) {
+        // The catalogue is already durable. Its wake must survive a failure
+        // to persist the independent timestamp at the end of the sweep.
+        if (!sameCatalogue(before, after)) { cachedWakeSettings = observationSettings; capacity.reset(); }
+        if (!state.clearFailure(key)) observationError = "StorageError";
+    } else if (fit == WriteFit::DiskPressure) observationError = "DiskPressure";
+    else if (fit == WriteFit::StorageError) observationError = "StorageError";
+    else if (failure != "CacheFull") {
+        observationError = state.failed(key, failure, response.status, response.headers.value("retry-after"))
+            ? failure : QString("StorageError");
+    }
+    nextObservation();
+}
+
+bool TransferQueue::flushObservationCheck()
+{
+    if (!observationCheckPending) return true;
+    if (!state.checkedManifests()) {
+        publishState("error", "StorageError"); schedule(); return false;
+    }
+    observationCheckPending = false;
+    return true;
 }
 
 void TransferQueue::setPolicyReason(const QString &value)
@@ -111,6 +332,7 @@ void TransferQueue::invalidate()
     // All config changes retire the current decision snapshot; manual jobs stay
     // accepted but must re-evaluate hard bands/source selection and new limits.
     invalidated = true; ++decision;
+    if (observation && !observationAllowed()) retireObservation();
     if (transfer) transfer->cancel("Reevaluate");
     else if (manifest) manifest->cancel();
     else if (sizer) sizer->cancel();
@@ -127,7 +349,7 @@ void TransferQueue::evaluate()
     QSet<QString> playable;
     for (const auto &value : settings.value("sources").toArray()) {
         const auto source = value.toObject();
-        if (sourceEnabled(source) && (source.value("type") == "apple" || source.value("type") == "community")) playable.insert(source.value("id").toString());
+        if (remoteSource(source)) playable.insert(source.value("id").toString());
     }
     // Protection is a configuration fact, not a successful-maintenance fact.
     // Even an early storage failure must leave later manual plans this filter.
@@ -139,23 +361,30 @@ void TransferQueue::evaluate()
     }
     const auto limits = settings.value("cache").toObject();
     cache.configure(limits.value("maxBytes").toInteger(), limits.value("minFreeBytes").toInteger());
-    if (active.isEmpty() && cache.maintainWhenIdle()) return;
+    if (active.isEmpty() && !observation && cache.maintainWhenIdle()) return;
     const auto usage = cache.usage();
     if (!usage.safe) { publishState("error", "StorageError"); schedule(); return; }
-    if (!transfer && usage.safe && usage.bytes > quint64(limits.value("maxBytes").toInteger())) {
-        const auto maintenance = cache.prune(false, {}, usage.bytes - quint64(limits.value("maxBytes").toInteger()));
+    const auto maximum = quint64(limits.value("maxBytes").toInteger());
+    if (!observation && active.isEmpty()) checkManifestSpace(usage, maximum);
+    if (!flushObservationCheck()) return;
+    if (!transfer && !observation && usage.bytes > maximum && !capacityUnchanged()) {
+        const auto maintenance = cache.prune(false, {}, usage.bytes - maximum);
         if (maintenance.value("removedBytes").toInteger() > 0) emit contentChanged();
         if (maintenance.contains("error")) { publishState("error", maintenance.value("error").toString()); return; }
+        if (cache.usage().bytes > maximum) rememberCapacity("OverCap", maintenance.value("protected").toBool());
     }
-    ensure(topics); schedule();
+    admitAutomatic(); schedule();
 }
 
 void TransferQueue::armCheck()
 {
     const auto settings = config.document().effective;
     const auto interval = settings.value("acquisition").toObject().value("checkIntervalSeconds").toInteger();
-    next = clock() + std::min(std::max<qint64>(1, interval), std::numeric_limits<qint64>::max() - std::max<qint64>(0, clock()));
-    if (!cache.valid() || (phase == "error" && reason == "StorageError"))
+    next = deadline(clock(), std::max<qint64>(1, interval));
+    if (capacity && capacity->wake > clock()) next = std::min(next, capacity->wake);
+    const auto maintenance = manifestDeadline();
+    if (capacity && maintenance > clock()) next = std::min(next, maintenance);
+    if (observationCheckPending || !cache.valid() || (phase == "error" && reason == "StorageError"))
         next = std::min(next, clock() < std::numeric_limits<qint64>::max() ? clock() + 1 : clock());
     // A failed item can wake sooner than the ordinary maintenance interval.
     for (const auto &rep : catalogue) {
@@ -249,7 +478,7 @@ void TransferQueue::releaseActive()
 
 void TransferQueue::pump()
 {
-    if (transfer || manifest || sizer) return;
+    if (transfer || manifest || sizer || observation) return;
     if (afterPersistence) { retryPersistence(); return; }
     if (!active.isEmpty()) {
         if (!invalidated) return;
@@ -260,6 +489,7 @@ void TransferQueue::pump()
     if (cache.maintainWhenIdle()) return;
     invalidated = false;
     if (pending.isEmpty()) {
+        if (observationCheckPending) return;
         const auto blocked = automaticReason();
         if (!blocked.isEmpty()) publishState(blocked == "Paused" ? "paused" : "deferred", blocked);
         else if (phase == "planning" || phase == "downloading") publishState("idle");
@@ -279,6 +509,8 @@ void TransferQueue::plan()
     const auto selectedKey = current.value("assetKey").toString();
     if (!selectedKey.isEmpty() && cache.publishedBy(selectedKey, active)) recordDownload(selectedKey);
     const auto &doc = config.document();
+    useCachedManifest = current.value("kind") == "automatic"
+        && std::exchange(cachedWakeSettings, std::nullopt) == capacitySettings(doc.effective);
     sources.clear(); catalogue.clear(); attempted.clear(); available.clear(); sourceIndex = 0;
     if (current.value("kind") == "prune") {
         const auto result = cache.prune(current.value("dryRun").toBool());
@@ -291,8 +523,7 @@ void TransferQueue::plan()
     const auto requested = ids(current);
     for (const auto &value : doc.effective.value("sources").toArray()) {
         const auto source = value.toObject();
-        if (!sourceEnabled(source)) continue;
-        if (source.value("type") != "apple" && source.value("type") != "community") continue;
+        if (!remoteSource(source)) continue;
         if (requested.isEmpty() || requested.contains(source.value("id").toString())) sources.append(source);
     }
     if (sources.isEmpty()) { finish("NoRemoteSources"); return; }
@@ -316,18 +547,25 @@ void TransferQueue::nextManifest()
         state.clearFailure(key);
         for (const auto &rep : cached) state.clearFailure(rep.key);
     }
-    if (!state.eligible(key)) {
+    if (useCachedManifest || !state.eligible(key)) {
         catalogue.append(cached); delete manifest; manifest = nullptr; nextManifest(); return;
     }
     connect(manifest, &ManifestStore::finished, this, [this, source, key, cached] {
         const auto failure = manifest->error();
         const auto response = manifest->response();
         const auto result = manifest->result();
+        const auto fit = manifest->writeFailure();
+        const auto diskNeeded = manifest->diskNeeded();
         manifest->deleteLater(); manifest = nullptr;
         if (invalidated) { schedule(); return; }
         recordSourceResult(source.value("id").toString(), failure, response.status);
         current["checkedAt"] = clock();
-        if (failure.isEmpty()) { catalogue.append(result); state.clearFailure(key); }
+        if (failure.isEmpty()) {
+            const auto settings = capacitySettings(config.document().effective);
+            if (capacity && !sameCatalogue(automaticSelection(cached, source, settings), automaticSelection(result, source, settings)))
+                capacity.reset();
+            catalogue.append(result); state.clearFailure(key);
+        }
         else {
             catalogue.append(cached);
             if (failure != "CacheFull" && failure != "StorageError")
@@ -335,7 +573,16 @@ void TransferQueue::nextManifest()
             auto errors = current.value("errors").toObject(); errors[source.value("id").toString()] = failure;
             current["errors"] = errors;
         }
-        save([this] { nextManifest(); });
+        save([this, fit, diskNeeded, cached] {
+            if (current.value("kind") == "automatic") {
+                if (fit == WriteFit::StorageError) { finish("StorageError"); return; }
+                if (fit == WriteFit::DiskPressure) { finish("DiskPressure", false, diskNeeded); return; }
+                if (fit == WriteFit::ManagedCap && cached.isEmpty() && sources.size() == 1) {
+                    finish(cache.entries().isEmpty() ? "CacheTooSmall" : "CacheFull"); return;
+                }
+            }
+            nextManifest();
+        });
     });
     manifest->refresh(source);
 }
@@ -437,7 +684,7 @@ void TransferQueue::nextTransfer()
     if (current.value("kind") == "automatic" && !automaticReason().isEmpty()) { finish(automaticReason()); return; }
     const auto settings = config.document().effective;
     const auto rotationError = finalizeRotation();
-    if (!rotationError.isEmpty()) { finish(rotationError); return; }
+    if (!rotationError.isEmpty()) { finish(rotationError, cache.playbackBlocked() == true); return; }
     const auto limit = current.value("limit").toInt();
     const auto pendingRotation = state.rotation();
     // Releasing a binding may retire a removed victim. Plan only after those
@@ -448,13 +695,20 @@ void TransferQueue::nextTransfer()
         return attempted.contains(rep.key) || (limit > 0 && available.value(rep.sourceId) >= limit)
             || (!pendingRotation.isEmpty() && rep.key != pendingRotation.value("replacement").toString());
     }), plan.candidates.end());
-    if (plan.candidates.isEmpty()) { finish(readyCount() ? QString() : plan.deferReason.isEmpty() ? "NoEligibleAssets" : plan.deferReason); return; }
+    if (plan.candidates.isEmpty()) {
+        const auto blocked = current.value("kind") == "automatic" && plan.deferReason == "Backoff";
+        finish(!blocked && readyCount() ? QString() : plan.deferReason.isEmpty() ? "NoEligibleAssets" : plan.deferReason); return;
+    }
     const bool automatic = current.value("kind") == "automatic";
     // Preserve planner priority while using the cache's complete acquisition
     // budget, including partials and publication metadata.
-    auto candidate = std::find_if(plan.candidates.begin(), plan.candidates.end(), [this](const Representation &rep) {
-        return rep.bytes < 0 || cache.canAcquire(rep);
-    });
+    FitAssessment assessment;
+    bool reader = false;
+    const auto fits = [this, automatic, &assessment](const Representation &rep, const QString &victim = {}) {
+        if (!automatic && victim.isEmpty() && rep.bytes < 0) return true;
+        return assessment.fits(cache, rep, victim);
+    };
+    auto candidate = std::find_if(plan.candidates.begin(), plan.candidates.end(), [&](const Representation &rep) { return fits(rep); });
     if (candidate == plan.candidates.end()) {
         QSet<QString> configured, useful;
         for (const auto &value : settings.value("sources").toArray()) {
@@ -468,27 +722,38 @@ void TransferQueue::nextTransfer()
         if (useful.size() < cache.entries().size()) {
             const auto reclaimed = cache.prune(false, useful);
             if (reclaimed.contains("error")) { finish("StorageError"); return; }
-            if (reclaimed.value("removedBytes").toInteger() > 0) emit contentChanged();
-            candidate = std::find_if(plan.candidates.begin(), plan.candidates.end(), [this](const Representation &rep) { return cache.canAcquire(rep); });
+            reader = reclaimed.value("protected").toBool();
+            if (reclaimed.value("removedBytes").toInteger() > 0) {
+                emit contentChanged(); assessment = {};
+                candidate = std::find_if(plan.candidates.begin(), plan.candidates.end(), [&](const Representation &rep) { return fits(rep); });
+            }
         }
     }
     QString victim = pendingRotation.value("victim").toString();
     if (victim.isEmpty() && automatic) victim = plan.rotationVictim;
     if (candidate == plan.candidates.end() && !victim.isEmpty() && cache.entries().size() > 1) {
         candidate = std::find_if(plan.candidates.begin(), plan.candidates.end(), [&](const Representation &rep) {
-            return cache.canAcquire(rep, victim);
+            return fits(rep, victim);
         });
         if (candidate != plan.candidates.end()) {
             if (!state.beginRotation(victim, candidate->key)) { finish("StorageError"); return; }
             if (!cache.evict(victim)) {
                 if (!abandonRotation()) { finish("StorageError"); return; }
-                finish(cache.valid() ? "PlaybackProtected" : "StorageError"); return;
+                finish(cache.valid() ? "PlaybackProtected" : "StorageError", cache.playbackBlocked() == true, 0, assessment.managedCap);
+                return;
             }
             emit contentChanged();
-            if (!cache.canAcquire(*candidate)) { finish("CacheFull"); return; }
+            assessment = {};
+            if (!fits(*candidate)) candidate = plan.candidates.end();
         }
     }
-    if (candidate == plan.candidates.end()) { finish("CacheFull"); return; }
+    if (candidate == plan.candidates.end()) {
+        if (!automatic) finish("CacheFull");
+        else if (assessment.storageError) finish("StorageError");
+        else if (assessment.diskNeeded) finish("DiskPressure", reader, assessment.diskNeeded, assessment.managedCap);
+        else finish(reader ? "PlaybackProtected" : readyCount() ? "CacheFull" : "CacheTooSmall", reader, 0, assessment.managedCap);
+        return;
+    }
     const auto rep = *candidate;
     if (!victim.isEmpty() && state.rotation().isEmpty() && !state.beginRotation(victim, rep.key)) { finish("StorageError"); return; }
     attempted.insert(rep.key);
@@ -512,11 +777,15 @@ void TransferQueue::startTransfer(const Representation &rep)
         emit jobChanged(active); emit changed();
     });
     connect(transfer, &Transfer::finished, this, [this, rep] {
-        const auto failure = transfer->error();
+        auto failure = transfer->error();
         const auto http = transfer->response();
         current["received"] = transfer->received();
         transfer->deleteLater(); transfer = nullptr;
         if (invalidated) { schedule(); return; }
+        if (failure == "CacheFull" && current.value("kind") == "automatic") {
+            if (finishAutomaticCapacityFailure(rep)) return;
+            failure = "StorageError";
+        }
         if (failure.isEmpty()) {
             recordDownload(rep.key);
             recordSourceResult(rep.sourceId, {}, http.status);
@@ -541,6 +810,18 @@ void TransferQueue::startTransfer(const Representation &rep)
     transfer->start();
 }
 
+bool TransferQueue::finishAutomaticCapacityFailure(const Representation &rep)
+{
+    FitAssessment assessment;
+    // Only a sized acquisition can disprove the reported streamed cap. A
+    // failed write that still fits belongs to ordinary asset retry/backoff.
+    if (assessment.fits(cache, rep, {}) && rep.bytes >= 0) return false;
+    if (assessment.storageError) finish("StorageError");
+    else if (assessment.diskNeeded) finish("DiskPressure", false, assessment.diskNeeded);
+    else finish(readyCount() ? "CacheFull" : "CacheTooSmall", false, 0, assessment.managedCap);
+    return true;
+}
+
 void TransferQueue::recordDownload(const QString &key)
 {
     auto keys = current.value("downloadedKeys").toArray();
@@ -563,17 +844,21 @@ void TransferQueue::recordSourceResult(const QString &sourceId, const QString &c
     }
 }
 
-void TransferQueue::finish(const QString &error)
+void TransferQueue::finish(const QString &error, bool reader, quint64 diskNeeded, const QList<ManagedCapBlocker> &managedCap)
 {
-    if ((error == "Cancelled" || error == "CacheFull" || error == "InvalidConfig" || error == "NoRemoteSources")
+    const bool automatic = current.value("kind") == "automatic";
+    if ((error == "Cancelled" || error == "CacheFull" || error == "CacheTooSmall" || error == "DiskPressure"
+            || error == "InvalidConfig" || error == "NoRemoteSources")
         && !abandonRotation()) {
         // Cleanup precedes a terminal receipt. Until the binding is durable,
         // observers see recovering rather than a completed job holding state.
-        afterPersistence = [this, error] { finish(error); };
+        afterPersistence = [this, error, reader, diskNeeded, managedCap] { finish(error, reader, diskNeeded, managedCap); };
         publishState("error", "StorageError"); persistenceTimer.start(1000);
         return;
     }
-    const bool deferred = error == "Paused" || error == "NoAllowedResolution" || error == policyReason || error == "PlaybackProtected" || error == "Backoff";
+    if (automatic && capacityReason(error)) rememberCapacity(error, reader, diskNeeded, managedCap);
+    const bool deferred = error == "Paused" || error == "NoAllowedResolution" || error == policyReason || error == "PlaybackProtected" || error == "Backoff"
+        || (automatic && capacityReason(error) && error != "DiskPressure");
     current["ready"] = readyCount(); current["errorCode"] = error;
     current["state"] = error.isEmpty() ? "succeeded" : error == "Cancelled" ? "cancelled" : deferred ? "deferred" : "failed";
     current["finishedAt"] = clock();

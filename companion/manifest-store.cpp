@@ -54,7 +54,7 @@ QList<Representation> ManifestStore::cached(const QJsonObject &source) const
 void ManifestStore::refresh(const QJsonObject &value)
 {
     if (operation) return;
-    source = value; links = 0; retried304 = false; failure.clear(); items.clear();
+    source = value; links = 0; retried304 = false; failure.clear(); items.clear(); fit = WriteFit::Fits; needed = 0;
     prior = cache.metadata(path(source));
     if (prior.value("signature") != signature(source)) prior = {};
     fetch(SourceResolver::manifestUrl(source));
@@ -101,9 +101,10 @@ void ManifestStore::fetch(const QUrl &url, bool unconditional)
         }
         QJsonArray serialized;
         for (const auto &rep : manifest.representations) serialized.append(serialize(rep));
-        if (!cache.writeMetadata(path(source), {{"version", 1}, {"signature", signature(source)},
+        const QJsonObject snapshot{{"version", 1}, {"signature", signature(source)},
             {"url", lastResponse.url.toString(QUrl::FullyEncoded)}, {"etag", QString::fromLatin1(lastResponse.headers.value("etag"))},
-            {"modified", QString::fromLatin1(lastResponse.headers.value("last-modified"))}, {"representations", serialized}})) {
+            {"modified", QString::fromLatin1(lastResponse.headers.value("last-modified"))}, {"representations", serialized}};
+        if (snapshot != prior && !cache.writeMetadata(path(source), snapshot, &fit, &needed)) {
             settle("CacheFull"); return;
         }
         items = manifest.representations; settle({});
