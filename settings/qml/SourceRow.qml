@@ -7,6 +7,7 @@ Rectangle {
     id: root
     required property var source
     property bool busy: false
+    property string checkReason: ""
     signal toggled(bool on)
     signal editRequested()
     signal removeRequested()
@@ -73,6 +74,14 @@ Rectangle {
                 fontPixelSize: IA.Appearance.typography.supportingSize
                 foregroundColor: root.source.problem ? IA.Appearance.colors.errorText : IA.Appearance.colors.secondaryText
             }
+            IALabel {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: text.length > 0
+                text: root.source.editError || (root.source.removing ? "Removing (pending)" : root.source.pending ? "Pending" : "")
+                foregroundColor: root.source.editError ? IA.Appearance.colors.errorText : IA.Appearance.colors.secondaryText
+                wrapMode: Text.Wrap
+            }
         }
         IASwitch {
             objectName: "sourceToggle"
@@ -100,7 +109,8 @@ Rectangle {
                 x: more.width - width
                 onAboutToShow: root.orderStarted()
                 IAMenuItem { objectName: "sourceEdit"; text: "Edit"; enabled: !root.busy; onTriggered: root.editRequested() }
-                IAMenuItem { objectName: "sourceCheck"; text: root.source.canRetry ? "Try again" : "Check for new videos"; enabled: !root.busy; onTriggered: root.checkRequested() }
+                IAMenuItem { objectName: "sourceCheck"; text: root.source.canRetry ? "Try again" : "Check for new videos"; enabled: !root.busy && !root.checkReason; onTriggered: root.checkRequested() }
+                IAMenuItem { visible: !!root.checkReason; height: visible ? implicitHeight : 0; enabled: false; text: root.checkReason }
                 IAMenuItem { objectName: "sourceMoveUp"; text: "Move up"; visible: root.source.canMoveUp; height: visible ? implicitHeight : 0; enabled: !root.busy; onTriggered: { more.forceActiveFocus(Qt.TabFocusReason); root.moveRequested(-1); } }
                 IAMenuItem { objectName: "sourceMoveDown"; text: "Move down"; visible: root.source.canMoveDown; height: visible ? implicitHeight : 0; enabled: !root.busy; onTriggered: { more.forceActiveFocus(Qt.TabFocusReason); root.moveRequested(1); } }
                 IAMenuSeparator { }

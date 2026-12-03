@@ -8,12 +8,16 @@
 #include "notices-model.h"
 #include <QObject>
 #include <QVariantMap>
+#include <optional>
 
 namespace Aerial::Settings {
 class SettingsController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap controls READ controls NOTIFY changed)
     Q_PROPERTY(QString panel READ panel NOTIFY changed)
+    Q_PROPERTY(bool reconnecting READ reconnecting NOTIFY changed)
+    Q_PROPERTY(bool hasUnsavedEdits READ hasUnsavedEdits NOTIFY unsavedEditsChanged)
+    Q_PROPERTY(bool canStartService READ canStartService NOTIFY changed)
     Q_PROPERTY(QString diagnostic READ diagnostic NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(Aerial::Settings::StatusModel *statusModel READ statusModel CONSTANT)
@@ -34,6 +38,12 @@ public:
     explicit SettingsController(Client::ServiceConnection &service, QObject *parent = nullptr);
     QVariantMap controls() const;
     QString panel() const;
+    bool reconnecting() const { return service.hasSnapshot() && !service.ready(); }
+    bool hasUnsavedEdits() const;
+    bool canStartService() const;
+    void setTrayKeepsAlive(bool keep) { trayKeepsAlive = keep; }
+    Q_INVOKABLE bool requestWindowClose();
+    Q_INVOKABLE void confirmDiscardAndQuit();
     QString diagnostic() const;
     QString status() const;
     StatusModel *statusModel() { return cacheController.statusModel(); }
@@ -64,11 +74,21 @@ public:
 signals:
     void pageRequested(const QString &page);
     void idleConfirmationRequested();
+    void discardConfirmationRequested();
+    void unsavedEditsChanged();
+    void discardConfirmed();
     void changed();
     void trayChanged();
     void trayChangeRequested(bool on);
 private:
-    struct Intent { QString key; QVariant value; bool finished = false; QString revision; };
+    struct Edit { QString key; QVariant value; EditBase base; };
+    struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
+    EditBase editBase(const QString &key) const;
+    bool overlaps(const Edit &edit) const;
+    void enqueueEdit(const QString &key, const QVariant &value, EditBase base);
+    QVariantMap projectEdit(const QString &key) const;
+    void editReplied(quint64 id, const QVariant &result, const QString &error);
+    void settleEdit();
     void sampled();
     void dispatchEdit();
     void observeIdleWrites();
@@ -79,15 +99,15 @@ private:
     ThemeCatalog themeCatalog;
     SystemdController systemdController;
     NoticesModel noticesModel;
-    QMap<quint64, Intent> intents;
-    QMap<QString, quint64> latest;
     QMap<QString, QString> errors;
-    QMap<QString, QVariant> queued;
+    QMap<QString, Edit> queued;
+    QMap<QString, QVariant> unresolved;
+    std::optional<InFlight> activeEdit;
     QStringList editOrder;
-    QString editOwner;
     QVariantMap trayState{{"available", false}, {"on", false}, {"persistent", false}, {"message", "No desktop tray was found."}};
     QMap<QString, quint64> aboutRequests;
     QVariantMap aboutErrors;
+    bool trayKeepsAlive = false;
 };
 class StatusFormatter {
 public:

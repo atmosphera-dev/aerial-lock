@@ -24,6 +24,7 @@ TestCase {
         id: shell
         anchors.fill: parent
         pages: Harness.panel === "settings" ? test.pages : []
+        reconnecting: Harness.reconnecting
         UI.Overview {
             id: overview
             anchors.fill: parent
@@ -31,6 +32,7 @@ TestCase {
             facts: Harness.statusModel.facts
             notices: Harness.notices.entries
             activity: Harness.cache.activity
+            actionReason: Harness.cache.actionReason
             onActionRequested: (actionId, sourceId) => Harness.dispatchAction(actionId, sourceId)
         }
         UI.Overview {
@@ -283,33 +285,35 @@ TestCase {
         tryVerify(() => !Harness.controls["acquisition.checkIntervalSeconds"].pending);
         compare(String(Harness.saved("acquisition.checkIntervalSeconds")), select.currentValue);
     }
-    function test_serviceOutageEmptyInsets() {
+    function test_warmOutageKeepsOverviewAndNavigation() {
+        const previousPage = shell.currentPage;
         Harness.stopService();
-        tryCompare(unavailable, "visible", true);
-        tryVerify(() => shell.pages.length === 0);
         try {
+            tryCompare(Harness, "reconnecting", true);
+            compare(unavailable.visible, false);
+            compare(overview.visible, true);
+            compare(shell.pages.length, test.pages.length);
+            compare(shell.currentPage, previousPage);
             for (const data of [{ w: 920, h: 760, dark: false }, { w: 640, h: 480, dark: false },
                 { w: 920, h: 760, dark: true }, { w: 640, h: 480, dark: true }]) {
                 const size = data;
                 verify(Harness.appearance(data.dark));
                 resize(size.w, size.h);
                 verify(waitForPolish(test.Window.window));
-                const state = findChild(unavailable, "emptyState");
-                const point = state.mapToItem(unavailable, 0, 0);
-                const retry = findChild(unavailable, "connectionRetry");
-                verify(retry.visible);
-                compare(state.contentItem.mapToItem(unavailable, 0, 0).x,
-                    retry.mapToItem(unavailable, 0, 0).x);
-                verify(state.width <= 420);
-                verify(point.x >= 24 && point.y >= 24);
-                verify(point.x + state.width <= unavailable.width - 24);
-                verify(point.y + state.height <= unavailable.height - 24);
+                const indicator = findChild(shell, "reconnectingLabel");
+                verify(indicator.visible);
+                const point = indicator.mapToItem(shell, 0, 0);
+                compare(point.x, UI.Insets.edge);
+                compare(point.y + indicator.height, shell.height - UI.Insets.edge);
+                const primary = findChild(overview, "overviewPrimary");
+                verify(primary.visible && !primary.enabled);
+                compare(primary.Accessible.description, "Service is reconnecting.");
                 waitForRendering(shell);
                 compare(Harness.edgeViolation(shell, 212, UI.Insets.edge), "");
-                verify(Harness.capture(shell, "unavailable-" + (data.dark ? "dark" : "light") + "-" + size.w));
+                verify(Harness.capture(shell, "warm-overview-" + (data.dark ? "dark" : "light") + "-" + size.w));
             }
         } finally {
-            Harness.startService(); tryCompare(overview, "visible", true);
+            Harness.startService(); tryCompare(Harness, "reconnecting", false);
         }
     }
     function test_visualFrames() {

@@ -125,7 +125,7 @@ TestCase {
         compare(row("two"), second); compare(menu("two").opened, true);
         verify(action("two", "sourceMoveUp").visible);
         action("two", "sourceMoveUp").forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Return);
-        settled(); tryVerify(() => Harness.sources.error.length > 0);
+        settled(); tryVerify(() => row("two").source.editError.includes("Changed elsewhere"));
         compare(Harness.saved("sources")[0].id, "three");
         compare(Harness.saved("sources")[2].id, "two");
     }
@@ -215,14 +215,19 @@ TestCase {
         chooseIntent.clear(); mouseClick(findChild(dialog, "sourceChoosePath"));
         compare(chooseIntent.count, 1);
         Harness.sources.field("name", "Keep my draft");
-        Harness.sources.field("source", "/home/tester/Videos/kept");
+        Harness.sources.field("source", "/home/tester");
         Harness.stopService();
-        tryCompare(Harness, "panel", "unavailable");
-        compare(Harness.sources.draft.name, "Keep my draft"); compare(dialog.visible, true);
-        Harness.startService(); tryCompare(Harness, "panel", "settings");
-        Harness.sources.save();
-        verify(Harness.sources.sheetOpen); verify(Harness.sources.draft.error.length > 0);
-        compare(findChild(dialog, "sourceName").text, "Keep my draft");
+        try {
+            tryCompare(Harness, "reconnecting", true);
+            compare(Harness.panel, "settings");
+            compare(Harness.sources.draft.name, "Keep my draft"); compare(dialog.visible, true);
+            Harness.sources.save();
+            verify(Harness.sources.draft.pending); verify(dialog.visible);
+            compare(findChild(dialog, "sourceName").text, "Keep my draft");
+        } finally { Harness.startService(); }
+        tryCompare(Harness, "reconnecting", false);
+        tryCompare(dialog, "visible", false);
+        compare(Harness.saved("sources")[3].name, "Keep my draft");
     }
     function test_conflictingSaveKeepsDraftAndGuardsMalformedConfig() {
         Harness.sources.begin(""); tryCompare(dialog, "opened", true);
@@ -232,14 +237,13 @@ TestCase {
         compare(findChild(dialog, "sourceFormat").Accessible.name, "Format");
         compare(findChild(dialog, "sourceQuality").Accessible.name, "Highest quality");
         Harness.sources.field("source", "https://example.org/list.json");
-        const previous = Harness.controls["cache.rotationDays"].value;
         let broken = false;
         try {
-            Harness.externalEdit("cache.rotationDays", JSON.stringify(previous === 1 ? 7 : 1));
-            Harness.sources.save(); verify(Harness.sources.draft.pending);
-            for (const field of ["sourceName", "sourceAddress", "sourceFormat", "sourceQuality"])
-                verify(!findChild(dialog, field).enabled, field);
+            Harness.externalEdit("sources", JSON.stringify([originals[2], originals[1], originals[0]]));
+            tryVerify(() => Harness.sources.rows[0].id === "three");
+            Harness.sources.save();
             settled(); verify(dialog.visible && Harness.sources.draft.error.length > 0);
+            compare(Harness.saved("sources")[0].id, "three");
             for (const field of ["sourceName", "sourceAddress", "sourceFormat", "sourceQuality"])
                 verify(findChild(dialog, field).enabled, field);
             Harness.breakConfig(); broken = true;
@@ -248,7 +252,6 @@ TestCase {
         } finally {
             if (broken) Harness.repairConfig();
             tryCompare(Harness, "panel", "settings");
-            Harness.externalEdit("cache.rotationDays", JSON.stringify(previous));
             keyClick(Qt.Key_Escape); tryCompare(dialog, "visible", false);
         }
     }

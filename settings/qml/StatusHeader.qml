@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as C
 import InterActive
 import InterActive.Foundation as IA
 
@@ -7,6 +8,7 @@ ColumnLayout {
     id: root
     Layout.minimumWidth: 0
     required property var facts
+    property string actionReason: ""
     signal actionRequested(string actionId)
     spacing: IA.Appearance.metrics.spacingM
     RowLayout {
@@ -68,6 +70,11 @@ ColumnLayout {
             objectName: "overviewPrimary"
             visible: root.facts.primaryActionId.length > 0
             text: root.facts.primaryActionLabel
+            enabled: !root.actionReason
+            Accessible.description: root.actionReason
+            HoverHandler { id: actionHover }
+            C.ToolTip.text: root.actionReason
+            C.ToolTip.visible: actionHover.hovered && !!root.actionReason
             icon.source: Qt.resolvedUrl(root.facts.downloading ? "icons/x.svg" : "icons/download.svg")
             onClicked: root.actionRequested(root.facts.primaryActionId)
         }

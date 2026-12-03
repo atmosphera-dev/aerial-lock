@@ -9,6 +9,7 @@ PageScaffold {
     required property var facts
     required property var notices
     required property var activity
+    property string actionReason: ""
     signal actionRequested(string actionId, string sourceId)
     title: "Overview"
     Repeater {
@@ -19,11 +20,11 @@ PageScaffold {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             title: modelData.title
-            message: modelData.message
+            message: modelData.actionReason ? modelData.message + "\n" + modelData.actionReason : modelData.message
             validation: modelData.severity === "error" ? IA.Presentation.Invalid
                 : modelData.severity === "warning" ? IA.Presentation.Warning : IA.Presentation.None
             iconSource: Qt.resolvedUrl("icons/alert.svg")
-            actionText: modelData.actionLabel
+            actionText: modelData.actionReason ? "" : modelData.actionLabel
             onActionRequested: root.actionRequested(modelData.actionId, modelData.sourceId)
         }
     }
@@ -31,6 +32,7 @@ PageScaffold {
         objectName: "overviewStatus"
         Layout.fillWidth: true
         facts: root.facts
+        actionReason: ["fetch-videos", "stop-download"].includes(facts.primaryActionId) ? root.actionReason : ""
         onActionRequested: actionId => root.actionRequested(actionId, "")
     }
     SettingsSection {

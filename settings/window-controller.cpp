@@ -6,8 +6,8 @@
 #include <QQuickWindow>
 #include <QTimer>
 namespace Aerial::Settings {
-WindowController::WindowController(SettingsController &settings, QObject *parent)
-    : QObject(parent), settings(settings) {}
+WindowController::WindowController(SettingsController &settings, QObject *parent, QUrl source)
+    : QObject(parent), settings(settings), source(std::move(source)) {}
 WindowController::~WindowController() = default;
 bool WindowController::hasWindow() const { return engine && !engine->rootObjects().isEmpty(); }
 QString WindowController::panel() const { return settings.panel(); }
@@ -23,18 +23,11 @@ void WindowController::open(const QVariantMap &platform, int page)
         configureInterActive(*engine);
         new AppearanceBridge(*engine);
         engine->setInitialProperties({{"controller", QVariant::fromValue(&settings)}});
-        engine->load(QUrl("qrc:/settings/qml/Main.qml"));
-        if (engine->rootObjects().isEmpty()) { engine.reset(); emit closed(); return; }
-        auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
-        connect(window, &QQuickWindow::closing, this, [this] {
-            closing = true; const auto epoch = ++generation;
-            QTimer::singleShot(0, this, [this, epoch] {
-                if (epoch != generation) return;
-                if (engine) { qDeleteAll(engine->rootObjects()); engine.reset(); }
-                closing = false;
-                emit closed();
-            });
-        });
+        engine->load(source);
+        // A failed load has not closed a window. In particular, the app may
+        // be opening here to ask about a retained draft after the last close.
+        if (engine->rootObjects().isEmpty()) { engine.reset(); return; }
+        connect(engine->rootObjects().first(), SIGNAL(closeAccepted()), this, SLOT(disposeWindow()));
     }
     auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
     if (page >= 0) window->setProperty("page", page);
@@ -42,6 +35,16 @@ void WindowController::open(const QVariantMap &platform, int page)
     if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
     window->setWindowStates(window->windowStates() & ~Qt::WindowMinimized);
     window->setVisible(true); window->requestActivate();
+}
+void WindowController::disposeWindow()
+{
+    closing = true; const auto epoch = ++generation;
+    QTimer::singleShot(0, this, [this, epoch] {
+        if (epoch != generation) return;
+        if (engine) { qDeleteAll(engine->rootObjects()); engine.reset(); }
+        closing = false;
+        emit closed();
+    });
 }
 void ApplicationActivation::Activate(const QVariantMap &platform)
 {

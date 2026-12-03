@@ -6,6 +6,25 @@
 using namespace Aerial;
 using namespace Aerial::Settings;
 using namespace Aerial::Settings::Test;
+namespace {
+struct SettingsPeer {
+    QProcess process;
+    bool start(const ConfigPaths &paths)
+    {
+        process.start(QCoreApplication::applicationDirPath() + "/settings-client-probe", {"--peer", readConfig(paths).profile, QString::number(QCoreApplication::applicationPid())});
+        return process.waitForStarted() && process.waitForReadyRead() && process.readAllStandardOutput().trimmed() == "READY";
+    }
+    ~SettingsPeer() { if (process.state() != QProcess::NotRunning) { process.terminate(); process.waitForFinished(5000); } }
+    QVariantMap call(const QString &method, const QVariantMap &flags = {})
+    {
+        auto message = QDBusMessage::createMethodCall("org.aeriallock.TestPeer.p" + QString::number(process.processId()), "/control", "org.aeriallock.TestPeer", method);
+        if (method == "Configure") message << flags;
+        return QDBusReply<QVariantMap>(QDBusConnection::sessionBus().call(message)).value();
+    }
+    int count(const QString &method) { return call("Stats").value(method).toInt(); }
+};
+const QString interval = "acquisition.checkIntervalSeconds";
+}
 class ModelTest : public QObject {
     Q_OBJECT
 private slots:
@@ -165,19 +184,26 @@ private slots:
         settings.dispatchAction("open-sources"); QCOMPARE(navigation.takeFirst().first().toString(), QString("sources"));
         settings.dispatchAction("open-downloads"); QCOMPARE(navigation.takeFirst().first().toString(), QString("downloads"));
         settings.sources()->begin(); settings.sources()->field("name", "Unsaved source");
+        const auto about = settings.about();
+        QCOMPARE(about.value("serviceState").toString(), QString("aerial, running"));
         // The private test bus has no systemd peer. Wait for discovery rather
         // than sampling its initial state against a later service outage.
         QTRY_VERIFY(!settings.systemd()->error().isEmpty());
         const auto idle = settings.notices()->idle(); QVERIFY(!idle.value("message").toString().isEmpty());
         fixture.daemon.terminate(); QVERIFY(fixture.daemon.waitForFinished(5000));
-        QTRY_COMPARE(settings.panel(), QString("unavailable"));
+        QTRY_VERIFY(settings.reconnecting());
+        QCOMPARE(settings.panel(), QString("settings"));
+        QCOMPARE(settings.about().value("serviceState").toString(), QString("Service is reconnecting."));
+        QCOMPARE(settings.about().value("version"), about.value("version"));
+        QCOMPARE(settings.about().value("paths"), about.value("paths"));
         QTRY_VERIFY(!fixture.service->errorName().isEmpty());
         QVERIFY(!settings.diagnostic().contains(fixture.service->errorName().section('.', -1)));
-        QVERIFY(settings.statusModel()->facts().value("primaryActionId").toString().isEmpty());
+        QCOMPARE(settings.statusModel()->facts().value("primaryActionId").toString(), QString("fetch-videos"));
+        QCOMPARE(settings.cache()->actionReason(), QString("Service is reconnecting."));
         QVERIFY(settings.sources()->sheetOpen()); QCOMPARE(settings.sources()->draft().value("name").toString(), QString("Unsaved source"));
         bool serviceNotice = false;
         for (const auto &entry : settings.notices()->entries()) serviceNotice |= entry.toMap().value("id") == "service";
-        QVERIFY(serviceNotice); QCOMPARE(settings.notices()->idle(), idle);
+        QVERIFY(!serviceNotice); QCOMPARE(settings.notices()->idle(), idle);
     }
     void unavailableNoticeActionsHaveNoLabel()
     {
@@ -304,17 +330,97 @@ private slots:
         QCOMPARE(fixture.control("acquisition.checkIntervalSeconds").value("error").toString(), QString());
         QVERIFY(!fixture.control("acquisition.checkIntervalSeconds").value("pending").toBool());
     }
+    void sourceDraftRequiresConfirmationWithoutTray()
+    {
+        Fixture fixture; QVERIFY(fixture.start()); auto &settings = *fixture.controller;
+        QSignalSpy confirm(&settings, &SettingsController::discardConfirmationRequested);
+        QSignalSpy quit(&settings, &SettingsController::discardConfirmed);
+        QVERIFY(settings.requestWindowClose());
+        settings.sources()->begin(); settings.sources()->field("name", "Unsaved source");
+        settings.setTrayKeepsAlive(true);
+        QVERIFY(settings.requestWindowClose()); QCOMPARE(confirm.size(), 0);
+        settings.setTrayKeepsAlive(false);
+        QVERIFY(!settings.requestWindowClose()); QCOMPARE(confirm.size(), 1);
+        QCOMPARE(quit.size(), 0);
+        QCOMPARE(settings.sources()->draft().value("name").toString(), QString("Unsaved source"));
+        settings.confirmDiscardAndQuit(); QCOMPARE(quit.size(), 1);
+        settings.sources()->dismiss();
+        QVERIFY(settings.requestWindowClose());
+    }
     void ownerLossRecovers()
     {
         Fixture fixture; QVERIFY(fixture.start());
         QFile file(fixture.paths.config); QVERIFY(file.open(QIODevice::ReadOnly)); const auto before = file.readAll(); file.close();
         fixture.daemon.terminate(); QVERIFY(fixture.daemon.waitForFinished(5000));
-        QTRY_COMPARE(fixture.controller->panel(), QString("unavailable"));
+        QTRY_VERIFY(fixture.controller->reconnecting());
+        QCOMPARE(fixture.controller->panel(), QString("settings"));
         fixture.controller->edit("automatic", true);
+        QVERIFY(fixture.control("automatic").value("on").toBool());
+        QVERIFY(fixture.control("automatic").value("pending").toBool());
+        QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), before); file.close();
+        QSignalSpy confirm(fixture.controller.get(), &SettingsController::discardConfirmationRequested);
+        fixture.controller->setTrayKeepsAlive(true);
+        QVERIFY(fixture.controller->requestWindowClose()); QCOMPARE(confirm.size(), 0);
+        fixture.controller->setTrayKeepsAlive(false);
+        QVERIFY(!fixture.controller->requestWindowClose()); QCOMPARE(confirm.size(), 1);
         fixture.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {}); QVERIFY(fixture.daemon.waitForStarted());
-        QTRY_COMPARE(fixture.controller->panel(), QString("settings"));
-        QVERIFY(!fixture.control("automatic").value("on").toBool());
-        QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), before);
+        QTRY_VERIFY(!fixture.controller->reconnecting());
+        QTRY_VERIFY(!fixture.control("automatic").value("pending").toBool());
+        QVERIFY(fixture.control("automatic").value("on").toBool());
+        QVERIFY(fixture.control("automatic").value("error").toString().isEmpty());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(QJsonDocument::fromJson(file.readAll()).object().value("acquisition").toObject().value("automatic").toObject().value("enabled").toBool());
+    }
+    void outageRecoveryOrdersReconciliationBeforeWriteAndReadbackBeforeSettlement()
+    {
+        const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        SettingsPeer old; QVERIFY(old.start(paths));
+        old.call("Configure", {{"settings", "{\"acquisition\":{\"checkIntervalSeconds\":3600}}"}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        QSignalSpy finished(&service, &Client::ServiceConnection::mutationFinished);
+        const auto shown = [&] { return settings.controls().value(interval).toMap(); };
+        old.call("Relinquish"); QTRY_VERIFY(settings.reconnecting());
+        settings.edit(interval, 21600);
+        QCOMPARE(settings.panel(), QString("settings"));
+        QCOMPARE(shown().value("value").toInt(), 21600); QVERIFY(shown().value("pending").toBool());
+        QCOMPARE(old.count("UpdateSettings"), 0);
+        SettingsPeer fresh; QVERIFY(fresh.start(paths));
+        fresh.call("Configure", {{"settings", "{\"acquisition\":{\"checkIntervalSeconds\":3600},\"theme\":\"Iceland.qml\"}"},
+            {"revision", "r2"}, {"holdRead", true}, {"holdWrite", true}});
+        QTRY_VERIFY(fresh.count("GetSettings") > 0);
+        QVERIFY(settings.reconnecting()); QVERIFY(shown().value("pending").toBool()); QCOMPARE(fresh.count("UpdateSettings"), 0);
+        fresh.call("Configure", {{"holdRead", false}}); fresh.call("Release");
+        QTRY_COMPARE(fresh.count("UpdateSettings"), 1);
+        QVERIFY(!settings.reconnecting()); QVERIFY(shown().value("pending").toBool()); QCOMPARE(finished.size(), 0);
+        const auto reads = fresh.count("GetSettings");
+        fresh.call("Configure", {{"holdRead", true}}); fresh.call("Release");
+        QTRY_VERIFY(fresh.count("GetSettings") > reads);
+        QVERIFY(shown().value("pending").toBool()); QCOMPARE(finished.size(), 0);
+        fresh.call("Configure", {{"holdRead", false}, {"holdWrite", false}}); fresh.call("Release");
+        QTRY_VERIFY(!shown().value("pending").toBool()); QCOMPARE(finished.size(), 1);
+        QCOMPARE(service.snapshot().user.value("acquisition").toObject().value("checkIntervalSeconds").toInt(), 21600);
+        QCOMPARE(service.snapshot().user.value("theme").toString(), QString("Iceland.qml"));
+        QCOMPARE(fresh.count("UpdateSettings"), 1);
+    }
+    void unknownWriteNeverDispatchesAnOverlappingQueuedEdit()
+    {
+        const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        SettingsPeer old; QVERIFY(old.start(paths));
+        const QString original = "{\"acquisition\":{\"checkIntervalSeconds\":3600}}";
+        old.call("Configure", {{"settings", original}, {"holdWrite", true}, {"ignoreWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        settings.edit(interval, 21600); QTRY_COMPARE(old.count("UpdateSettings"), 1);
+        old.call("Relinquish"); QTRY_VERIFY(settings.reconnecting());
+        settings.edit(interval, 86400);
+        SettingsPeer fresh; QVERIFY(fresh.start(paths)); fresh.call("Configure", {{"settings", original}});
+        const auto shown = [&] { return settings.controls().value(interval).toMap(); };
+        QTRY_VERIFY(shown().value("error").toString().contains("Couldn't confirm"));
+        QVERIFY(!shown().value("pending").toBool()); QCOMPARE(shown().value("value").toInt(), 86400);
+        old.call("Release");
+        QCOMPARE(fresh.count("UpdateSettings"), 0);
+        QCOMPARE(service.snapshot().user.value("acquisition").toObject().value("checkIntervalSeconds").toInt(), 3600);
     }
     void invalidExistingFieldIsAnObservedDefault()
     {
@@ -360,9 +466,9 @@ private slots:
         call("Configure", {{"failJob", true}}); cache.prepareCleanup();
         QTRY_COMPARE(cache.cleanup().value("state").toString(), QString("error"));
         QVERIFY(cache.cleanup().value("error").toString().contains("accepted"));
-        QVERIFY(!service.ready());
+        QVERIFY(service.ready()); QVERIFY(!service.jobsFresh()); QVERIFY(service.sourcesFresh());
         call("Configure", {{"failJob", false}, {"noJobs", omitted}, {"jobDetails", QVariantMap{{"prune", QVariantMap{{"removedFiles", 0}, {"removedBytes", 0}}}}}});
-        service.refresh(); QTRY_VERIFY(service.ready());
+        service.refresh(); QTRY_VERIFY(service.jobsFresh());
         if (omitted) {
             QTRY_VERIFY(cache.cleanup().value("error").toString().contains("no longer available"));
             QDBusReply<QVariantMap> before(call("Stats")); QCOMPARE(before.value().value("Prune").toInt(), 1);
@@ -372,13 +478,13 @@ private slots:
         QVERIFY(cache.cleanup().value("error").toString().isEmpty());
         QDBusReply<QVariantMap> stats(call("Stats")); QVERIFY(stats.isValid()); QCOMPARE(stats.value().value("Prune").toInt(), omitted ? 2 : 1);
     }
-    void queuedEditsSurviveOnlyTheirOwnersReadFailure_data()
+    void sectionFailureDoesNotBlockSettings_data()
     {
-        QTest::addColumn<bool>("ownerLeaves"); QTest::newRow("same-owner") << false; QTest::newRow("owner-leaves") << true;
+        QTest::addColumn<bool>("sourcesFail"); QTest::newRow("sources") << true; QTest::newRow("jobs") << false;
     }
-    void queuedEditsSurviveOnlyTheirOwnersReadFailure()
+    void sectionFailureDoesNotBlockSettings()
     {
-        QFETCH(bool, ownerLeaves);
+        QFETCH(bool, sourcesFail);
         const auto bus = QDBusConnection::sessionBus(); QTemporaryDir root;
         const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
         QProcess peer; peer.start(QCoreApplication::applicationDirPath() + "/settings-client-probe", {"--peer", readConfig(paths).profile, QString::number(QCoreApplication::applicationPid())});
@@ -394,19 +500,18 @@ private slots:
         Client::ServiceConnection service(bus, paths, paths.bundle); service.start();
         control("Configure", {{"failSources", false}}); service.refresh(); QTRY_VERIFY(service.ready());
         SettingsController settings(service);
-        control("Configure", {{"failSources", true}});
+        const QString failure = sourcesFail ? "failSources" : "failJob";
+        control("Configure", {{failure, true}});
         settings.edit("acquisition.checkIntervalSeconds", 21600); settings.edit("acquisition.automatic.allowMetered", true);
-        QTRY_VERIFY(!service.ready()); QVERIFY(settings.controls().value("acquisition.automatic.allowMetered").toMap().value("pending").toBool());
-        if (ownerLeaves) {
-            control("Relinquish"); QTRY_VERIFY(service.uniqueOwner().isEmpty());
-            QTRY_VERIFY(!settings.controls().value("acquisition.automatic.allowMetered").toMap().value("pending").toBool());
-            QVERIFY(!settings.controls().value("acquisition.automatic.allowMetered").toMap().value("error").toString().isEmpty()); return;
-        }
-        control("Configure", {{"failSources", false}}); settings.retry();
         QTRY_VERIFY(!settings.controls().value("acquisition.automatic.allowMetered").toMap().value("pending").toBool());
+        QVERIFY(service.ready()); QVERIFY(!settings.reconnecting());
+        QCOMPARE(service.sourcesFresh(), !sourcesFail); QCOMPARE(service.jobsFresh(), sourcesFail);
         const auto acquisition = service.snapshot().effective.value("acquisition").toObject();
         QVERIFY(acquisition.value("automatic").toObject().value("allowMetered").toBool());
         QCOMPARE(acquisition.value("checkIntervalSeconds").toInt(), 21600);
+        QCOMPARE(QDBusReply<QVariantMap>(control("Stats")).value().value("UpdateSettings").toInt(), 2);
+        control("Configure", {{failure, false}}); settings.retry();
+        QTRY_VERIFY(service.sourcesFresh() && service.jobsFresh());
     }
     void conflictValidationAndBrokenFile()
     {
@@ -418,10 +523,12 @@ private slots:
         QCOMPARE(fixture.service->snapshot().revision, old);
         fixture.controller->edit("acquisition.checkIntervalSeconds", 86400);
         QTRY_VERIFY(fixture.control("acquisition.checkIntervalSeconds").value("error").toString().contains("Changed elsewhere"));
-        QTRY_COMPARE(fixture.control("acquisition.checkIntervalSeconds").value("value").toInt(), 21600);
+        QCOMPARE(fixture.control("acquisition.checkIntervalSeconds").value("value").toInt(), 86400);
+        QCOMPARE(fixture.service->snapshot().effective.value("acquisition").toObject().value("checkIntervalSeconds").toInt(), 21600);
         fixture.controller->edit("acquisition.checkIntervalSeconds", -1);
         QTRY_VERIFY(fixture.control("acquisition.checkIntervalSeconds").value("error").toString().contains("rejected"));
-        QTRY_COMPARE(fixture.control("acquisition.checkIntervalSeconds").value("value").toInt(), 21600);
+        QCOMPARE(fixture.control("acquisition.checkIntervalSeconds").value("value").toInt(), -1);
+        QCOMPARE(fixture.service->snapshot().effective.value("acquisition").toObject().value("checkIntervalSeconds").toInt(), 21600);
         QSaveFile file(fixture.paths.config); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("{\n\"broken\":\n}"); QVERIFY(file.commit());
         QTRY_COMPARE(fixture.controller->panel(), QString("diagnostic"));
         QVERIFY(fixture.controller->diagnostic().contains("line"));

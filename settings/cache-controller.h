@@ -8,12 +8,16 @@ class CacheController : public QObject {
     Q_PROPERTY(QVariantMap facts READ facts NOTIFY changed)
     Q_PROPERTY(QVariantList activity READ activity NOTIFY changed)
     Q_PROPERTY(QVariantMap cleanup READ cleanup NOTIFY changed)
+    Q_PROPERTY(QString actionReason READ actionReason NOTIFY changed)
+    Q_PROPERTY(QString cleanupReason READ cleanupReason NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
 public:
     explicit CacheController(Client::ServiceConnection &service, QObject *parent = nullptr);
     QVariantMap facts() const;
     QVariantList activity() const;
     QVariantMap cleanup() const;
+    QString actionReason() const;
+    QString cleanupReason() const;
     QString error() const { return problem; }
     StatusModel *statusModel() { return &statusProjection; }
     Q_INVOKABLE void fetchOrStop();

@@ -5,6 +5,7 @@
 #include <QDBusReply>
 #include <QImage>
 #include <QFileInfo>
+#include <QSignalSpy>
 #include <QSaveFile>
 #include <Appearance.h>
 #include <QQuickWindow>
@@ -22,6 +23,57 @@ bool saveJson(const QString &path, const QJsonDocument &document)
     qCritical() << "could not publish visual evidence:" << path << file.errorString();
     return false;
 }
+bool stopWarmService(Test::Fixture &fixture)
+{
+    fixture.daemon.terminate();
+    return fixture.daemon.waitForFinished() && QTest::qWaitFor([&] { return fixture.controller->reconnecting(); });
+}
+bool restartWarmService(Test::Fixture &fixture)
+{
+    fixture.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {});
+    return fixture.daemon.waitForStarted() && QTest::qWaitFor([&] { return fixture.service->ready(); });
+}
+bool waitForStableFrame(QQuickWindow &window, const std::function<bool()> &expected)
+{
+    QDeadlineTimer deadline(5000);
+    do {
+        if (!QTest::qWaitFor(expected, deadline) || !QQuickTest::qWaitForPolish(&window, int(deadline.remainingTime()))) break;
+        QSignalSpy frames(&window, &QQuickWindow::frameSwapped);
+        window.update();
+        if (!QTest::qWaitFor([&] { return !frames.isEmpty(); }, deadline)) break;
+        // Asynchronous preview loading can schedule another polish during
+        // rendering. Wait for its frame instead of failing an intermediate one.
+        if (expected() && !QQuickTest::qIsPolishScheduled(&window)) return true;
+    } while (!deadline.hasExpired());
+    return false;
+}
+bool verifyWindowReconstruction(WindowController &window, QQuickWindow &quick, SettingsController &settings, bool expectUnsaved)
+{
+    if (settings.hasUnsavedEdits() != expectUnsaved) {
+        qCritical() << "unexpected unsaved state at visual teardown";
+        return false;
+    }
+    if (expectUnsaved) {
+        QSignalSpy confirm(&settings, &SettingsController::discardConfirmationRequested);
+        if (quick.close() || confirm.size() != 1 || !window.hasWindow()) {
+            qCritical() << "trayless close did not protect the visual fixture's rejected edit";
+            return false;
+        }
+        // Keep the application alive like the tray does. A discard would quit
+        // the application, not test closing and reopening its settings engine.
+        settings.setTrayKeepsAlive(true);
+    }
+    const QPointer<QQuickWindow> oldWindow(&quick);
+    const QPointer<QQmlEngine> oldEngine(qmlEngine(&quick));
+    if (!quick.close() || !QTest::qWaitFor([&] { return !oldWindow && !oldEngine && !window.hasWindow(); })) {
+        qCritical() << "settings window/engine did not tear down";
+        return false;
+    }
+    window.open();
+    if (window.hasWindow() && settings.hasUnsavedEdits() == expectUnsaved) return true;
+    qCritical() << "settings window did not reopen with the same edit state";
+    return false;
+}
 }
 int main(int argc, char **argv)
 {
@@ -36,7 +88,9 @@ int main(int argc, char **argv)
         peer.show();
         return app.exec();
     }
-    const bool pages = argc == 4 && QString::fromLocal8Bit(argv[1]) == "--pages";
+    const auto mode = argc == 4 ? QString::fromLocal8Bit(argv[1]) : QString();
+    const bool warmPages = mode == "--warm-pages";
+    const bool pages = mode == "--pages" || warmPages;
     if (argc != 3 && !pages) return 2;
     const auto scheme = QString::fromLocal8Bit(argv[pages ? 2 : 1]);
     if (scheme != "dark" && scheme != "light") return 2;
@@ -118,20 +172,18 @@ int main(int argc, char **argv)
             }
             return true;
         };
-        if (!QTest::qWaitFor(expected, 5000) || !QQuickTest::qWaitForPolish(quick, 5000)) return false;
-        QSignalSpy frames(quick, &QQuickWindow::frameSwapped);
-        quick->update();
-        return QTest::qWaitFor([&] { return !frames.isEmpty(); }, 5000)
-            && expected() && !QQuickTest::qIsPolishScheduled(quick);
+        return waitForStableFrame(*quick, expected);
     };
     const auto captureNative = [&](const QString &path) {
         QProcess focus; focus.start("niri", {"msg", "action", "focus-window", "--id", nativeWindow});
-        if (!focus.waitForFinished() || focus.exitCode()) return false;
+        if (!focus.waitForFinished() || focus.exitCode()) { qCritical() << "niri focus failed" << focus.readAllStandardError(); return false; }
         QProcess capture; capture.start("niri", {"msg", "action", "screenshot-window", "--path", path});
-        if (!capture.waitForFinished() || capture.exitCode()) return false;
-        return QTest::qWaitFor([&] {
+        if (!capture.waitForFinished() || capture.exitCode()) { qCritical() << "niri screenshot failed" << capture.readAllStandardError(); return false; }
+        const bool finished = QTest::qWaitFor([&] {
             QFile file(path); return file.open(QIODevice::ReadOnly) && file.readAll().endsWith(QByteArray::fromHex("49454e44ae426082"));
         }, 5000);
+        if (!finished) qCritical() << "niri did not finish writing" << path;
+        return finished;
     };
     if (!ready(window.page())) return 1;
     if (pages) {
@@ -183,32 +235,41 @@ int main(int argc, char **argv)
             return false;
         };
         const auto page = [&](SettingsController::Page target) { window.open({}, target); };
-        for (const bool minimum : {false, true}) {
-            if (!resize(minimum ? 640 : 920, minimum ? 480 : 760)) return 1;
-            const auto prefix = minimum ? QStringLiteral("min-") : QString();
+        const auto capturePages = [&](const QString &state) {
+          for (const bool minimum : {false, true}) {
+            if (!resize(minimum ? 640 : 920, minimum ? 480 : 760)) return false;
+            const auto prefix = state + (minimum ? QStringLiteral("min-") : QString());
             for (const auto target : {SettingsController::OverviewPage, SettingsController::SourcesPage,
                      SettingsController::DownloadsPage, SettingsController::LockPage, SettingsController::AboutPage}) {
                 page(target);
                 const auto name = prefix + names[target];
-                if (!shot(name)) return 1;
+                if (!shot(name)) return false;
+                if (warmPages) continue;
                 QQuickItem *viewport = nullptr;
                 for (auto *candidate : quick->findChildren<QQuickItem *>("pageViewport"))
                     if (candidate->isVisible()) { viewport = candidate; break; }
-                if (!viewport) return 1;
+                if (!viewport) return false;
                 const auto range = viewport->property("contentHeight").toDouble() - viewport->height();
                 if (range > 0 && (target == SettingsController::DownloadsPage || target == SettingsController::LockPage)) {
                     if (!minimum || target == SettingsController::DownloadsPage) {
                         viewport->setProperty("contentY", range / 2);
-                        if (!shot(name + "-middle")) return 1;
+                        if (!shot(name + "-middle")) return false;
                     }
                 }
                 if (range > 0 && (target == SettingsController::DownloadsPage || target == SettingsController::LockPage
                         || (minimum && (target == SettingsController::OverviewPage || target == SettingsController::AboutPage)))) {
                     viewport->setProperty("contentY", range);
-                    if (!shot(name + "-end")) return 1;
+                    if (!shot(name + "-end")) return false;
                     viewport->setProperty("contentY", 0);
                 }
             }
+          }
+          return true;
+        };
+        if (!capturePages({})) return 1;
+        if (warmPages) {
+            if (!stopWarmService(fixture)) return 1;
+            return capturePages("warm-") && saveJson(destination + "/manifest.json", QJsonDocument(frames)) ? 0 : 1;
         }
         if (!resize(920, 760)) return 1;
         page(SettingsController::SourcesPage);
@@ -220,10 +281,11 @@ int main(int argc, char **argv)
         sources->begin("drones");
         if (!shot("source-edit")) return 1;
         sources->dismiss();
-        // A real stale revision leaves the unsubmitted sheet fields intact.
+        // A changed sources array leaves the unsubmitted sheet fields intact.
         sources->begin(); sources->field("name", "Keep my draft");
         sources->field("source", "https://example.org/draft.json");
-        fixture.cli({"config", "set", "cache.rotationDays", "30"});
+        fixture.cli({"config", "set", "sources", "[]"});
+        if (!QTest::qWaitFor([&] { return sources->rows().isEmpty(); })) return 1;
         sources->save();
         if (!QTest::qWaitFor([&] { return !sources->busy() && !sources->draft().value("error").toString().isEmpty(); })) return 1;
         if (!shot("source-conflict")) return 1;
@@ -259,22 +321,14 @@ int main(int argc, char **argv)
         if (!shot("theme-name-only")) return 1;
         // Existing owner-test contract: an obstructed planner state root is an
         // honest storage error. Preserve the fixture's existing directory.
-        const auto stop = [&] {
-            fixture.daemon.terminate();
-            return fixture.daemon.waitForFinished(5000) && QTest::qWaitFor([&] { return fixture.controller->panel() == "unavailable"; });
-        };
-        const auto start = [&] {
-            fixture.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {});
-            return fixture.daemon.waitForStarted() && QTest::qWaitFor([&] { return fixture.controller->panel() == "settings"; });
-        };
-        if (!stop() || !QDir().rename(fixture.paths.state, fixture.paths.state + ".retained")) return 1;
+        if (!stopWarmService(fixture) || !QDir().rename(fixture.paths.state, fixture.paths.state + ".retained")) return 1;
         QFile obstruction(fixture.paths.state);
         if (!obstruction.open(QIODevice::WriteOnly)) return 1;
         obstruction.write("Owned visual fixture obstruction\n"); obstruction.close();
         page(SettingsController::DownloadsPage);
-        if (!start() || !QTest::qWaitFor([&] { return fixture.controller->serviceProperties().value("DeferReason") == "StorageError"; })) return 1;
+        if (!restartWarmService(fixture) || !QTest::qWaitFor([&] { return fixture.controller->serviceProperties().value("DeferReason") == "StorageError"; })) return 1;
         if (!shot("cache-storage-error")) return 1;
-        if (!stop() || !obstruction.remove() || !QDir().rename(fixture.paths.state + ".retained", fixture.paths.state) || !start()) return 1;
+        if (!stopWarmService(fixture) || !obstruction.remove() || !QDir().rename(fixture.paths.state + ".retained", fixture.paths.state) || !restartWarmService(fixture)) return 1;
         const auto goodConfig = fixture.cli({"config", "show", "--json"});
         if (goodConfig.isEmpty()) return 1;
         QFile config(fixture.paths.config);
@@ -291,21 +345,15 @@ int main(int argc, char **argv)
         if (!shot("settings-unreadable")) return 1;
         if (!config.setPermissions(permissions) || !QTest::qWaitFor([&] { return fixture.controller->panel() == "settings"; })) return 1;
         page(SettingsController::SourcesPage); sources->begin(); sources->field("name", "Draft survives owner loss");
-        if (!stop() || !shot("source-draft-owner-loss")) return 1;
+        if (!stopWarmService(fixture) || !shot("source-draft-owner-loss")) return 1;
         sources->dismiss();
         page(SettingsController::OverviewPage);
-        if (!shot("unavailable") || !resize(640, 480) || !shot("min-unavailable")) return 1;
+        if (!shot("warm-reconnecting") || !resize(640, 480) || !shot("min-warm-reconnecting")) return 1;
         if (!saveJson(destination + "/manifest.json",
                 QJsonDocument(QJsonObject{{"schema", 1}, {"qt", qVersion()}, {"fixture", "owned-service"}, {"frames", frames}}))) return 1;
     } else {
         const auto image = quick->grabWindow();
         if (image.isNull() || appearance->scheme() != scheme || !image.save(destination)) return 1;
     }
-    // Natural window teardown and reconstruction exercise the production owner,
-    // independently of tray lifetime (which is qualified in P6).
-    quick->close();
-    if (!QTest::qWaitFor([&] { return !window.hasWindow(); })) return 1;
-    window.open();
-    if (!window.hasWindow()) return 1;
-    return 0;
+    return verifyWindowReconstruction(window, *quick, *fixture.controller, pages) ? 0 : 1;
 }

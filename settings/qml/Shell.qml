@@ -7,6 +7,7 @@ Rectangle {
     id: root
     property alias pages: sidebar.pages
     property alias currentPage: sidebar.current
+    property alias reconnecting: sidebar.reconnecting
     default property alias content: pane.data
     signal selected(string key)
     color: IA.Appearance.colors.content

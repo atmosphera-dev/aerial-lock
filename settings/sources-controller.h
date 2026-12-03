@@ -2,10 +2,12 @@
 #include "common/client/service-connection.h"
 #include <QAbstractListModel>
 #include <QJsonArray>
+#include <functional>
 
 namespace Aerial::Settings {
 class PortalClient;
-// Stable view identity; configuration and mutations remain in SourcesController.
+struct EditBase { QJsonValue user, effective; };
+// Stable view identity across source projection and reconciliation.
 class SourceRows : public QAbstractListModel {
 public:
     explicit SourceRows(QObject *parent) : QAbstractListModel(parent) {}
@@ -25,6 +27,7 @@ class SourcesController : public QObject {
     Q_PROPERTY(bool appleAvailable READ appleAvailable NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QString checkReason READ checkReason NOTIFY changed)
 public:
     explicit SourcesController(Client::ServiceConnection &service, PortalClient &portal, QObject *parent = nullptr);
     // Notifies only on a real row change, so unrelated facts (progress,
@@ -34,9 +37,12 @@ public:
     QVariantMap draft() const;
     bool sheetOpen() const { return opened; }
     bool appleAvailable() const;
-    QString error() const { return problem.isEmpty() ? actionProblem : problem; }
-    // One sources write at a time; rows are inert until it settles.
-    bool busy() const { return pending != 0; }
+    QString error() const;
+    QString checkReason() const;
+    bool busy() const { return !service.hasSnapshot() || (pending && service.ready()); }
+    using Submit = std::function<bool(const QJsonArray &, EditBase)>;
+    void bindEdits(Submit submit);
+    void projectEdit(const QVariantMap &projection);
     Q_INVOKABLE void begin(const QString &id = {});
     Q_INVOKABLE void field(const QString &key, const QVariant &value);
     Q_INVOKABLE void dismiss();
@@ -51,19 +57,27 @@ public:
 signals:
     void changed();
     void rowsChanged();
+    void sheetOpenChanged();
 private:
     QJsonArray sources() const;
     QVariantList computeRows() const;
     QVariantList shown;
     SourceRows stableRows{this};
-    void reorderTo(int index);
-    void submit(const QJsonArray &array, const QString &revision, const QString &owner, bool sheet);
+    void reorderTo(QJsonArray list, int index);
+    void submit(const QJsonArray &array, EditBase base, const QString &id, bool sheet);
+    EditBase editBase() const;
+    void updateRows();
     Client::ServiceConnection &service;
     PortalClient &portal;
-    QJsonArray captured, dragged;
+    QJsonArray captured;
     QJsonObject fields;
-    QString revision, owner, editing, dragId, dragRevision, dragOwner, problem, actionProblem;
-    quint64 pending = 0, refresh = 0;
+    EditBase capturedBase, dragBase;
+    QString editing, dragId, problem, actionProblem, target, editError;
+    EditBase intentBase;
+    QJsonArray attempted;
+    Submit submitEdit;
+    bool pending = false;
+    quint64 refresh = 0;
     quint64 chooser = 0;
     bool opened = false, savingSheet = false;
 };

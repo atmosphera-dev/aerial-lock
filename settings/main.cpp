@@ -79,7 +79,13 @@ int main(int argc, char **argv)
         return app.exec();
     }
     Aerial::Settings::TrayController tray(settings, bus);
-    const auto quitIfUnused = [&] { if (!window.hasWindow() && !tray.keepsAlive()) app.quit(); };
+    const auto quitIfUnused = [&] {
+        settings.setTrayKeepsAlive(tray.keepsAlive());
+        if (window.hasWindow() || tray.keepsAlive()) return;
+        if (!settings.hasUnsavedEdits()) app.quit();
+        else { window.open({}); if (window.hasWindow()) settings.requestWindowClose(); }
+    };
+    QObject::connect(&settings, &Aerial::Settings::SettingsController::discardConfirmed, &app, &QCoreApplication::quit);
     QObject::connect(&window, &Aerial::Settings::WindowController::closed, &app, quitIfUnused);
     QObject::connect(&tray, &Aerial::Settings::TrayController::changed, &app, quitIfUnused);
     QObject::connect(&tray, &Aerial::Settings::TrayController::openRequested, &window, [&](int page, const QVariantMap &platform) { window.open(platform, page); });

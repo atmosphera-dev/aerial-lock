@@ -147,8 +147,11 @@ private slots:
         QCOMPARE(edited.value("id"), original.value("id")); QCOMPARE(edited.value("minResolution").toInt(), 1080);
         QCOMPARE(edited.value("future"), original.value("future")); QVERIFY(!edited.contains("maxResolution")); QVERIFY(!edited.contains("safeName"));
         s->toggle(id, false); QTRY_VERIFY(!s->rows().first().toMap().value("enabled").toBool());
+        QTRY_VERIFY(!s->busy());
+        QVERIFY(!saved(f).first().toObject().value("enabled").toBool());
         QCOMPARE(saved(f).first().toObject().value("future"), original.value("future"));
         s->beginReorder(id); s->dropBefore(""); QTRY_COMPARE(s->rows().last().toMap().value("id").toString(), id);
+        QTRY_VERIFY(!s->busy());
         QCOMPARE(saved(f).first().toObject().value("id").toString(), QString("local"));
         s->remove("local"); QTRY_COMPARE(s->rows().size(), 1);
         const auto before = bytes(f.paths.config); s->begin(id); s->field("name", "Not saved"); s->dismiss();
@@ -182,25 +185,51 @@ private slots:
         QVERIFY(!s->rows().first().toMap().value("canMoveUp").toBool());
         QVERIFY(!s->rows().last().toMap().value("canMoveDown").toBool());
     }
-    void sourceOrderCaptureRejectsExternalRevisionAndOwner_data()
+    void sourceOrderCaptureChecksChangedSourcesNotUnrelatedRevisionOrOwner_data()
     {
         QTest::addColumn<bool>("menu"); QTest::newRow("menu") << true; QTest::newRow("drag") << false;
     }
-    void sourceOrderCaptureRejectsExternalRevisionAndOwner()
+    void sourceDropPreservesQueuedToggle()
+    {
+        Fixture f; QVERIFY(f.start()); auto *s = f.controller->sources();
+        const auto folder = [&](const QString &id) {
+            return QJsonObject{{"id", id}, {"name", id.toUpper()}, {"type", "folder"}, {"source", f.root.path()}, {"enabled", true}};
+        };
+        const auto a = folder("a"), b = folder("b"), c = folder("c");
+        const QJsonArray original{a, b, c};
+        f.cli({"config", "set", "sources", QString::fromUtf8(QJsonDocument(original).toJson(QJsonDocument::Compact))});
+        QTRY_COMPARE(s->rows().size(), 3);
+        s->beginReorder("a");
+        f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished()); QTRY_VERIFY(f.controller->reconnecting());
+        s->toggle("b", false);
+        QVERIFY(!s->rows().at(1).toMap().value("enabled").toBool());
+        s->dropBefore("c");
+        QCOMPARE(QJsonDocument::fromJson(bytes(f.paths.config)).object().value("sources").toArray(), original);
+        f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {}); QVERIFY(f.daemon.waitForStarted());
+        QTRY_VERIFY(f.service->ready() && !s->busy());
+        auto disabled = b; disabled["enabled"] = false;
+        QCOMPARE(saved(f), (QJsonArray{disabled, a, c}));
+    }
+    void sourceOrderCaptureChecksChangedSourcesNotUnrelatedRevisionOrOwner()
     {
         QFETCH(bool, menu); Fixture f; QVERIFY(f.start()); auto *s = f.controller->sources();
         f.cli({"config", "set", "sources", "[{\"id\":\"a\",\"name\":\"A\",\"type\":\"folder\",\"source\":\"/home/tester/Videos\"},{\"id\":\"b\",\"name\":\"B\",\"type\":\"folder\",\"source\":\"/home/tester/Videos\"}]"});
         QTRY_COMPARE(s->rows().size(), 2);
         const auto act = [&] { if (menu) s->move("a", 1); else s->dropBefore(""); };
         s->beginReorder("a");
-        f.cli({"config", "set", "cache.rotationDays", "1"});
+        f.cli({"config", "set", "sources", "[{\"id\":\"a\",\"name\":\"Changed A\",\"type\":\"folder\",\"source\":\"/home/tester/Videos\"},{\"id\":\"b\",\"name\":\"B\",\"type\":\"folder\",\"source\":\"/home/tester/Videos\"}]"});
+        QTRY_COMPARE(s->rows().first().toMap().value("name").toString(), QString("Changed A"));
         const auto before = bytes(f.paths.config); act(); QTRY_VERIFY(!s->busy());
-        QVERIFY(!s->error().isEmpty()); QCOMPARE(bytes(f.paths.config), before);
+        QVERIFY(s->rows().first().toMap().value("editError").toString().contains("Changed elsewhere"));
+        QCOMPARE(bytes(f.paths.config), before);
         s->beginReorder("a"); const auto owner = f.service->uniqueOwner();
+        f.cli({"config", "set", "cache.rotationDays", "1"});
         f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished()); QTRY_VERIFY(!f.service->ready());
         f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {}); QVERIFY(f.daemon.waitForStarted());
         QTRY_VERIFY(f.service->ready() && f.service->uniqueOwner() != owner);
-        act(); QVERIFY(!s->busy()); QVERIFY(s->error().contains("service changed")); QCOMPARE(bytes(f.paths.config), before);
+        act(); QTRY_VERIFY(!s->busy()); QVERIFY(s->error().isEmpty());
+        QCOMPARE(saved(f).first().toObject().value("id").toString(), QString("b"));
+        QCOMPARE(QJsonDocument::fromJson(bytes(f.paths.config)).object().value("cache").toObject().value("rotationDays").toInt(), 1);
     }
     void customSourceQualityIsAnExactDraftChoice()
     {
@@ -251,15 +280,16 @@ private slots:
     {
         Fixture f; QVERIFY(f.start()); auto *s = f.controller->sources();
         s->begin(); s->field("name", "Unsubmitted"); s->field("source", "https://example.org/a.json");
-        f.cli({"config", "set", "cache.rotationDays", "1"});
+        f.cli({"config", "set", "sources", "[{\"id\":\"external\",\"name\":\"Other source\",\"type\":\"community\",\"source\":\"https://example.org/b.json\"}]"});
+        QTRY_COMPARE(s->rows().size(), 1);
         s->save(); QTRY_VERIFY(s->error().contains("Changed elsewhere"));
-        QVERIFY(s->sheetOpen()); QCOMPARE(s->draft().value("name").toString(), QString("Unsubmitted")); QCOMPARE(saved(f).size(), 0);
+        QVERIFY(s->sheetOpen()); QCOMPARE(s->draft().value("name").toString(), QString("Unsubmitted")); QCOMPARE(saved(f).size(), 1);
         f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished());
-        QTRY_COMPARE(f.controller->panel(), QString("unavailable"));
+        QTRY_VERIFY(f.controller->reconnecting()); QCOMPARE(f.controller->panel(), QString("settings"));
         QCOMPARE(s->draft().value("name").toString(), QString("Unsubmitted"));
         f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {}); QVERIFY(f.daemon.waitForStarted());
-        QTRY_COMPARE(f.controller->panel(), QString("settings")); s->field("name", "Still mine"); s->save();
-        QVERIFY(s->sheetOpen()); QVERIFY(s->error().contains("service changed")); QCOMPARE(saved(f).size(), 0);
+        QTRY_VERIFY(!f.controller->reconnecting()); s->field("name", "Still mine"); s->save();
+        QVERIFY(s->sheetOpen()); QVERIFY(s->error().contains("Changed elsewhere")); QCOMPARE(saved(f).size(), 1);
         s->dismiss();
     }
     void sourceRetryWithoutEditing()

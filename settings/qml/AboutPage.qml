@@ -67,8 +67,12 @@ PageScaffold {
             IAButton {
                 objectName: "aboutRestart"
                 visible: root.facts.canRestart
-                enabled: !root.facts.restarting
-                text: enabled ? "Restart" : "Restarting..."
+                enabled: !root.facts.restarting && !root.facts.restartReason
+                text: root.facts.restarting ? "Restarting..." : "Restart"
+                Accessible.description: root.facts.restartReason
+                HoverHandler { id: restartHover }
+                C.ToolTip.text: root.facts.restartReason
+                C.ToolTip.visible: restartHover.hovered && !!root.facts.restartReason
                 onClicked: root.controller.dispatchAction("restart-service")
             }
         }

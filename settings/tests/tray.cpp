@@ -234,6 +234,8 @@ private slots:
         auto event = [&](int index) { return request(owner, "/MenuBar", "com.canonical.dbusmenu", "Event", {item(index).id, "clicked", QVariant::fromValue(QDBusVariant(0)), uint(0)}); };
         QCOMPARE(event(3).type(), QDBusMessage::ReplyMessage); QTRY_VERIFY(f.control("automatic").value("on").toBool());
         event(3); QTRY_VERIFY(!f.control("automatic").value("on").toBool());
+        QTRY_VERIFY(!f.control("automatic").value("pending").toBool());
+        QVERIFY(f.control("automatic").value("error").toString().isEmpty());
         event(2); QTRY_VERIFY(!f.service->snapshot().jobs.isEmpty()); // Real service Acquire, even with no remote sources.
         QCOMPARE(event(0).type(), QDBusMessage::ReplyMessage); QTRY_VERIFY(window.hasWindow());
         QPointer<QQuickWindow> first;

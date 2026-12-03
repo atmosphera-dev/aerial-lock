@@ -37,7 +37,7 @@ void StatusModel::sample()
         auto automatic = acquisition.value("automatic").toObject(); automatic["enabled"] = *automaticIntent;
         acquisition["automatic"] = automatic; snapshot.effective["acquisition"] = acquisition;
     }
-    const auto next = project(snapshot, service.ready());
+    const auto next = project(snapshot, service.hasSnapshot());
     if (next != current) { current = next; emit changed(); }
 }
 void StatusModel::setAutomaticIntent(bool on, bool pending)

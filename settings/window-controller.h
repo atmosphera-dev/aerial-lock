@@ -1,6 +1,7 @@
 #pragma once
 #include <QDBusContext>
 #include <QObject>
+#include <QUrl>
 #include <QVariantMap>
 #include <memory>
 class QQmlApplicationEngine;
@@ -9,7 +10,8 @@ class SettingsController;
 class WindowController : public QObject {
     Q_OBJECT
 public:
-    explicit WindowController(SettingsController &settings, QObject *parent = nullptr);
+    explicit WindowController(SettingsController &settings, QObject *parent = nullptr,
+        QUrl source = QUrl("qrc:/settings/qml/Main.qml"));
     ~WindowController() override;
     void open(const QVariantMap &platform = {}, int page = -1);
     bool hasWindow() const;
@@ -18,8 +20,11 @@ public:
     int page() const;
 signals:
     void closed();
+private slots:
+    void disposeWindow();
 private:
     SettingsController &settings;
+    const QUrl source;
     std::unique_ptr<QQmlApplicationEngine> engine;
     bool closing = false;
     quint64 generation = 0;

@@ -187,6 +187,17 @@ struct PeerProcess {
 class DesktopTest : public QObject {
     Q_OBJECT
 private slots:
+    void failedOpenDoesNotNotifyWindowClosed()
+    {
+        Test::Fixture fixture; QVERIFY(fixture.start());
+        WindowController window(*fixture.controller, nullptr, QUrl("qrc:/settings/missing-window.qml"));
+        QSignalSpy closed(&window, &WindowController::closed);
+        QTest::ignoreMessage(QtWarningMsg, "QQmlApplicationEngine failed to load component");
+        QTest::ignoreMessage(QtWarningMsg, "qrc:/settings/missing-window.qml: No such file or directory");
+        window.open();
+        QVERIFY(!window.hasWindow());
+        QCOMPARE(closed.size(), 0);
+    }
     void portalFeedbackSurvivesPanelChanges()
     {
         PeerProcess peer; QVERIFY(peer.ready());
@@ -269,6 +280,7 @@ private slots:
         fixture.service = std::make_unique<Aerial::Client::ServiceConnection>(QDBusConnection::sessionBus(), fixture.paths, source);
         fixture.controller = std::make_unique<SettingsController>(*fixture.service); fixture.service->start();
         QTRY_VERIFY(fixture.service->errorName().endsWith("ProfileMismatch"));
+        QCOMPARE(fixture.controller->panel(), QString("connecting"));
         QTRY_VERIFY(!fixture.controller->systemd()->error().isEmpty());
         QVERIFY(!fixture.controller->systemd()->available());
         const auto owner = fixture.service->uniqueOwner(); QVERIFY(!owner.isEmpty());
@@ -276,7 +288,9 @@ private slots:
         QQuickWindow *quick = nullptr;
         for (auto *candidate : QGuiApplication::topLevelWindows()) if ((quick = qobject_cast<QQuickWindow *>(candidate))) break;
         QVERIFY(quick); QVERIFY(QTest::qWaitForWindowExposed(quick));
-        auto *retry = quick->findChild<QQuickItem *>("connectionRetry"); QVERIFY(retry); QVERIFY(retry->isVisible());
+        auto *retry = quick->findChild<QQuickItem *>("connectionRetry"); QVERIFY(retry); QVERIFY(!retry->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.controller->panel(), QString("unavailable"), 20000);
+        QVERIFY(retry->isVisible());
         auto *secondary = quick->findChild<QQuickItem *>("recoverySecondary"); QVERIFY(secondary);
         QVERIFY(!secondary->isVisible()); QVERIFY(secondary->property("text").toString().isEmpty());
         const auto click = [&](QQuickItem *item) {

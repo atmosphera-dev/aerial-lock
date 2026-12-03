@@ -116,11 +116,11 @@ PageScaffold {
             Layout.minimumWidth: 0
             visible: !!root.idle.id
             title: root.idle.title || ""
-            message: root.idle.message || ""
+            message: root.idle.actionReason ? root.idle.message + "\n" + root.idle.actionReason : (root.idle.message || "")
             validation: root.idle.severity === "error" ? IA.Presentation.Invalid
                 : root.idle.severity === "warning" ? IA.Presentation.Warning : IA.Presentation.None
             iconSource: Qt.resolvedUrl("icons/alert.svg")
-            actionText: root.idle.actionLabel || ""
+            actionText: root.idle.actionReason ? "" : (root.idle.actionLabel || "")
             controlRadius: 0
             borderColor: IA.Appearance.colors.transparent
             onActionRequested: root.controller.dispatchAction(root.idle.actionId)

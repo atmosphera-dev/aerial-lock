@@ -5,6 +5,7 @@
 #include <QDBusVariant>
 #include <QJsonDocument>
 #include <QTimer>
+#include <array>
 #include <utility>
 
 namespace Aerial::Client {
@@ -16,6 +17,10 @@ ServiceConnection::ServiceConnection(QDBusConnection bus, ConfigPaths paths, QSt
 {
     registerBusTypes();
     profile = readConfig(this->paths).profile;
+    retryTimer.setSingleShot(true);
+    graceTimer.setSingleShot(true);
+    connect(&retryTimer, &QTimer::timeout, this, &ServiceConnection::refresh);
+    connect(&graceTimer, &QTimer::timeout, this, [this] { graceDue = true; refresh(); });
 }
 ServiceConnection::~ServiceConnection() = default;
 
@@ -36,6 +41,7 @@ void ServiceConnection::start()
 {
     if (started) return;
     started = true;
+    graceTimer.start(8000);
     // Empty senders avoid Qt's synchronous well-known-name resolution. Every
     // application signal is authenticated against our verified unique owner.
     const bool subscribed = bus.connect("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged",
@@ -53,13 +59,15 @@ void ServiceConnection::start()
 void ServiceConnection::refresh()
 {
     if (!started) { start(); return; }
-    if (!verified) discover(mayActivate(paths, installedBundle));
-    else invalidate(All);
+    if (discoveryPending || pending) return;
+    discover(!snapshotVerified && mayActivate(paths, installedBundle));
 }
 
 void ServiceConnection::discover(bool activate)
 {
     if (discoveryPending) return;
+    retryTimer.stop();
+    checkingGrace = graceDue;
     discoveryPending = true;
     const auto epoch = generation;
     auto call = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner");
@@ -69,38 +77,50 @@ void ServiceConnection::discover(bool activate)
         discoveryPending = false;
         const QDBusPendingReply<QString> reply(message);
         if (!reply.isError()) { adopt(reply.value()); return; }
-        if (!activate || reply.error().name() != "org.freedesktop.DBus.Error.NameHasNoOwner") { fail(reply.error().name()); return; }
+        if (!activate || reply.error().name() != "org.freedesktop.DBus.Error.NameHasNoOwner") {
+            if (!owner.isEmpty() && reply.error().name().endsWith(".NameHasNoOwner")) adopt({}, reply.error().name());
+            else fail(reply.error().name());
+            return;
+        }
         // Only installed ordinary profiles reach this activation request. It
         // imports no caller environment; all subsequent calls use a unique name.
         const auto epoch = generation;
+        discoveryPending = true;
         auto call = QDBusMessage::createMethodCall(Service, Path, Service, "GetSettings");
         watch(bus.asyncCall(call, 5000), [this, epoch](const QDBusMessage &message) {
             if (epoch != generation) return;
+            discoveryPending = false;
             if (message.type() == QDBusMessage::ErrorMessage) fail(message.errorName());
             else discover(false);
         });
     });
 }
 
-void ServiceConnection::adopt(const QString &unique)
+void ServiceConnection::adopt(const QString &unique, const QString &missing)
 {
-    if (unique == owner && verified) { invalidate(All); return; }
+    if (unique == owner && verified) { checkingGrace = graceDue; invalidate(All); return; }
     ++generation; discoveryPending = false;
+    retryTimer.stop();
+    checkingGrace = graceDue;
     // Clear ownership/readiness before delivering terminal intent callbacks.
     verified = available = false;
     const auto active = intents;
     const auto replied = std::exchange(settling, {});
     for (const auto &completion : replied)
         finish(completion.id, completion.result, completion.error.isEmpty() ? localError("AcceptedResultUnavailable") : completion.error);
-    for (auto id : active) finish(id, {}, localError("OwnerChanged"));
+    for (auto id : active) finish(id, {}, localError(sent.contains(id) ? "OwnerChanged" : "Unavailable"));
     client.reset(); observedJobs.clear(); signaledJobs.clear(); jobSignalSerials.clear(); owner = unique;
     dirty = pending = failed = remainingJobs = 0;
     deferredProgress = 0;
-    staged = {}; published = {}; error.clear(); emit changed();
-    if (owner.isEmpty()) { fail("org.freedesktop.DBus.Error.NameHasNoOwner"); return; }
+    stale = Sources | Jobs;
+    staged = {}; error.clear();
+    if (owner.isEmpty()) { fail(missing); return; }
     const auto epoch = generation;
+    discoveryPending = true;
+    emit changed();
     watch(bus.asyncCall(propertyCall(owner, Path, Service), 5000), [this, epoch](const QDBusMessage &message) {
         if (epoch != generation) return;
+        discoveryPending = false;
         const QDBusPendingReply<QVariantMap> reply(message);
         if (reply.isError()) { fail(reply.error().name()); return; }
         if (unpack(reply.value()).toMap().value("Profile").toString() != profile) { fail(localError("ProfileMismatch")); return; }
@@ -112,22 +132,40 @@ void ServiceConnection::adopt(const QString &unique)
 
 void ServiceConnection::ownerChanged(const QString &name, const QString &, const QString &newOwner)
 {
-    if (name == Service) adopt(newOwner);
+    if (name == Service && newOwner != owner) adopt(newOwner);
 }
 void ServiceConnection::fail(const QString &name, int section)
 {
     failed |= section; pending &= ~section;
-    available = false; error = name; emit changed();
-    flushSettling();
-    // A signal received during the failed read still owns a follow-up read.
-    // Consume it now rather than waiting for another section to finish. Never
-    // retry a mutation, or a read for which no invalidation was received.
-    dirty |= std::exchange(deferredProgress, 0);
-    if (verified && dirty) sample();
+    if (!section || section & Core) {
+        available = false; error = name;
+        if (!section) failed |= Core;
+        if (pending) emit changed();
+    }
+    publish();
+}
+void ServiceConnection::roundFailed()
+{
+    constexpr std::array delays{1000, 2000, 5000, 15000, 30000};
+    const auto delay = delays[qMin(consecutiveFailures, int(delays.size()) - 1)];
+    if (consecutiveFailures < int(delays.size())) ++consecutiveFailures;
+    verified = false;
+    dirty = deferredProgress = 0;
+    graceChecked |= checkingGrace;
+    retryTimer.start(delay);
+    emit changed();
+    flushSettling(false);
+    if (graceDue && !graceChecked) refresh();
+}
+void ServiceConnection::roundSucceeded()
+{
+    consecutiveFailures = 0;
+    graceTimer.stop();
+    retryTimer.start(30000);
 }
 void ServiceConnection::disconnected()
 {
-    adopt({}); fail("org.freedesktop.DBus.Error.Disconnected");
+    adopt({}, "org.freedesktop.DBus.Error.Disconnected");
 }
 bool ServiceConnection::fromOwner(const QDBusMessage &message) const { return !owner.isEmpty() && message.service() == owner; }
 void ServiceConnection::propertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated, const QDBusMessage &message)
@@ -177,7 +215,7 @@ void ServiceConnection::jobFinished(const QString &, const QString &, const QDBu
 void ServiceConnection::invalidate(int sections)
 {
     dirty |= sections;
-    if (verified) sample();
+    if (!discoveryPending && verified && !(failed & Core)) sample();
 }
 void ServiceConnection::progress(int sections)
 {
@@ -246,9 +284,9 @@ void ServiceConnection::sampleJobs()
                 } else if (reply.error().type() == QDBusError::UnknownObject || reply.error().type() == QDBusError::UnknownInterface) {
                     // Retention may remove a listed job between ListJobs/GetAll.
                     dirty |= Jobs;
-                } else { failed |= Jobs; available = false; error = reply.error().name(); emit changed(); }
+                } else failed |= Jobs;
                 if (--remainingJobs == 0) {
-                    if (failed & Jobs) fail(error, Jobs);
+                    if (failed & Jobs) fail({}, Jobs);
                     else settled(Jobs);
                 }
             });
@@ -258,40 +296,72 @@ void ServiceConnection::sampleJobs()
 void ServiceConnection::settled(int section)
 {
     pending &= ~section;
-    if (dirty) sample();
+    if (dirty && !(failed & Core)) sample();
     publish();
 }
 void ServiceConnection::publish()
 {
-    if (pending || dirty || failed || !verified) return;
+    if (pending) return;
+    if (failed & Core) { roundFailed(); return; }
+    if (dirty) { sample(); return; }
+    if (!verified) return;
     // Cross-section revision agreement is the final bootstrap barrier.
     if (staged.properties.value("ConfigRevision").toString() != staged.revision) { invalidate(Settings | Facts); return; }
-    published = staged; available = true; error.clear(); emit changed();
-    flushSettling();
+    stale = failed & (Jobs | Sources);
+    staged.sourcesCurrent = !(stale & Sources);
+    if (stale & Jobs) staged.jobs = published.jobs;
+    if (stale & Sources) staged.sources = published.sources;
+    published = staged; available = snapshotVerified = true; error.clear();
+    if (!retryTimer.isActive() && !discoveryPending) roundSucceeded();
+    emit changed();
+    flushSettling(true);
     const auto next = std::exchange(deferredProgress, 0);
     if (next) invalidate(next);
 }
-void ServiceConnection::flushSettling()
+void ServiceConnection::flushSettling(bool readbackVerified)
 {
     const auto done = std::exchange(settling, {});
-    for (const auto &completion : done) finish(completion.id, completion.result, completion.error);
+    for (const auto &completion : done) finish(completion.id, completion.result,
+        !readbackVerified && completion.error.isEmpty() ? localError("AcceptedResultUnavailable") : completion.error);
+}
+
+bool ServiceConnection::canMutate(const QString &method) const
+{
+    if (!ready() || !verified) return false;
+    if (method == "Cancel") return jobsFresh();
+    if (method == "Refresh" || method == "Acquire") return sourcesFresh();
+    return true;
 }
 
 quint64 ServiceConnection::mutate(const QString &method, const QVariantList &arguments)
 {
     const auto id = ++nextIntent; intents.insert(id);
     const auto epoch = generation;
-    if (!available || !verified) {
+    if (!canMutate(method)) {
         QTimer::singleShot(0, this, [this, id] { finish(id, {}, localError("Unavailable")); }); return id;
     }
     auto call = QDBusMessage::createMethodCall(owner, Path, Properties, "Get");
     call.setAutoStartService(false); call << QString(Service) << QString("Profile");
-    watch(bus.asyncCall(call, 5000), [this, id, epoch, method, arguments](const QDBusMessage &message) {
+    const auto preflightRevision = published.revision;
+    watch(bus.asyncCall(call, 5000), [this, id, epoch, method, arguments, preflightRevision](const QDBusMessage &message) {
         if (epoch != generation || !intents.contains(id)) return;
         const QDBusPendingReply<QDBusVariant> reply(message);
-        if (reply.isError()) { finish(id, {}, reply.error().name()); return; }
-        if (unpack(QVariant::fromValue(reply.value())).toString() != profile) { finish(id, {}, localError("ProfileMismatch")); return; }
+        if (reply.isError()) {
+            fail(reply.error().name());
+            finish(id, {}, localError("Unavailable"));
+            return;
+        }
+        if (unpack(QVariant::fromValue(reply.value())).toString() != profile) {
+            available = verified = false;
+            fail(localError("ProfileMismatch"));
+            finish(id, {}, localError("Unavailable"));
+            return;
+        }
+        if (!canMutate(method) || (method == "UpdateSettings" && published.revision != preflightRevision)) {
+            finish(id, {}, localError("Unavailable")); return;
+        }
         // asyncCall on a unique generated proxy: no lookup, retry or new owner.
+        sent.insert(id);
         watch(client->asyncCallWithArgumentList(method, arguments), [this, id, epoch, method](const QDBusMessage &message) {
             if (epoch != generation || !intents.contains(id)) return;
             QDBusError error;
@@ -306,13 +376,15 @@ quint64 ServiceConnection::mutate(const QString &method, const QVariantList &arg
             // Report the reply only with a snapshot sampled after it, so a
             // caller's next intent never carries the pre-mutation revision.
             settling.append({id, result, error.name()});
-            invalidate(All);
+            if (verified) invalidate(All);
+            else flushSettling(false);
         });
     });
     return id;
 }
 void ServiceConnection::finish(quint64 id, const QVariant &result, const QString &error)
 {
+    sent.remove(id);
     if (intents.remove(id)) emit mutationFinished(id, result, error);
 }
 quint64 ServiceConnection::updateSettings(const QString &revision, const QJsonObject &patch)

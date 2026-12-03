@@ -21,10 +21,15 @@ QString encoded(const QVariant &value)
 QVariantMap choice(const QString &label, const QVariant &value) { return {{"label", label}, {"value", value}, {"token", encoded(value)}}; }
 QString shortError(const QString &error)
 {
-    if (error.endsWith(".AcceptedResultUnavailable")) return "The previous service accepted this change, but its updated state is unavailable. Check the service state before trying again.";
-    if (error.endsWith(".Conflict")) return "Changed elsewhere. The service value has been restored. Try your change again.";
-    if (error.endsWith(".InvalidSetting")) return "The service rejected this value. Its current value has been restored.";
+    if (error.endsWith(".Conflict")) return "Changed elsewhere. Your attempted value was not saved. Review it before trying again.";
+    if (error.endsWith(".InvalidSetting")) return "The service rejected this value. Correct it and try again.";
     return "Couldn't save: " + error.section('.', -1) + ".";
+}
+QString settingPath(const QString &key) { return key == "automatic" ? QString("acquisition.automatic.enabled") : key; }
+bool isUncertainReply(const QString &error)
+{
+    return error.endsWith(".AcceptedResultUnavailable") || error.endsWith(".OwnerChanged") || error.endsWith(".NoReply")
+        || error.endsWith(".Disconnected") || error.endsWith(".Timeout") || error.endsWith(".ServiceUnknown");
 }
 }
 SettingsController::SettingsController(Client::ServiceConnection &service, QObject *parent)
@@ -32,6 +37,11 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
       cacheController(service), themeCatalog(service), systemdController(QDBusConnection::sessionBus()),
       noticesModel(service, sourceController, systemdController, *cacheController.statusModel())
 {
+    sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
+        if (panel() != "settings") return false;
+        enqueueEdit("sources", array.toVariantList(), std::move(base));
+        return true;
+    });
     connect(&systemdController, &SystemdController::changed, this, &SettingsController::changed);
     connect(&portalClient, &PortalClient::finished, this, [this](quint64 id, const QString &, bool, const QString &error) {
         const auto target = aboutRequests.key(id);
@@ -41,6 +51,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
         emit changed();
     });
     connect(this, &SettingsController::changed, this, [this] {
+        sourceController.projectEdit(projectEdit("sources"));
         const auto automatic = controls().value("automatic").toMap();
         statusModel()->setAutomaticIntent(automatic.value("on").toBool(), automatic.value("pending").toBool());
         noticesModel.setDownloadErrors(cacheController.error(), errors.value("automatic"));
@@ -49,46 +60,74 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
         noticesModel.setDownloadErrors(cacheController.error(), errors.value("automatic"));
     });
     connect(&service, &Client::ServiceConnection::changed, this, &SettingsController::sampled);
-    connect(&service, &Client::ServiceConnection::mutationFinished, this, [this](quint64 id, const QVariant &result, const QString &error) {
-        auto it = intents.find(id);
-        if (it == intents.end()) return;
-        const auto key = it->key;
-        if (latest.value(key) != id) { intents.erase(it); return; }
-        if (!error.isEmpty()) {
-            errors[key] = shortError(error); latest.remove(key); intents.erase(it);
-            this->service.refresh();
-        } else {
-            it->finished = true; it->revision = result.toString();
-            // The client delivers completion after its post-reply read. Use
-            // that coherent snapshot directly, or retain the intent for recovery.
-            if (this->service.ready()) { sampled(); return; }
-            this->service.refresh();
-        }
-        observeIdleWrites();
-        emit changed();
-    });
+    connect(&service, &Client::ServiceConnection::mutationFinished, this, &SettingsController::editReplied);
+    connect(this, &SettingsController::changed, this, &SettingsController::unsavedEditsChanged);
+    connect(&sourceController, &SourcesController::sheetOpenChanged, this, &SettingsController::unsavedEditsChanged);
     sampled();
 }
 void SettingsController::sampled()
 {
-    if (service.ready()) {
-        for (auto it = intents.begin(); it != intents.end();) {
-            if (it->finished) {
-                if (latest.value(it->key) == it.key()) latest.remove(it->key);
-                it = intents.erase(it);
-            } else ++it;
-        }
-    }
-    if (!editOwner.isEmpty() && (editOwner != service.uniqueOwner() || service.errorName().endsWith("ProfileMismatch"))) {
-        // Temporary read failure is not an owner change. Only this owner may
-        // receive unsent edits after its coherent snapshot becomes available.
-        for (const auto &key : editOrder) errors[key] = shortError(service.errorName());
-        queued.clear(); editOrder.clear();
-        editOwner.clear();
-    }
+    settleEdit();
     dispatchEdit();
     observeIdleWrites();
     emit changed();
+}
+EditBase SettingsController::editBase(const QString &key) const
+{
+    const auto path = settingPath(key);
+    return {leaf(service.snapshot().user, path), leaf(service.snapshot().effective, path)};
+}
+bool SettingsController::overlaps(const Edit &edit) const
+{
+    const auto latest = editBase(edit.key);
+    return latest.user != edit.base.user || latest.effective != edit.base.effective;
+}
+QVariantMap SettingsController::projectEdit(const QString &key) const
+{
+    QVariant value = unresolved.value(key, editBase(key).effective.toVariant());
+    const bool inFlight = activeEdit && activeEdit->edit.key == key;
+    if (inFlight) value = activeEdit->edit.value;
+    if (queued.contains(key)) value = queued.value(key).value;
+    return {{"value", value}, {"pending", inFlight || queued.contains(key)}, {"error", errors.value(key)}};
+}
+void SettingsController::editReplied(quint64 id, const QVariant &result, const QString &error)
+{
+    if (!activeEdit || id != activeEdit->id) return;
+    if (error.endsWith(".Unavailable")) {
+        const auto edit = activeEdit->edit;
+        activeEdit.reset();
+        if (queued.contains(edit.key)) editOrder.removeOne(edit.key);
+        else queued[edit.key] = edit;
+        editOrder.prepend(edit.key);
+    } else if (error.isEmpty() || isUncertainReply(error)) {
+        activeEdit->replied = true;
+        activeEdit->revision = result.toString();
+    } else {
+        const auto edit = activeEdit->edit;
+        activeEdit.reset();
+        errors[edit.key] = shortError(error);
+        unresolved[edit.key] = edit.value;
+    }
+    sampled();
+}
+void SettingsController::settleEdit()
+{
+    if (!activeEdit || !activeEdit->replied || !service.ready()) return;
+    const auto edit = activeEdit->edit;
+    const auto fresh = editBase(edit.key);
+    const auto confirmed = !activeEdit->revision.isEmpty() && service.snapshot().revision == activeEdit->revision;
+    activeEdit.reset();
+    if (confirmed || fresh.user == QJsonValue::fromVariant(edit.value)) {
+        // A newer edit of this key may have been queued behind our write.
+        // Advance its baseline only past the intent we just confirmed.
+        if (queued.contains(edit.key)) queued[edit.key].base = fresh;
+        errors.remove(edit.key);
+        unresolved.remove(edit.key);
+    } else {
+        errors[edit.key] = "Couldn't confirm whether this change was saved. Review the attempted value before trying again.";
+        unresolved[edit.key] = queued.contains(edit.key) ? queued.take(edit.key).value : edit.value;
+        editOrder.removeOne(edit.key);
+    }
 }
 QVariantMap SettingsController::controls() const
 {
@@ -101,11 +140,10 @@ QVariantMap SettingsController::controls() const
         "acquisition.automatic.power.battery", "acquisition.automatic.power.unknown", "cache.maxBytes", "cache.rotationDays",
         "theme", "backgroundColor", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock"};
     for (const auto &key : keys) {
-        const auto settingPath = key == "automatic" ? QString("acquisition.automatic.enabled") : key;
-        QVariant value = leaf(snapshot.effective, settingPath).toVariant();
+        const auto path = settingPath(key);
+        const auto edit = projectEdit(key);
+        const auto value = edit.value("value");
         const bool inherited = key != "automatic" && (leaf(snapshot.user, key).isUndefined() || leaf(snapshot.user, key) != leaf(snapshot.effective, key));
-        if (latest.contains(key)) value = intents.value(latest.value(key)).value;
-        if (queued.contains(key)) value = queued.value(key);
         QVariantList choices;
         if (key == "acquisition.checkIntervalSeconds") choices = {choice("Every hour", 3600), choice("Every 6 hours", 21600), choice("Every day", 86400)};
         if (key == "acquisition.automatic.allowedResolutions") choices = {choice("Up to 1080p", QVariantList{1080}), choice("Allow 4K", QVariantList{1080, 2160})};
@@ -120,14 +158,14 @@ QVariantMap SettingsController::controls() const
         const bool custom = !choices.isEmpty() && selected < 0;
         if (custom) { choices.prepend(choice("Custom: " + encoded(value), value)); selected = 0; }
         const bool on = key == "acquisition.automatic.allowedResolutions" ? value.toList().contains(2160) : value.toBool();
-        QString problem = errors.value(key);
+        QString problem = edit.value("error").toString();
         for (const auto &entry : snapshot.properties.value("SettingsDiagnostics").toList()) {
             const auto diagnostic = entry.toMap();
-            const auto path = diagnostic.value("settingPath").toString();
-            if (problem.isEmpty() && !path.isEmpty() && (settingPath == path || settingPath.startsWith(path + '.')))
-                problem = "Using the service default: invalid setting at " + path + ".";
+            const auto invalid = diagnostic.value("settingPath").toString();
+            if (problem.isEmpty() && !invalid.isEmpty() && (path == invalid || path.startsWith(invalid + '.')))
+                problem = "Using the service default: invalid setting at " + invalid + ".";
         }
-        QVariantMap descriptor{{"value", value}, {"on", on}, {"inherited", inherited}, {"pending", latest.contains(key) || queued.contains(key)},
+        QVariantMap descriptor{{"value", value}, {"on", on}, {"inherited", inherited}, {"pending", edit.value("pending")},
             {"error", problem}, {"choices", choices}, {"selected", selected}, {"custom", custom}};
         if (key == "backgroundColor") {
             const QColor color(value.toString());
@@ -140,7 +178,8 @@ QVariantMap SettingsController::controls() const
 }
 QString SettingsController::panel() const
 {
-    if (!service.ready()) return "unavailable";
+    if (!service.hasSnapshot()) return service.coldOutage() ? "unavailable" : "connecting";
+    if (reconnecting()) return "settings";
     for (const auto &entry : service.snapshot().properties.value("SettingsDiagnostics").toList())
         if (entry.toMap().value("severity").toString() == "error") return "diagnostic";
     return "settings";
@@ -193,32 +232,63 @@ void SettingsController::edit(const QString &key, const QVariant &value)
     if (!controls().contains(key) || panel() != "settings") return;
     const QVariant sent = key == "acquisition.automatic.allowedResolutions" && value.metaType().id() == QMetaType::Bool
         ? QVariant(value.toBool() ? QVariantList{1080, 2160} : QVariantList{1080}) : value;
+    enqueueEdit(key, sent, editBase(key));
+}
+void SettingsController::enqueueEdit(const QString &key, const QVariant &value, EditBase base)
+{
     errors.remove(key);
-    editOwner = service.uniqueOwner();
-    if (!queued.contains(key)) editOrder.append(key);
-    queued[key] = sent;
+    unresolved.remove(key);
+    if (queued.contains(key)) queued[key].value = value;
+    else { queued[key] = {key, value, std::move(base)}; editOrder.append(key); }
     dispatchEdit(); observeIdleWrites(); emit changed();
 }
 void SettingsController::observeIdleWrites()
 {
     bool pending = false;
     for (auto it = queued.cbegin(); it != queued.cend(); ++it) pending |= it.key().startsWith("idle.");
-    for (const auto &intent : intents) pending |= intent.key.startsWith("idle.");
+    pending |= activeEdit && activeEdit->edit.key.startsWith("idle.");
     systemdController.setIdleWritesPending(pending);
 }
 void SettingsController::dispatchEdit()
 {
     // Only unsent edits may be coalesced. Never replay a rejected mutation, and
     // wait for its post-reply snapshot before choosing the next revision.
-    if (!intents.isEmpty() || editOrder.isEmpty() || panel() != "settings") return;
-    const auto key = editOrder.takeFirst();
-    const auto sent = queued.take(key);
-    errors.remove(key);
-    const auto id = key == "automatic" ? service.setPaused(!sent.toBool())
-        : service.updateSettings(service.snapshot().revision, Client::settingPatch(key, QJsonValue::fromVariant(sent)));
-    intents[id] = {key, sent, false, {}}; latest[key] = id;
+    if (activeEdit || !service.ready() || panel() != "settings") return;
+    while (!editOrder.isEmpty()) {
+        const auto edit = queued.take(editOrder.takeFirst());
+        if (overlaps(edit)) {
+            errors[edit.key] = shortError(".Conflict");
+            unresolved[edit.key] = edit.value;
+            continue;
+        }
+        const auto id = service.updateSettings(service.snapshot().revision, Client::settingPatch(settingPath(edit.key), QJsonValue::fromVariant(edit.value)));
+        activeEdit = InFlight{edit, id, false, {}};
+        break;
+    }
 }
 void SettingsController::retry() { service.refresh(); }
+bool SettingsController::canStartService() const
+{
+    if (!service.coldOutage() || !service.defaultProfile() || !systemdController.available()) return false;
+    const auto error = service.errorName().section('.', -1);
+    const auto unit = systemdController.units().value("aerial.service").toMap();
+    const auto file = unit.value("fileState").toString();
+    const auto active = unit.value("active").toString();
+    return (error == "NameHasNoOwner" || error == "ServiceUnknown") && !file.startsWith("masked")
+        && !file.isEmpty() && file != "unknown" && file != "not-found" && (active == "inactive" || active == "failed")
+        && !systemdController.pending("aerial.service");
+}
+bool SettingsController::hasUnsavedEdits() const
+{
+    return sourceController.sheetOpen() || activeEdit || !queued.isEmpty() || !unresolved.isEmpty();
+}
+bool SettingsController::requestWindowClose()
+{
+    if (trayKeepsAlive || !hasUnsavedEdits()) return true;
+    emit discardConfirmationRequested();
+    return false;
+}
+void SettingsController::confirmDiscardAndQuit() { emit discardConfirmed(); }
 void SettingsController::dispatchAction(const QString &id, const QString &sourceId)
 {
     const auto facts = statusModel()->facts();
@@ -226,14 +296,15 @@ void SettingsController::dispatchAction(const QString &id, const QString &source
     if (!id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
     if (!id.isEmpty() && id == facts.value("secondaryActionId")) { edit("automatic", id == "resume-downloads"); return; }
     if (id == "retry-service") { retry(); return; }
-    if (id == "start-service" && panel() == "unavailable") { systemdController.operate("aerial.service", "start"); return; }
-    if (id == "restart-service") { systemdController.operate("aerial.service", "restart"); return; }
+    if (id == "start-service" && canStartService()) { systemdController.operate("aerial.service", "start"); return; }
+    if (id == "restart-service" && about().value("restartReason").toString().isEmpty() && about().value("canRestart").toBool()) { systemdController.operate("aerial.service", "restart"); return; }
     if (id == "open-settings-folder") { openSettingsFolder(); return; }
     if (id == "open-cache-folder") { openCacheFolder(); return; }
     if (id == "clean-up" && panel() == "settings") { cacheController.prepareCleanup(); return; }
     for (const auto &entry : noticesModel.entries()) {
         const auto notice = entry.toMap();
         if (id.isEmpty() || notice.value("actionId") != id || notice.value("sourceId").toString() != sourceId) continue;
+        if (!notice.value("actionReason").toString().isEmpty()) return;
         if (id == "turn-on-idle") emit idleConfirmationRequested();
         else if (id == "start-idle" || id == "restart-idle") systemdController.operate("aerial-idle.service", id == "start-idle" ? "start" : "restart");
         else if (id == "retry-source" && panel() == "settings") sourceController.retry(sourceId);
@@ -242,7 +313,7 @@ void SettingsController::dispatchAction(const QString &id, const QString &source
 }
 void SettingsController::confirmIdleEnable()
 {
-    if (noticesModel.idle().value("actionId") == "turn-on-idle") systemdController.operate("aerial-idle.service", "enableStart");
+    if (service.ready() && noticesModel.idle().value("actionId") == "turn-on-idle") systemdController.operate("aerial-idle.service", "enableStart");
 }
 QVariantMap SettingsController::about() const
 {
@@ -252,7 +323,8 @@ QVariantMap SettingsController::about() const
     const auto unit = systemdController.units().value("aerial.service").toMap();
     const auto file = unit.value("fileState").toString();
     const bool pending = systemdController.pending("aerial.service");
-    const auto observed = !service.ready() ? QString("Service not connected") : QString("aerial, running");
+    const auto observed = service.ready() ? QString("aerial, running")
+        : reconnecting() ? QString("Service is reconnecting.") : QString("Service not connected");
     const auto note = !systemdController.available() ? QString("No systemd user manager. Restart aerial manually.")
         : file.startsWith("masked") ? QString("The user unit is masked. Aerial will not unmask it.")
         : file == "not-found" ? QString("The aerial user unit is not installed. Restart aerial manually.")
@@ -261,6 +333,7 @@ QVariantMap SettingsController::about() const
     return {{"version", "aerial " + p.value("Version").toString() + ", interface version " + p.value("ApiVersion").toString()},
         {"release", version.isEmpty() ? "Version unavailable" : "Version " + version}, {"state", state},
         {"serviceState", observed}, {"serviceNote", note}, {"canRestart", note.isEmpty()}, {"restarting", pending},
+        {"restartReason", service.ready() ? QString() : QString("Service is reconnecting.")},
         {"restartError", note.isEmpty() ? systemdController.operationErrors().value("aerial.service").toString() : QString()},
         {"errors", aboutErrors}, {"config", paths.value("config").toString()}, {"cache", paths.value("cache").toString()}, {"paths", paths}};
 }

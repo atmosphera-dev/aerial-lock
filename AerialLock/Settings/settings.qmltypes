@@ -9,6 +9,8 @@ Module {
         Property { name: "controls"; type: "QVariantMap"; isReadonly: true }
         Property { name: "panel"; type: "QString"; isReadonly: true }
         Property { name: "diagnostic"; type: "QString"; isReadonly: true }
+        Property { name: "reconnecting"; type: "bool"; isReadonly: true }
+        Property { name: "canStartService"; type: "bool"; isReadonly: true }
         Property { name: "status"; type: "QString"; isReadonly: true }
         Property { name: "statusModel"; type: "Aerial::Settings::StatusModel"; isPointer: true; isReadonly: true }
         Property { name: "notices"; type: "Aerial::Settings::NoticesModel"; isPointer: true; isReadonly: true }
@@ -41,6 +43,8 @@ Module {
             Parameter { name: "value"; type: "QVariant" }
         }
         Method { name: "retry" }
+        Method { name: "requestWindowClose"; type: "bool" }
+        Method { name: "confirmDiscardAndQuit" }
         Method {
             name: "choose"
             Parameter { name: "key"; type: "QString" }
@@ -59,6 +63,7 @@ Module {
         Property { name: "appleAvailable"; type: "bool"; isReadonly: true }
         Property { name: "error"; type: "QString"; isReadonly: true }
         Property { name: "busy"; type: "bool"; isReadonly: true }
+        Property { name: "checkReason"; type: "QString"; isReadonly: true }
         Signal { name: "changed" }
         Signal { name: "rowsChanged" }
         Method { name: "begin"; Parameter { name: "id"; type: "QString" } }
@@ -98,6 +103,8 @@ Module {
         Property { name: "facts"; type: "QVariantMap"; isReadonly: true }
         Property { name: "activity"; type: "QVariantList"; isReadonly: true }
         Property { name: "cleanup"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "actionReason"; type: "QString"; isReadonly: true }
+        Property { name: "cleanupReason"; type: "QString"; isReadonly: true }
         Property { name: "error"; type: "QString"; isReadonly: true }
         Signal { name: "changed" }
         Method { name: "fetchOrStop" }

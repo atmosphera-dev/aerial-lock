@@ -177,15 +177,27 @@ QVariantMap CacheController::cleanup() const
 {
     return {{"state", cleanupState}, {"visible", cleanupVisible}, {"message", pruneResult.isEmpty() ? QString() : outcome(pruneResult, preview)}, {"error", problem}};
 }
+QString CacheController::actionReason() const
+{
+    if (!service.ready()) return "Service is reconnecting.";
+    if (!service.jobsFresh()) return "Download status is not up to date.";
+    if (transfer().isEmpty() && !service.sourcesFresh()) return "Source status is not up to date.";
+    return {};
+}
+QString CacheController::cleanupReason() const
+{
+    if (!service.ready()) return "Service is reconnecting.";
+    return service.jobsFresh() ? QString() : "Activity is not up to date.";
+}
 void CacheController::fetchOrStop()
 {
-    if (!service.ready() || action) return;
+    if (!actionReason().isEmpty() || action) return;
     const auto current = transfer(); problem.clear();
     action = current.isEmpty() ? service.acquire() : service.cancel(QDBusObjectPath(current.value("path").toString())); emit changed();
 }
 void CacheController::prune(bool dryRun)
 {
-    if (!service.ready() || pending || !jobPath.isEmpty()) return;
+    if (!cleanupReason().isEmpty() || pending || !jobPath.isEmpty()) return;
     preview = dryRun; jobOwner = service.uniqueOwner(); pruneResult.clear(); problem.clear(); cleanupState = "pending"; cleanupVisible = true;
     pending = service.prune(dryRun); emit changed();
 }
@@ -197,7 +209,7 @@ void CacheController::sampled()
     if (!jobPath.isEmpty()) {
         if (service.uniqueOwner() != jobOwner) {
             jobPath.clear(); cleanupState = "error"; problem = "The service changed while cleaning up. Check Recent activity before trying again.";
-        } else if (!service.ready()) {
+        } else if (!service.jobsFresh()) {
             cleanupState = "error";
             problem = "Cleanup was accepted, but its result could not be read. Retry the service connection to check its result; do not repeat cleanup.";
         } else {

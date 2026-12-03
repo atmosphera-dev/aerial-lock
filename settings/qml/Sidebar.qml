@@ -7,6 +7,7 @@ Rectangle {
     id: root
     property var pages: []
     property string current: "overview"
+    property bool reconnecting: false
     signal selected(string key)
     color: IA.Appearance.colors.canvas
 
@@ -48,5 +49,15 @@ Rectangle {
             }
         }
         Item { Layout.fillHeight: true }
+    }
+    IALabel {
+        objectName: "reconnectingLabel"
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: Insets.edge
+        visible: root.reconnecting
+        text: "Reconnecting..."
+        foregroundColor: IA.Appearance.colors.secondaryText
+        fontPixelSize: IA.Appearance.typography.supportingSize
     }
 }

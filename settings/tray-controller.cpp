@@ -205,7 +205,11 @@ QString TrayController::badge(const QVariantMap &p, bool downloading, bool pause
 void TrayController::sample()
 {
     const auto facts = settings.statusModel()->facts();
-    transfer->setText(facts.value("primaryActionId").toString().isEmpty() ? "Check service status" : facts.value("primaryActionLabel").toString());
+    const auto id = facts.value("primaryActionId").toString();
+    const auto reason = id == "fetch-videos" || id == "stop-download" ? settings.cache()->actionReason() : QString();
+    const auto label = id.isEmpty() ? QString("Check service status") : facts.value("primaryActionLabel").toString();
+    transfer->setEnabled(reason.isEmpty());
+    transfer->setText(reason.isEmpty() ? label : label + " - " + reason);
     pause->setText(facts.value("secondaryActionId").toString().isEmpty() ? "Review settings" : facts.value("secondaryActionLabel").toString());
     if (item) {
         item->update(facts.value("attention").toBool() ? "NeedsAttention" : "Active", pixmaps(facts.value("badge").toString()), pixmaps("problem"), tooltip());

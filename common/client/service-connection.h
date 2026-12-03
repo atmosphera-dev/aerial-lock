@@ -3,6 +3,7 @@
 #include <QDBusConnection>
 #include <QDBusPendingCall>
 #include <QSet>
+#include <QTimer>
 #include <functional>
 #include <memory>
 
@@ -18,12 +19,18 @@ public:
         QString revision;
         QVariantMap properties;
         QVariantList sources, jobs;
+        bool sourcesCurrent = false;
     };
     ServiceConnection(QDBusConnection bus, ConfigPaths paths, QString installedBundle, QObject *parent = nullptr);
     ~ServiceConnection() override;
     void start();
     void refresh();
     bool ready() const { return available; }
+    bool hasSnapshot() const { return snapshotVerified; }
+    bool coldOutage() const { return !snapshotVerified && graceChecked && consecutiveFailures >= 2; }
+    bool sourcesFresh() const { return available && !(stale & Sources); }
+    bool jobsFresh() const { return available && !(stale & Jobs); }
+    bool defaultProfile() const { return mayActivate(paths, installedBundle); }
     QString errorName() const { return error; }
     QString uniqueOwner() const { return owner; }
     const Snapshot &snapshot() const { return published; }
@@ -45,12 +52,14 @@ private slots:
     void jobFinished(const QString &, const QString &, const QDBusMessage &message);
     void disconnected();
 private:
-    enum Section { Settings = 1, Facts = 2, Sources = 4, Jobs = 8, All = 15 };
+    enum Section { Settings = 1, Facts = 2, Sources = 4, Jobs = 8, Core = Settings | Facts, All = 15 };
     using Completion = std::function<void(const QDBusMessage &)>;
     void watch(const QDBusPendingCall &call, Completion complete);
     void discover(bool activate);
-    void adopt(const QString &unique);
+    void adopt(const QString &unique, const QString &missing = "org.freedesktop.DBus.Error.NameHasNoOwner");
     void fail(const QString &name, int section = 0);
+    void roundFailed();
+    void roundSucceeded();
     void invalidate(int sections);
     void sample();
     void settled(int section);
@@ -71,9 +80,14 @@ private:
     QSet<quint64> intents;
     struct Settled { quint64 id; QVariant result; QString error; };
     QList<Settled> settling;
-    void flushSettling();
+    void flushSettling(bool readbackVerified);
+    bool canMutate(const QString &method) const;
+    QSet<quint64> sent;
     int dirty = 0, pending = 0, failed = 0, remainingJobs = 0;
+    int stale = Sources | Jobs, consecutiveFailures = 0;
     bool started = false, verified = false, available = false, discoveryPending = false;
+    bool snapshotVerified = false, graceDue = false, graceChecked = false, checkingGrace = false;
+    QTimer retryTimer, graceTimer;
     int deferredProgress = 0;
     void progress(int sections);
 };

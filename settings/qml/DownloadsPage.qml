@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as C
 import AerialLock.Settings
 import InterActive
 import InterActive.Foundation as IA
@@ -103,6 +104,11 @@ PageScaffold {
             IAButton {
                 objectName: "prepareCleanup"
                 text: "Clean up"
+                enabled: !root.controller.cache.cleanupReason
+                Accessible.description: root.controller.cache.cleanupReason
+                HoverHandler { id: cleanupHover }
+                C.ToolTip.text: root.controller.cache.cleanupReason
+                C.ToolTip.visible: cleanupHover.hovered && !!root.controller.cache.cleanupReason
                 onClicked: root.controller.cache.prepareCleanup()
             }
         }

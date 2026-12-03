@@ -14,11 +14,10 @@ int indexOf(const QJsonArray &array, const QString &id)
     for (int i = 0; i < array.size(); ++i) if (array[i].toObject().value("id").toString() == id) return i;
     return -1;
 }
-QString failure(const QString &name)
+bool changedSource(const QJsonArray &before, const QJsonArray &after, const QString &id)
 {
-    if (name.endsWith(".AcceptedResultUnavailable")) return "The previous service accepted this source change, but its result is unavailable. Check the source list before trying again.";
-    return name.endsWith(".Conflict") ? "Changed elsewhere. Your draft is kept. Close and reopen to edit the latest source list."
-        : "Couldn't save sources. Your draft is kept. Check the source details and try again.";
+    const int oldIndex = indexOf(before, id), newIndex = indexOf(after, id);
+    return oldIndex != newIndex || (oldIndex >= 0 && before[oldIndex] != after[newIndex]);
 }
 }
 QVariant SourceRows::data(const QModelIndex &index, int role) const
@@ -53,38 +52,83 @@ SourcesController::SourcesController(Client::ServiceConnection &service, PortalC
         if (!error.isEmpty()) { problem = error; emit changed(); }
         else field("source", path);
     });
-    connect(&service, &Client::ServiceConnection::changed, this, [this] {
-        auto rows = computeRows();
-        if (rows != shown) { shown = std::move(rows); stableRows.synchronize(shown); emit rowsChanged(); }
-        emit changed();
-    });
+    connect(&service, &Client::ServiceConnection::changed, this, &SourcesController::updateRows);
     connect(&service, &Client::ServiceConnection::mutationFinished, this, [this](quint64 id, const QVariant &, const QString &error) {
         if (id == refresh) { refresh = 0; actionProblem = error.isEmpty() ? QString() : error.endsWith(".AcceptedResultUnavailable")
             ? "The previous service accepted the retry. Check Recent activity before trying again." : "Couldn't check this source. Try again."; emit changed(); }
-        if (id != pending) return;
-        pending = 0;
-        auto &issue = savingSheet ? problem : actionProblem;
-        if (error.isEmpty()) { issue.clear(); if (savingSheet) { opened = false; fields = {}; captured = {}; } }
-        else issue = savingSheet || error.endsWith(".AcceptedResultUnavailable") ? failure(error) : error.endsWith(".Conflict")
-            ? "Changed elsewhere. Reopen the source menu or start dragging again. No entries were changed."
-            : "Couldn't update sources. No entries were changed. Try again.";
-        this->service.refresh(); emit changed();
     });
     shown = computeRows();
     stableRows.synchronize(shown);
 }
 QJsonArray SourcesController::sources() const
 {
-    auto array = service.snapshot().effective.value("sources").toArray();
+    auto array = pending ? attempted : editBase().effective.toArray();
     for (int i = 0; i < array.size(); ++i) { auto item = array[i].toObject(); item.remove("safeName"); array[i] = item; }
     return array;
+}
+EditBase SourcesController::editBase() const
+{
+    return {service.snapshot().user.value("sources"), service.snapshot().effective.value("sources")};
+}
+void SourcesController::bindEdits(Submit submit) { submitEdit = std::move(submit); }
+void SourcesController::projectEdit(const QVariantMap &projection)
+{
+    pending = projection.value("pending").toBool();
+    editError = projection.value("error").toString();
+    attempted = QJsonArray::fromVariantList(projection.value("value").toList());
+    if (savingSheet && !pending) {
+        savingSheet = false;
+        if (editError.isEmpty()) { opened = false; fields = {}; captured = {}; emit sheetOpenChanged(); }
+        else problem = editError;
+    }
+    updateRows();
+}
+void SourcesController::updateRows()
+{
+    auto next = computeRows();
+    if (next != shown) { shown = std::move(next); stableRows.synchronize(shown); emit rowsChanged(); }
+    emit changed();
+}
+QString SourcesController::checkReason() const
+{
+    if (!service.ready()) return "Service is reconnecting.";
+    return service.sourcesFresh() ? QString() : "Source status is not up to date.";
+}
+QString SourcesController::error() const
+{
+    if (!problem.isEmpty()) return problem;
+    if (!editError.isEmpty() && indexOf(sources(), target) < 0) return editError;
+    return actionProblem;
 }
 QVariantList SourcesController::computeRows() const
 {
     QVariantList result;
     QMap<QString, QString> localPaths;
-    for (const auto &entry : sources()) { const auto item = entry.toObject(); localPaths[item.value("id").toString()] = item.value("source").toString(); }
-    for (const auto &entry : service.snapshot().sources) {
+    const auto configured = sources();
+    for (const auto &entry : configured) { const auto item = entry.toObject(); localPaths[item.value("id").toString()] = item.value("source").toString(); }
+    auto entries = service.snapshot().sources;
+    if (pending || !service.snapshot().sourcesCurrent) {
+        QMap<QString, QVariantMap> facts;
+        for (const auto &entry : entries) facts[entry.toMap().value("id").toString()] = entry.toMap();
+        entries.clear();
+        const auto before = intentBase.effective.toArray();
+        auto display = configured;
+        if (pending) for (int i = 0; i < before.size(); ++i) {
+            const auto id = before[i].toObject().value("id").toString();
+            if (indexOf(configured, id) < 0) display.insert(qMin(i, display.size()), before[i]);
+        }
+        for (const auto &entry : display) {
+            const auto item = entry.toObject();
+            const auto id = item.value("id").toString();
+            auto row = facts.value(id);
+            for (const auto &key : {"id", "type", "name", "enabled"})
+                row[key] = item.value(key).toVariant();
+            if (!item.contains("enabled")) row["enabled"] = true;
+            if (!row.contains("readyClips")) row["readyClips"] = 0;
+            entries << row;
+        }
+    }
+    for (const auto &entry : entries) {
         auto row = entry.toMap();
         const auto type = row.value("type").toString();
         const bool remote = type == "apple" || type == "community";
@@ -102,7 +146,12 @@ QVariantList SourcesController::computeRows() const
         if (failing) description = ServiceText::reason(error);
         row["description"] = description; row["canRetry"] = remote && failing && outcome != ServiceText::Outcome::Storage; row["problem"] = failing;
         row["pathDetail"] = !remote && !failing && localPaths.contains(row.value("id").toString());
-        row["canMoveUp"] = !result.isEmpty(); row["canMoveDown"] = result.size() + 1 < service.snapshot().sources.size();
+        row["canMoveUp"] = !result.isEmpty(); row["canMoveDown"] = result.size() + 1 < entries.size();
+        const auto id = row.value("id").toString();
+        const bool affected = id == target || changedSource(intentBase.effective.toArray(), attempted, id);
+        row["pending"] = pending && affected;
+        row["editError"] = affected ? editError : QString();
+        row["removing"] = pending && affected && indexOf(configured, id) < 0;
         row["glyph"] = type == "apple" ? "tv" : type == "folder" ? "folder" : type == "file" ? "movie" : "world";
         result << row;
     }
@@ -129,16 +178,18 @@ QVariantMap SourcesController::draft() const
 }
 void SourcesController::begin(const QString &id)
 {
-    if (!service.ready() || pending) return;
+    if (busy() || savingSheet) return;
     const auto next = sources(); const auto i = indexOf(next, id);
     if (!id.isEmpty() && i < 0) return;
-    captured = next; revision = service.snapshot().revision; owner = service.uniqueOwner(); editing = id;
+    captured = next; capturedBase = editBase(); editing = id;
     fields = i < 0 ? QJsonObject{{"type", "community"}, {"name", ""}, {"source", ""}, {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)}} : captured[i].toObject();
-    problem.clear(); opened = true; emit changed();
+    problem.clear();
+    if (!opened) { opened = true; emit sheetOpenChanged(); }
+    emit changed();
 }
 void SourcesController::field(const QString &key, const QVariant &value)
 {
-    if (!opened || pending || !QStringList{"name", "source", "type", "maxResolution"}.contains(key)) return;
+    if (!opened || savingSheet || !QStringList{"name", "source", "type", "maxResolution"}.contains(key)) return;
     if (key == "type" && chooser) { const auto id = chooser; chooser = 0; portal.cancel(id); }
     if (key == "type" && value.toString() == "defaultApple") {
         if (!appleAvailable() || !editing.isEmpty() || fields.value("type") == "apple") return;
@@ -157,33 +208,38 @@ void SourcesController::field(const QString &key, const QVariant &value)
 }
 void SourcesController::dismiss()
 {
-    if (pending || (!opened && !chooser)) return;
+    if (savingSheet || (!opened && !chooser)) return;
+    const bool wasOpen = opened;
     opened = false;
     if (chooser) { const auto id = chooser; chooser = 0; portal.cancel(id); }
-    fields = {}; captured = {}; problem.clear(); emit changed();
+    fields = {}; captured = {}; problem.clear();
+    if (wasOpen) emit sheetOpenChanged();
+    emit changed();
 }
 void SourcesController::choosePath()
 {
     if (!opened || chooser || !QStringList{"folder", "file"}.contains(fields.value("type").toString())) return;
     chooser = portal.choose(fields.value("type") == "folder");
 }
-void SourcesController::submit(const QJsonArray &array, const QString &rev, const QString &capturedOwner, bool sheet)
+void SourcesController::submit(const QJsonArray &array, EditBase base, const QString &id, bool sheet)
 {
-    if (pending) return;
+    if (busy() || !submitEdit) return;
     auto &issue = sheet ? problem : actionProblem;
-    const auto &snapshot = service.snapshot();
     // The effective list is a lossy read projection when normalization drops
     // invalid raw entries. Never use it as a replacement write in that state.
-    if (snapshot.user.contains("sources") && (!snapshot.user.value("sources").isArray()
-        || snapshot.user.value("sources").toArray().size() != snapshot.effective.value("sources").toArray().size())) {
+    if (!base.user.isUndefined() && (!base.user.isArray() || base.user.toArray().size() != base.effective.toArray().size())) {
         issue = "Some configured sources were omitted as invalid. Repair the sources in your config file before editing this list. No entries were changed."; emit changed(); return;
     }
-    if (!service.ready() || capturedOwner != service.uniqueOwner()) { issue = "The service changed or is unavailable." + (sheet ? QString(" Your draft is kept. Close and reopen before saving.") : QString()); emit changed(); return; }
-    savingSheet = sheet; issue.clear(); pending = service.updateSettings(rev, {{"sources", array}}); emit changed();
+    savingSheet = sheet; target = id;
+    if (!pending) intentBase = base;
+    issue.clear();
+    if (!submitEdit(array, std::move(base))) {
+        savingSheet = false; issue = "Repair the settings file before saving sources."; emit changed();
+    }
 }
 void SourcesController::save()
 {
-    if (!opened || pending || chooser) return;
+    if (!opened || busy() || savingSheet || chooser) return;
     problem.clear();
     const auto type = fields.value("type").toString(); const auto address = fields.value("source").toString();
     const auto existing = indexOf(captured, editing);
@@ -197,46 +253,51 @@ void SourcesController::save()
     else if (!unchangedPath && !(type == "folder" ? QFileInfo(address).isDir() : QFileInfo(address).isFile())) problem = type == "folder" ? "Choose an existing local folder." : "Choose an existing local video file.";
     if (fields.contains("minResolution") && fields.contains("maxResolution") && fields["minResolution"].toInt() > fields["maxResolution"].toInt()) problem = "Highest quality must not be below this source's minimum quality.";
     if (!problem.isEmpty()) { emit changed(); return; }
+    if (pending && captured != sources()) {
+        problem = "The source list has another pending change. Review it before saving this draft."; emit changed(); return;
+    }
     auto list = captured; const auto index = indexOf(list, editing);
     if (index < 0) list.append(fields); else list[index] = fields;
-    submit(list, revision, owner, true);
+    submit(list, capturedBase, fields.value("id").toString(), true);
 }
 void SourcesController::toggle(const QString &id, bool enabled)
 {
     auto list = sources(); const auto index = indexOf(list, id); if (index < 0) return;
     auto item = list[index].toObject(); item["enabled"] = enabled; list[index] = item;
-    submit(list, service.snapshot().revision, service.uniqueOwner(), false);
+    submit(list, editBase(), id, false);
 }
 void SourcesController::remove(const QString &id)
 {
     auto list = sources(); const auto index = indexOf(list, id); if (index < 0) return;
-    list.removeAt(index); submit(list, service.snapshot().revision, service.uniqueOwner(), false);
+    list.removeAt(index); submit(list, editBase(), id, false);
 }
-void SourcesController::retry(const QString &id) { if (service.ready() && !refresh) { actionProblem.clear(); refresh = service.refreshSources({id}); emit changed(); } }
+void SourcesController::retry(const QString &id) { if (checkReason().isEmpty() && !refresh) { actionProblem.clear(); refresh = service.refreshSources({id}); emit changed(); } }
 void SourcesController::beginReorder(const QString &id)
 {
-    if (pending || !service.ready()) return;
-    dragged = sources(); dragId = id; dragRevision = service.snapshot().revision; dragOwner = service.uniqueOwner();
+    if (busy()) return;
+    dragId = id; dragBase = editBase();
 }
-void SourcesController::reorderTo(int to)
+void SourcesController::reorderTo(QJsonArray list, int to)
 {
-    const auto from = indexOf(dragged, dragId);
-    auto list = dragged; const auto rev = dragRevision, capturedOwner = dragOwner;
-    dragId.clear(); dragged = {}; dragRevision.clear(); dragOwner.clear();
-    if (pending || from < 0 || to < 0 || to >= list.size() || from == to) return;
+    const auto from = indexOf(list, dragId);
+    const auto id = dragId; const auto base = dragBase;
+    dragId.clear(); dragBase = {};
+    if (busy() || from < 0 || to < 0 || to >= list.size() || from == to) return;
     const auto moved = list.takeAt(from); list.insert(to, moved);
-    submit(list, rev, capturedOwner, false);
+    submit(list, base, id, false);
 }
 void SourcesController::dropBefore(const QString &id)
 {
-    const auto from = indexOf(dragged, dragId); const auto to = id.isEmpty() ? dragged.size() : indexOf(dragged, id);
-    reorderTo(to > from ? to - 1 : to);
+    auto list = sources();
+    const auto from = indexOf(list, dragId); const auto to = id.isEmpty() ? list.size() : indexOf(list, id);
+    reorderTo(std::move(list), to > from ? to - 1 : to);
 }
 void SourcesController::move(const QString &id, int delta)
 {
-    if (pending || (delta != -1 && delta != 1)) return;
+    if (busy() || (delta != -1 && delta != 1)) return;
     if (dragId != id) beginReorder(id);
-    const auto from = indexOf(dragged, id);
-    reorderTo(from < 0 ? -1 : from + delta);
+    auto list = sources();
+    const auto from = indexOf(list, id);
+    reorderTo(std::move(list), from < 0 ? -1 : from + delta);
 }
 }

@@ -35,6 +35,7 @@ public:
             if (method == "Configure") {
                 const auto changes = qdbus_cast<QVariantMap>(message.arguments().first());
                 for (auto it = changes.begin(); it != changes.end(); ++it) flags[it.key()] = it.value();
+                if (changes.contains("revision")) revision = changes.value("revision").toString();
             } else if (method == "Release") {
                 const auto saved = held; held.clear();
                 for (const auto &reply : saved) bus.send(reply);
@@ -134,9 +135,11 @@ public:
             const QList<QDBusObjectPath> jobs = flags.value("noJobs").toBool() ? QList<QDBusObjectPath>{} : QList<QDBusObjectPath>{QDBusObjectPath(jobPath)};
             reply = message.createReply(QVariantList{QVariant::fromValue(jobs)});
         } else if (method == "UpdateSettings") {
-            if (flags.value("conflict").toBool()) reply = message.createErrorReply("org.aeriallock.Aerial1.Error.Conflict", "do not echo https://token");
+            if (flags.value("conflict").toBool() || message.arguments().value(0).toString() != revision)
+                reply = message.createErrorReply("org.aeriallock.Aerial1.Error.Conflict", "do not echo https://token");
+            else if (flags.value("reject").toBool()) reply = message.createErrorReply("org.aeriallock.Aerial1.Error.InvalidSetting", "invalid value");
             else {
-                if (flags.contains("settings")) {
+                if (flags.contains("settings") && !flags.value("ignoreWrite").toBool()) {
                     const auto current = QJsonDocument::fromJson(flags.value("settings").toString().toUtf8()).object();
                     const auto patch = QJsonDocument::fromJson(message.arguments().value(1).toString().toUtf8()).object();
                     flags["settings"] = QString::fromUtf8(QJsonDocument(mergeObjects(current, patch)).toJson(QJsonDocument::Compact));
@@ -242,11 +245,12 @@ private slots:
         QVERIFY(control(peer, "Stats").value("GetAll").toInt() > reads);
         control(peer, "Configure", {{"expireJob", true}}); client.refresh();
         QTRY_VERIFY(client.snapshot().jobs.isEmpty()); QVERIFY(client.ready());
-        // A failed section must not turn into a coherent-ready snapshot when
-        // a different in-flight section subsequently settles.
+        // A failed source read retains its old data and cannot mark core or jobs stale.
+        const auto sources = client.snapshot().sources;
         control(peer, "Configure", {{"failSources", true}}); client.refresh();
-        QTRY_VERIFY(!client.ready()); QTest::qWait(50); QVERIFY(!client.ready());
-        control(peer, "Configure", {{"failSources", false}}); client.refresh(); QTRY_VERIFY(client.ready());
+        QTRY_VERIFY(!client.sourcesFresh()); QVERIFY(client.ready() && client.jobsFresh());
+        QCOMPARE(client.snapshot().sources, sources);
+        control(peer, "Configure", {{"failSources", false}}); client.refresh(); QTRY_VERIFY(client.sourcesFresh());
     }
     void profileAndIntentIsolation()
     {
@@ -259,10 +263,11 @@ private slots:
         QSignalSpy mutations(&client, &ServiceConnection::mutationFinished);
         control(peer, "Configure", {{"wrongProfile", true}});
         client.setPaused(true); QTRY_COMPARE(mutations.size(), 1);
-        QVERIFY(mutations.last()[2].toString().endsWith("ProfileMismatch"));
+        QVERIFY(mutations.last()[2].toString().endsWith("Unavailable"));
+        QVERIFY(client.errorName().endsWith("ProfileMismatch"));
         QCOMPARE(control(peer, "Stats").value("SetPaused").toInt(), 0);
-        control(peer, "Configure", {{"wrongProfile", false}, {"conflict", true}});
-        client.updateSettings(client.snapshot().revision, {{"language", "en"}});
+        control(peer, "Configure", {{"wrongProfile", false}}); client.refresh(); QTRY_VERIFY(client.ready());
+        client.updateSettings("stale-explicit-revision", {{"language", "en"}});
         QTRY_COMPARE(mutations.size(), 2);
         QVERIFY(mutations.last()[2].toString().endsWith("Conflict"));
         QTest::qWait(50); QCOMPARE(control(peer, "Stats").value("UpdateSettings").toInt(), 1);
@@ -311,9 +316,9 @@ private slots:
         QTRY_COMPARE(mutations.size(), 1);
         QCOMPARE(mutations[0][0].toULongLong(), id);
         QVERIFY(mutations[0][2].toString().isEmpty()); // Mutation succeeded; only the subsequent snapshot failed.
-        QVERIFY(!client.ready()); QVERIFY(client.errorName().endsWith("AccessDenied"));
+        QVERIFY(client.ready()); QVERIFY(!client.jobsFresh()); QVERIFY(client.sourcesFresh()); QVERIFY(client.errorName().isEmpty());
         QCOMPARE(control(peer, "Stats").value("SetPaused").toInt(), 1);
-        control(peer, "Configure", {{"failJob", false}}); client.refresh(); QTRY_VERIFY(client.ready());
+        control(peer, "Configure", {{"failJob", false}}); client.refresh(); QTRY_VERIFY(client.jobsFresh());
         QTest::qWait(50); QCOMPARE(mutations.size(), 1);
         QCOMPARE(control(peer, "Stats").value("SetPaused").toInt(), 1);
     }
@@ -438,7 +443,7 @@ private slots:
         QSignalSpy mutations(&current, &ServiceConnection::mutationFinished);
         current.setPaused(true); QTRY_COMPARE(control(first, "Stats").value("Get").toInt(), 1);
         control(first, "Relinquish"); Process second; second.peer(profile); QTRY_VERIFY(current.ready());
-        QTRY_COMPARE(mutations.size(), 1); QVERIFY(mutations[0][2].toString().endsWith("OwnerChanged"));
+        QTRY_COMPARE(mutations.size(), 1); QVERIFY(mutations[0][2].toString().endsWith("Unavailable")); // Preflight never sent the intent.
         control(first, "Release"); QTest::qWait(50);
         QCOMPARE(control(first, "Stats").value("SetPaused").toInt(), 0);
         QCOMPARE(control(second, "Stats").value("SetPaused").toInt(), 0);

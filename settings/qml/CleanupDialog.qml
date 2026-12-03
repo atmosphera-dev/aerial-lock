@@ -24,6 +24,7 @@ SettingsDialog {
         const apply = standardButton(T.Dialog.Apply);
         apply.text = "Clean up";
         apply.visible = Qt.binding(() => root.confirming);
+        apply.enabled = Qt.binding(() => !root.cache.cleanupReason);
         standardButton(T.Dialog.Cancel).text = Qt.binding(() => root.confirming ? "Cancel" : "Close");
     }
     ColumnLayout {
@@ -39,7 +40,7 @@ SettingsDialog {
         IALabel {
             Layout.fillWidth: true
             visible: root.confirming
-            text: "Storage may change before the confirmed run. Aerial will report what it actually removes."
+            text: root.cache.cleanupReason || "Storage may change before the confirmed run. Aerial will report what it actually removes."
             foregroundColor: IA.Appearance.colors.secondaryText
             fontPixelSize: IA.Appearance.typography.supportingSize
             wrapMode: Text.Wrap

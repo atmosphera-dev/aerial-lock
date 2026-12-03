@@ -8,6 +8,7 @@ PageScaffold {
     required property var sourceModel
     property bool busy: false
     property string error: ""
+    property string checkReason: ""
     signal addRequested()
     signal toggled(string id, bool on)
     signal editRequested(string id)
@@ -37,6 +38,7 @@ PageScaffold {
                 Layout.minimumWidth: 0
                 source: sourceRow
                 busy: root.busy
+                checkReason: root.checkReason
                 onToggled: on => root.toggled(sourceRow.id, on)
                 onEditRequested: root.editRequested(sourceRow.id)
                 onRemoveRequested: root.removeRequested(sourceRow.id)

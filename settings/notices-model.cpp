@@ -21,6 +21,8 @@ QString NoticesModel::connectionDiagnostic(const Client::ServiceConnection &serv
     if (error == "NameHasNoOwner" || error == "ServiceUnknown") return "The aerial service isn't running. Try again or check its user service.";
     if (error == "NoReply" || error == "Timeout") return "The aerial service didn't answer. Try again.";
     if (error == "AccessDenied") return "Couldn't access the aerial service. Check your session permissions.";
+    if (error == "ProfileMismatch") return "The running aerial service uses a different settings profile.";
+    if (error == "Disconnected") return "Couldn't connect to the session bus.";
     return "Couldn't connect to the aerial service. Try again or check its user service.";
 }
 QVariantMap NoticesModel::idle() const
@@ -37,14 +39,17 @@ void NoticesModel::sample()
 {
     QVariantList next;
     const auto add = [&](const QString &id, const QString &title, const QString &message, const QString &actionId = {}, const QString &sourceId = {}, const QString &actionLabel = {}, const QString &severity = "warning") {
-        next << QVariantMap{{"id", id}, {"title", title}, {"message", message}, {"actionId", actionId}, {"sourceId", sourceId}, {"actionLabel", actionId.isEmpty() ? QString() : actionLabel}, {"severity", severity}};
+        const auto reason = actionId == "retry-source" ? sources.checkReason()
+            : !service.ready() && (actionId == "turn-on-idle" || actionId == "start-idle" || actionId == "restart-idle")
+                ? QString("Service is reconnecting.") : QString();
+        next << QVariantMap{{"id", id}, {"title", title}, {"message", message}, {"actionId", actionId}, {"sourceId", sourceId}, {"actionLabel", actionId.isEmpty() ? QString() : actionLabel}, {"severity", severity}, {"actionReason", reason}};
     };
     const auto idle = systemd.idle();
     const auto operation = idle.value("action").toString();
     const auto idleAction = operation == "enableStart" ? QString("turn-on-idle") : operation == "start" ? QString("start-idle") : operation == "restart" ? QString("restart-idle") : QString();
     add("idle", operation == "enableStart" || !systemd.available() ? "The screen doesn't lock by itself" : "Automatic locking", idle.value("message").toString(), idleAction, {}, idle.value("actionLabel").toString(),
         systemd.available() && operation != "enableStart" ? "info" : "warning");
-    if (!service.ready()) add("service", "The aerial service isn't available", connectionDiagnostic(service), "retry-service", {}, "Try again", "error");
+    if (service.coldOutage()) add("service", "The aerial service isn't available", connectionDiagnostic(service), "retry-service", {}, "Try again", "error");
     const auto properties = service.snapshot().properties;
     for (const auto &entry : properties.value("SettingsDiagnostics").toList()) {
         const auto item = entry.toMap();

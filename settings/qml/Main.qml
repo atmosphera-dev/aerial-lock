@@ -19,11 +19,17 @@ C.ApplicationWindow {
     ]
     readonly property bool connected: controller.panel === "settings"
     readonly property bool configurationBlocked: controller.panel === "diagnostic"
+    readonly property bool connecting: controller.panel === "connecting"
+    signal closeAccepted()
     width: 920
     height: 760
     minimumWidth: 640
     minimumHeight: 480
     title: "Aerial"
+    onClosing: close => {
+        close.accepted = root.controller.requestWindowClose();
+        if (close.accepted) root.closeAccepted();
+    }
 
     function select(key: string): void {
         const destination = destinations.find(entry => entry.key === key);
@@ -36,6 +42,7 @@ C.ApplicationWindow {
         anchors.right: parent.right
         anchors.bottom: portalFeedback.visible ? portalFeedback.top : parent.bottom
         pages: root.connected ? root.destinations : root.destinations.filter(entry => entry.key === "overview" || entry.key === "about")
+        reconnecting: root.controller.reconnecting
         currentPage: root.destinations.find(entry => entry.index === root.page)?.key ?? "overview"
         onSelected: key => root.select(key)
         Overview {
@@ -45,6 +52,7 @@ C.ApplicationWindow {
             facts: root.controller.statusModel.facts
             notices: root.controller.notices.entries
             activity: root.controller.cache.activity
+            actionReason: root.controller.cache.actionReason
             onActionRequested: (actionId, sourceId) => root.controller.dispatchAction(actionId, sourceId)
         }
         SourcesPage {
@@ -54,6 +62,7 @@ C.ApplicationWindow {
             sourceModel: root.controller.sources.rowModel
             busy: root.controller.sources.busy
             error: root.controller.sources.error
+            checkReason: root.controller.sources.checkReason
             onAddRequested: root.controller.sources.begin("")
             onToggled: (id, on) => root.controller.sources.toggle(id, on)
             onEditRequested: id => root.controller.sources.begin(id)
@@ -85,14 +94,14 @@ C.ApplicationWindow {
             objectName: "servicePanel"
             anchors.fill: parent
             visible: !root.connected && root.page !== SettingsController.AboutPage
-            title: root.configurationBlocked ? "Settings need attention" : "The aerial service isn't available"
-            description: root.configurationBlocked
+            title: root.connecting ? "Connecting" : root.configurationBlocked ? "Settings need attention" : "The aerial service isn't available"
+            description: root.connecting ? "" : root.configurationBlocked
                 ? "Fix the settings file, then try again. The file is left unchanged.\n\n" + root.controller.diagnostic
                 : root.controller.diagnostic
-            actionText: "Try again"
+            actionText: root.connecting ? "" : "Try again"
             secondaryText: root.configurationBlocked ? "Open folder"
-                : root.controller.systemd.available ? "Start service" : ""
-            error: root.controller.systemd.error
+                : root.controller.canStartService ? "Start service" : ""
+            error: root.connecting ? "" : root.controller.systemd.error
             onActionRequested: root.controller.dispatchAction("retry-service")
             onSecondaryRequested: root.controller.dispatchAction(root.configurationBlocked ? "open-settings-folder" : "start-service")
         }
@@ -125,9 +134,19 @@ C.ApplicationWindow {
         objectName: "idleDialog"
         onConfirmed: root.controller.confirmIdleEnable()
     }
+    SettingsDialog {
+        id: discardDialog
+        objectName: "discardDialog"
+        title: "Discard unsaved changes?"
+        modal: true
+        standardButtons: C.Dialog.Discard | C.Dialog.Cancel
+        onDiscarded: root.controller.confirmDiscardAndQuit()
+        IALabel { text: "Closing Aerial will discard changes that haven't been saved."; wrapMode: Text.Wrap }
+    }
     Connections {
         target: root.controller
         function onPageRequested(key: string): void { root.select(key); }
         function onIdleConfirmationRequested(): void { idleDialog.open(); }
+        function onDiscardConfirmationRequested(): void { discardDialog.open(); }
     }
 }
