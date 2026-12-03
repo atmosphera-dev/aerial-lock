@@ -10,39 +10,66 @@
 
 namespace Aerial {
 namespace {
-bool ownedFile(int fd)
+bool ownedFile(const struct stat &st)
 {
-    struct stat st{};
-    return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_nlink == 1;
+    return S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_nlink == 1;
 }
 
-bool walkFiles(int fd, const QString &prefix, QStringList &out)
+bool ownedDirectory(const struct stat &st)
 {
-    // Independent open description: dup() would share the directory offset.
-    DIR *dir = fdopendir(openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    if (!dir) return false;
-    bool ok = true;
-    errno = 0;
-    while (auto *entry = readdir(dir)) {
+    return S_ISDIR(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 0022);
+}
+}
+
+struct OwnedDirectory::Scan::Cursor {
+    DIR *dir;
+    QString prefix;
+    std::unique_ptr<Cursor> parent;
+    ~Cursor() { closedir(dir); }
+};
+
+OwnedDirectory::Scan::Scan(int fd, Watch watch) : watch(std::move(watch))
+{
+    push(openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), {});
+}
+
+OwnedDirectory::Scan::~Scan() = default;
+
+bool OwnedDirectory::Scan::push(int fd, const QString &prefix)
+{
+    if (fd < 0) return false;
+    struct stat st{};
+    DIR *dir = !fstat(fd, &st) && ownedDirectory(st) && (!watch || watch(prefix, fd)) ? fdopendir(fd) : nullptr;
+    if (!dir) { close(fd); return false; }
+    cursor.reset(new Cursor{dir, prefix, std::move(cursor)});
+    return true;
+}
+
+OwnedDirectory::Scan::Result OwnedDirectory::Scan::advance(int entries, const std::function<bool(const QString &, const struct stat &)> &file)
+{
+    if (!cursor) return Result::Unsafe;
+    while (cursor && entries-- > 0) {
+        errno = 0;
+        const auto *entry = readdir(cursor->dir);
+        if (!entry) {
+            if (errno) return Result::Unsafe;
+            auto parent = std::move(cursor->parent);
+            cursor = std::move(parent);
+            continue;
+        }
         const QByteArray name(entry->d_name);
         if (name == "." || name == "..") continue;
         struct stat st{};
-        if (fstatat(fd, name.constData(), &st, AT_SYMLINK_NOFOLLOW) || st.st_uid != getuid()) { ok = false; break; }
-        const auto relative = prefix + QFile::decodeName(name);
+        const int fd = dirfd(cursor->dir);
+        const auto decoded = QFile::decodeName(name);
+        const auto relative = cursor->prefix + decoded;
+        if (QFile::encodeName(decoded) != name || fstatat(fd, name.constData(), &st, AT_SYMLINK_NOFOLLOW)) return Result::Unsafe;
         if (S_ISDIR(st.st_mode)) {
             const int child = openat(fd, name.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-            if (child < 0) { ok = false; break; }
-            ok = walkFiles(child, relative + '/', out);
-            close(child);
-            if (!ok) break;
-        } else if (S_ISREG(st.st_mode) && st.st_nlink == 1) out.append(relative);
-        else { ok = false; break; }
-        errno = 0;
+            if (!push(child, relative + '/')) return Result::Unsafe;
+        } else if (!ownedFile(st) || !file(relative, st)) return Result::Unsafe;
     }
-    if (errno) ok = false;
-    closedir(dir);
-    return ok;
-}
+    return cursor ? Result::More : Result::Done;
 }
 
 OwnedDirectory::OwnedDirectory(const QString &path, bool create) : root(QDir::cleanPath(path))
@@ -72,6 +99,7 @@ OwnedDirectory::~OwnedDirectory() { if (fd >= 0) close(fd); }
 
 int OwnedDirectory::parent(const QString &relative, bool create, QByteArray &name) const
 {
+    errno = EINVAL;
     if (fd < 0 || relative.isEmpty() || relative.startsWith('/') || relative.contains(QChar(0))) return -1;
     const auto parts = relative.split('/');
     for (const auto &part : parts) if (part.isEmpty() || part == "." || part == "..") return -1;
@@ -83,10 +111,12 @@ int OwnedDirectory::parent(const QString &relative, bool create, QByteArray &nam
             if ((made && errno != EEXIST) || fsync(current)) { close(current); return -1; }
         }
         const int next = openat(current, component.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        const auto error = errno;
         close(current);
+        errno = error;
         if (next < 0) return -1;
         struct stat st{};
-        if (fstat(next, &st) || st.st_uid != getuid() || (st.st_mode & 0022)) { close(next); return -1; }
+        if (fstat(next, &st) || !ownedDirectory(st)) { close(next); errno = EACCES; return -1; }
         current = next;
     }
     name = QFile::encodeName(parts.last());
@@ -102,7 +132,8 @@ int OwnedDirectory::open(const QString &relative, int flags, bool createParents)
     const int file = openat(dir, name.constData(), (flags & ~O_TRUNC) | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
     close(dir);
     if (file < 0) return -1;
-    if (!ownedFile(file) || ((flags & O_TRUNC) && ftruncate(file, 0))) { close(file); return -1; }
+    struct stat st{};
+    if (fstat(file, &st) || !ownedFile(st) || ((flags & O_TRUNC) && ftruncate(file, 0))) { close(file); return -1; }
     return file;
 }
 
@@ -178,14 +209,14 @@ bool OwnedDirectory::remove(const QString &relative, const struct stat &expected
     return mutation == Mutation::Durable;
 }
 
-bool OwnedDirectory::rename(const QString &from, const QString &to) const
+bool OwnedDirectory::rename(const QString &from, const QString &to, const struct stat *expected) const
 {
     mutation = Mutation::NotApplied;
     QByteArray source, destination;
     const int a = parent(from, false, source), b = parent(to, true, destination);
     struct stat st{};
     const bool ok = a >= 0 && b >= 0 && fstatat(a, source.constData(), &st, AT_SYMLINK_NOFOLLOW) == 0
-        && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_nlink == 1
+        && ownedFile(st) && (!expected || same(st, *expected))
         && renameat2(a, source.constData(), b, destination.constData(), RENAME_NOREPLACE) == 0;
     if (ok) {
         const bool sourceSynced = fsync(a) == 0;
@@ -207,13 +238,37 @@ bool OwnedDirectory::synchronizeParent(const QString &relative) const
     return ok;
 }
 
-QStringList OwnedDirectory::files(bool *ok) const
+OwnedDirectory::Entry OwnedDirectory::inspect(const QString &relative, struct stat &out) const
 {
-    QStringList out;
-    const bool success = fd >= 0 && walkFiles(fd, {}, out);
-    if (ok) *ok = success;
-    out.sort();
-    return out;
+    QByteArray name;
+    const int dir = parent(relative, false, name);
+    if (dir < 0) return errno == ENOENT ? Entry::Absent : Entry::Unsafe;
+    const int result = fstatat(dir, name.constData(), &out, AT_SYMLINK_NOFOLLOW);
+    const auto error = errno;
+    close(dir);
+    if (result) return error == ENOENT ? Entry::Absent : Entry::Unsafe;
+    return ownedFile(out) ? Entry::File : Entry::Unsafe;
+}
+
+bool OwnedDirectory::ensureDirectory(const QString &relative) const
+{
+    QByteArray name;
+    const int dir = parent(relative + "/entry", true, name);
+    if (dir < 0) return false;
+    close(dir);
+    return true;
+}
+
+bool OwnedDirectory::attached() const
+{
+    const OwnedDirectory current(root);
+    struct stat a{}, b{};
+    return current.valid() && !fstat(fd, &a) && !fstat(current.fd, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+std::unique_ptr<OwnedDirectory::Scan> OwnedDirectory::scan(Scan::Watch watch) const
+{
+    return std::unique_ptr<Scan>(new Scan(fd, std::move(watch)));
 }
 
 quint64 OwnedDirectory::available() const

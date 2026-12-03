@@ -34,6 +34,8 @@ TransferQueue::TransferQueue(ConfigRepository &config, CacheStore &cache, Planne
     persistenceTimer.setSingleShot(true);
     connect(&persistenceTimer, &QTimer::timeout, this, &TransferQueue::pump);
     connect(&config, &ConfigRepository::changed, this, [this] { invalidate(); });
+    connect(&cache, &CacheStore::usageValidityChanged, this, &TransferQueue::evaluate);
+    connect(&cache, &CacheStore::maintenanceRequested, this, &TransferQueue::schedule);
 }
 
 TransferQueue::~TransferQueue()
@@ -137,7 +139,9 @@ void TransferQueue::evaluate()
     }
     const auto limits = settings.value("cache").toObject();
     cache.configure(limits.value("maxBytes").toInteger(), limits.value("minFreeBytes").toInteger());
+    if (active.isEmpty() && cache.maintainWhenIdle()) return;
     const auto usage = cache.usage();
+    if (!usage.safe) { publishState("error", "StorageError"); schedule(); return; }
     if (!transfer && usage.safe && usage.bytes > quint64(limits.value("maxBytes").toInteger())) {
         const auto maintenance = cache.prune(false, {}, usage.bytes - quint64(limits.value("maxBytes").toInteger()));
         if (maintenance.value("removedBytes").toInteger() > 0) emit contentChanged();
@@ -253,6 +257,7 @@ void TransferQueue::pump()
         save([this] { pending.prepend(active); releaseActive(); schedule(); });
         return;
     }
+    if (cache.maintainWhenIdle()) return;
     invalidated = false;
     if (pending.isEmpty()) {
         const auto blocked = automaticReason();

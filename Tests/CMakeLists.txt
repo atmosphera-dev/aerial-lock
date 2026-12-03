@@ -241,7 +241,7 @@ target_compile_definitions(companion-content-probe PRIVATE AERIAL_TEST_SOURCE="$
 target_link_libraries(companion-content-probe PRIVATE Qt6::Core Qt6::Test PkgConfig::ARCHIVE)
 add_test(NAME companion-provider COMMAND companion-content-probe resolver selectedTarMember)
 add_test(NAME companion-prune-report COMMAND companion-content-probe pruneReportsRemovedMediaWhenReceiptCleanupFails)
-add_test(NAME companion-cache COMMAND companion-content-probe directoryDurability uncertainCacheCommit cacheAccountingAndOwnership loweredCapReclamation corruptPointerRecovery crashTransactions reconciliationOwnership recoveryReaderProtection persistedIdentitySurvivesMountDeviceChange metadataReadWriteLimit)
+add_test(NAME companion-cache COMMAND companion-content-probe incrementalAccounting queuedLedgerReconciliation detachedAncestorBlocksMetadata invalidEventFilenameBlocksMetadata directoryDurability uncertainCacheCommit cacheAccountingAndOwnership loweredCapReclamation corruptPointerRecovery crashTransactions reconciliationOwnership recoveryReaderProtection persistedIdentitySurvivesMountDeviceChange metadataReadWriteLimit)
 add_test(NAME companion-snapshot COMMAND companion-content-probe snapshotPinningAndRestart nonblockingAndCorruption nativeEpisodeGeneration localFallbackInventory)
 add_test(NAME companion-planner COMMAND companion-content-probe plannerStorageRecovery plannerDurability plannerReceiptRetention plannerSelectionAndCadence plannerReadWriteLimit)
 # Explicit VM acceptance only: needs a dedicated small loop-mounted filesystem.
@@ -249,16 +249,20 @@ add_test(NAME companion-planner COMMAND companion-content-probe plannerStorageRe
 add_executable(companion-disk-probe companion-disk-probe.cpp
     "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp" "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp")
+target_include_directories(companion-disk-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(companion-disk-probe PRIVATE Qt6::Core PkgConfig::ARCHIVE)
 target_link_options(companion-disk-probe PRIVATE "-Wl,--wrap=write")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
     COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/native/local-content.h" -o "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
     DEPENDS "${AERIAL_LOCK_SOURCE}/native/local-content.h")
-foreach(stem IN ITEMS http-operation local-probe transfer manifest-store transfer-queue policy-monitor service job-object)
+foreach(stem IN ITEMS cache-store http-operation local-probe transfer manifest-store transfer-queue policy-monitor service job-object)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${stem}.moc"
         COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/companion/${stem}.h" -o "${CMAKE_CURRENT_BINARY_DIR}/${stem}.moc"
         DEPENDS "${AERIAL_LOCK_SOURCE}/companion/${stem}.h")
 endforeach()
+add_custom_target(companion-cache-moc DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/cache-store.moc")
+add_dependencies(companion-content-probe companion-cache-moc)
+add_dependencies(companion-disk-probe companion-cache-moc)
 foreach(kind IN ITEMS companion job)
     if(kind STREQUAL "companion")
         set(api Aerial1)
@@ -298,6 +302,7 @@ add_executable(companion-transfer-probe companion-transfer-probe.cpp
     "${AERIAL_LOCK_SOURCE}/common/config-document.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/local-probe.moc" "${CMAKE_CURRENT_BINARY_DIR}/transfer.moc"
     "${CMAKE_CURRENT_BINARY_DIR}/companion-transfer-probe.moc")
+add_dependencies(companion-transfer-probe companion-cache-moc)
 target_include_directories(companion-transfer-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${AERIAL_LOCK_SOURCE}")
 target_compile_definitions(companion-transfer-probe PRIVATE AERIAL_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
 target_link_libraries(companion-transfer-probe PRIVATE Qt6::Core Qt6::DBus Qt6::Network Qt6::Test PkgConfig::ARCHIVE)

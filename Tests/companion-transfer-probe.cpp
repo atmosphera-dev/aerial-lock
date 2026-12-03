@@ -251,6 +251,73 @@ private slots:
         QCOMPARE(entry.value("probe").toObject().value("width").toInt(), 96);
         QFile file(entry.value("path").toString()); QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), media);
     }
+
+    void periodicCacheScanWaitsForPublication_data()
+    {
+        QTest::addColumn<bool>("duringProbe");
+        QTest::newRow("while-receiving") << false;
+        QTest::newRow("while-probing") << true;
+    }
+
+    void periodicCacheScanWaitsForPublication()
+    {
+        QFETCH(bool, duringProbe);
+        QTemporaryDir directory;
+        HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"clip"});
+        if (!duringProbe) server.modes["/clip.mp4"] = "controlled";
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        const auto gate = directory.filePath("probe-gate"), ready = directory.filePath("probe-started");
+        const auto script = directory.filePath("probe");
+        int gateFd = -1;
+        const auto closeGate = qScopeGuard([&] { if (gateFd >= 0) close(gateFd); });
+        if (duringProbe) {
+            QCOMPARE(mkfifo(QFile::encodeName(gate).constData(), 0600), 0);
+            gateFd = open(QFile::encodeName(gate).constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+            QVERIFY(gateFd >= 0);
+            QFile file(script); QVERIFY(file.open(QIODevice::WriteOnly));
+            QVERIFY(file.write(QString("#!/bin/sh\n: > \"%1\"\nread -r release < \"%2\" || exit 1\nexec \"%3\"\n")
+                .arg(ready, gate, probe).toUtf8()) > 0);
+            QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        }
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, duringProbe ? script : probe, {}, [] { return 100000; });
+        queue.start();
+        const auto first = queue.acquire({"fixture"});
+        QVERIFY(!first.isEmpty());
+        if (duringProbe) {
+            QTRY_VERIFY(QFile::exists(ready));
+            QCOMPARE(queue.job(first).value("received").toInteger(), qint64(media.size()));
+        } else {
+            QTRY_VERIFY(server.controlled);
+            QCOMPARE(server.controlled->write(media.left(media.size() / 2)), media.size() / 2);
+            QTRY_COMPARE(queue.job(first).value("received").toInteger(), qint64(media.size() / 2));
+        }
+        const auto second = queue.prune(true);
+        QVERIFY(!second.isEmpty());
+        bool sawMaintenance = false;
+        connect(&cache, &CacheStore::usageValidityChanged, &queue, [&] {
+            if (cache.usage().safe) return;
+            sawMaintenance = true;
+            QVERIFY(ended(queue, first));
+            QCOMPARE(queue.job(second).value("state"), "queued");
+        });
+        auto *timer = cache.findChild<QTimer *>("cacheMaintenance");
+        QVERIFY(timer && timer->isActive());
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+        QVERIFY(cache.usage().safe);
+        if (duringProbe) QCOMPARE(write(gateFd, "go\n", 3), 3);
+        else QCOMPARE(server.controlled->write(media.mid(media.size() / 2)), media.size() - media.size() / 2);
+        QTRY_VERIFY(ended(queue, first) && ended(queue, second));
+        QCOMPARE(queue.job(first).value("state"), "succeeded");
+        QCOMPARE(queue.job(second).value("state"), "succeeded");
+        QVERIFY(sawMaintenance);
+        QVERIFY(cache.usage().safe);
+        const auto entries = cache.entries(); QCOMPARE(entries.size(), 1);
+        QCOMPARE(OwnedDirectory(cache.path()).read(entries[0].toObject().value("path").toString(), 1000000), media);
+    }
+
     void requestDeadlines()
     {
         HttpFixture server; HttpTransport network;
@@ -327,7 +394,7 @@ private slots:
             QSignalSpy done(&retry, &Transfer::finished); retry.start(); QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 20000);
             QVERIFY2(retry.error().isEmpty(), qPrintable(retry.error())); QVERIFY(!server.requests.last().contains("Range:"));
         }
-        QCOMPARE(cache->files().read("objects/" + representation.key + ".media", 1000000), media);
+        QCOMPARE(OwnedDirectory(cache->path()).read("objects/" + representation.key + ".media", 1000000), media);
     }
     void unknownSizeCapAndValidation()
     {
@@ -366,7 +433,7 @@ private slots:
             QVERIFY(server.requests.last().contains("Range: bytes=" + QByteArray::number(bytes.size()) + '-'));
             if (complete) {
                 QVERIFY2(transfer.error().isEmpty(), qPrintable(transfer.error())); QVERIFY(cache.contains(representation.key));
-                QCOMPARE(cache.files().read("objects/" + representation.key + ".media", 1000000), media);
+                QCOMPARE(OwnedDirectory(cache.path()).read("objects/" + representation.key + ".media", 1000000), media);
             } else { QCOMPARE(transfer.error(), "InvalidRange"); QVERIFY(cache.entries().isEmpty()); }
         }
     }
@@ -386,7 +453,7 @@ private slots:
         QSignalSpy done(&changed, &Transfer::finished); changed.start(); QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 20000);
         QVERIFY2(changed.error().isEmpty(), qPrintable(changed.error()));
         QVERIFY(!server.requests.last().contains("Range:"));
-        QCOMPARE(cache.files().read("objects/" + next.key + ".media", 1000000), media);
+        QCOMPARE(OwnedDirectory(cache.path()).read("objects/" + next.key + ".media", 1000000), media);
         QVERIFY(cache.usage().partial > 0); // Old bytes are accounted, never reused for a new URL.
         server.mode = "lying-length";
         auto lying = rep(server.url("/lying")); lying.bytes = -1;
@@ -456,7 +523,7 @@ private slots:
         QVERIFY(server.requests.last().startsWith("GET /current-location "));
         QVERIFY(!server.requests.first().contains("Range:"));
         QVERIFY(!server.requests.last().contains("Range:"));
-        QCOMPARE(cache.files().read("objects/" + representation.key + ".media", 1000000), server.media);
+        QCOMPARE(OwnedDirectory(cache.path()).read("objects/" + representation.key + ".media", 1000000), server.media);
     }
     void resumeThroughStableRedirect()
     {
@@ -475,7 +542,7 @@ private slots:
             QSignalSpy done(&throttled, &Transfer::finished); throttled.start(); QTRY_COMPARE(done.size(), 1);
             QCOMPARE(throttled.error(), "HttpError");
             QCOMPARE(cache.metadata("partials/" + representation.key + ".json").value("received").toInteger(), media.size() / 2);
-            QCOMPARE(cache.files().read("partials/" + representation.key + ".part", 1000000), media.left(media.size() / 2));
+            QCOMPARE(OwnedDirectory(cache.path()).read("partials/" + representation.key + ".part", 1000000), media.left(media.size() / 2));
         }
         server.redirects["/origin"] = "/same"; server.modes.remove("/origin");
         server.requests.clear(); server.modes["/same"] = "206";
@@ -486,7 +553,7 @@ private slots:
         QVERIFY(server.requests.last().startsWith("GET /same "));
         QVERIFY(server.requests.last().contains("\r\nRange: bytes=" + QByteArray::number(media.size() / 2) + "-\r\n"));
         QVERIFY(server.requests.last().contains("If-Range: \"fixture-one\""));
-        QCOMPARE(cache.files().read("objects/" + representation.key + ".media", 1000000), media);
+        QCOMPARE(OwnedDirectory(cache.path()).read("objects/" + representation.key + ".media", 1000000), media);
     }
     void liveCheckpointThresholds_data()
     {
@@ -549,7 +616,7 @@ private slots:
         QSignalSpy done(&transfer, &Transfer::finished); transfer.start(); QTRY_COMPARE(done.size(), 1);
         QVERIFY2(transfer.error().isEmpty(), qPrintable(transfer.error()));
         QVERIFY(server.requests.first().contains("\r\nRange: bytes=" + QByteArray::number(prefix) + "-\r\n"));
-        QCOMPARE(cache.files().read("objects/" + representation.key + ".media", 1000000), media);
+        QCOMPARE(OwnedDirectory(cache.path()).read("objects/" + representation.key + ".media", 1000000), media);
     }
     void manifestValidatorsAreResourceScoped()
     {
@@ -882,7 +949,7 @@ private slots:
         const auto parsed = SourceResolver::parse(selectedSource, server.url("/fixture.json"), server.bodies["/fixture.json"]);
         QCOMPARE(parsed.representations.size(), 1); const auto key = parsed.representations[0].key;
         if (stage == "transfer") {
-            QTRY_VERIFY(cache.files().read("partials/" + key + ".part", 1000000).size() == media.size() / 2);
+            QTRY_VERIFY(OwnedDirectory(cache.path()).read("partials/" + key + ".part", 1000000).size() == media.size() / 2);
         }
         // A queued second manual request also has to consult the new selection.
         const auto queued = queue.acquire({"fixture"}); QVERIFY(!queued.isEmpty());
@@ -900,7 +967,7 @@ private slots:
         QCOMPARE(queue.job(refresh).value("errorCode"), "NoRemoteSources");
         QCOMPARE(server.requests.size(), count);
         if (stage == "transfer") {
-            QCOMPARE(cache.files().read("partials/" + key + ".part", 1000000), media.left(media.size() / 2));
+            QCOMPARE(OwnedDirectory(cache.path()).read("partials/" + key + ".part", 1000000), media.left(media.size() / 2));
             QCOMPARE(cache.metadata("partials/" + key + ".json").value("received").toInteger(), qint64(media.size() / 2));
             QCOMPARE(queue.job(id).value("assetTitle"), "clip"); QCOMPARE(queue.job(id).value("sourceName"), "fixture");
             QCOMPARE(queue.job(id).value("downloaded").toInteger(), 0);
@@ -1775,7 +1842,7 @@ private slots:
         const auto key = parsed.representations[0].key;
         const auto received = [&] {
             struct stat file{};
-            return cache.files().identity("partials/" + key + ".part", file) ? file.st_size : -1;
+            return OwnedDirectory(cache.path()).identity("partials/" + key + ".part", file) ? file.st_size : -1;
         };
         QTRY_COMPARE(received(), qint64(media.size() / 2));
         peer.update(peer.device, {{"Metered", uint(1)}});
@@ -1788,7 +1855,7 @@ private slots:
         peer.update(peer.device, {{"Metered", uint(2)}});
         QTRY_COMPARE_WITH_TIMEOUT(cache.entries().size(), 1, 20000);
         QVERIFY(server.requests.last().contains("Range: bytes=" + QByteArray::number(media.size() / 2) + '-'));
-        QCOMPARE(cache.files().read("objects/" + key + ".media", 1000000), media);
+        QCOMPARE(OwnedDirectory(cache.path()).read("objects/" + key + ".media", 1000000), media);
     }
     void queueRotationRecordsFetchedReplacement()
     {

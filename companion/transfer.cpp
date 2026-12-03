@@ -45,7 +45,7 @@ Transfer::~Transfer()
 {
     if (http) { disconnect(http, nullptr, this, nullptr); delete http; }
     if (worker) { disconnect(worker, nullptr, this, nullptr); delete worker; }
-    if (file >= 0) close(file);
+    if (file >= 0) cache.closePartial(file);
     if (hashInput >= 0) close(hashInput);
     cache.releaseReservation();
 }
@@ -68,12 +68,12 @@ void Transfer::start()
     if (saved.value("key") != rep.key || saved.value("url") != rep.url.toString(QUrl::FullyEncoded)
         || savedOffset < 0 || savedOffset > offset || validator.isEmpty() || !SourceResolver::remoteUrl(effectiveUrl)
         || (expected >= 0 && savedOffset > expected) || (rep.bytes >= 0 && expected != rep.bytes)) {
-        if (ftruncate(file, 0) || lseek(file, 0, SEEK_SET) < 0) { finish("StorageError"); return; }
+        if (!cache.truncatePartial(file, 0)) { finish("StorageError"); return; }
         offset = 0; expected = rep.bytes; validator.clear(); effectiveUrl = QUrl{};
     } else if (offset != savedOffset) {
         // A crash may leave received but uncheckpointed bytes after the durable
         // prefix. Resume exactly that prefix, never append the uncommitted tail.
-        if (ftruncate(file, savedOffset)) { finish("StorageError"); return; }
+        if (!cache.truncatePartial(file, savedOffset)) { finish("StorageError"); return; }
         offset = savedOffset;
     }
     resumeOffset = offset;
@@ -153,7 +153,7 @@ QString Transfer::headers(const HttpResult &response)
             || (rep.bytes >= 0 && rep.bytes != total) || (declared >= 0 && declared != end - start + 1)) return "InvalidRange";
         expected = total;
     } else {
-        if (resumeOffset > 0 && (ftruncate(file, 0) || lseek(file, 0, SEEK_SET) < 0)) return "StorageError";
+        if (resumeOffset > 0 && !cache.truncatePartial(file, 0)) return "StorageError";
         offset = 0; resumeOffset = 0;
         checksum.reset();
         if (rep.bytes >= 0 && declared >= 0 && rep.bytes != declared) return "LengthMismatch";
@@ -199,7 +199,7 @@ bool Transfer::persist()
 void Transfer::probe()
 {
     cache.releaseReservation();
-    close(file); file = -1;
+    cache.closePartial(file); file = -1;
     worker = new LocalProbe(probeExecutable, this);
     connect(worker, &LocalProbe::finished, this, [this] {
         const auto result = worker->result();
@@ -224,7 +224,7 @@ void Transfer::finish(const QString &error)
     if (terminal) return;
     terminal = true;
     failure = error;
-    if (file >= 0) { close(file); file = -1; }
+    if (file >= 0) { cache.closePartial(file); file = -1; }
     if (hashInput >= 0) { close(hashInput); hashInput = -1; }
     cache.releaseReservation();
     emit finished();

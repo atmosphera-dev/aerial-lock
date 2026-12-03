@@ -5,19 +5,35 @@
 #include "../native/local-content.h"
 #include "fsync-fixture.h"
 #include <QCoreApplication>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTimeZone>
 #include <QtTest>
 #include <archive.h>
 #include <archive_entry.h>
+#include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <limits>
 #include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 using namespace Aerial;
+
+static unsigned directoryReads;
+static std::function<void()> observeDirectoryRead;
+
+extern "C" struct dirent *readdir(DIR *directory)
+{
+    static const auto next = reinterpret_cast<decltype(&readdir)>(dlsym(RTLD_NEXT, "readdir"));
+    ++directoryReads;
+    if (observeDirectoryRead) observeDirectoryRead();
+    return next(directory);
+}
 
 static Representation representation(const QString &name)
 {
@@ -33,13 +49,143 @@ static bool publish(CacheStore &cache, const Representation &rep, qint64 now)
     const int fd = cache.openPartial(rep.key, true);
     if (fd < 0) return false;
     const bool ok = cache.reserve(4096) && cache.append(fd, QByteArray(4096, 'x')) && fsync(fd) == 0;
-    close(fd);
+    cache.closePartial(fd);
     return ok && cache.complete(rep, {{"initialFrameDecoded", true}}, now);
+}
+
+static quint64 directBytes(const QString &path)
+{
+    quint64 total = 0;
+    QDirIterator files(path, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (files.hasNext()) { files.next(); total += files.fileInfo().size(); }
+    return total;
 }
 
 class ContentTests : public QObject {
     Q_OBJECT
 private slots:
+    void incrementalAccounting()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        const auto rep = representation("incremental");
+        const int fd = cache.openPartial(rep.key, true); QVERIFY(fd >= 0);
+        const auto before = cache.usage(); QVERIFY(before.safe);
+        const auto reads = directoryReads;
+        QVERIFY(cache.reserve(16384));
+        for (int count = 1; count <= 4; ++count) {
+            QVERIFY(cache.append(fd, QByteArray(1024, 'x')));
+            const auto usage = cache.usage();
+            QVERIFY(usage.safe);
+            QCOMPARE(usage.bytes, before.bytes + count * 1024);
+            QCOMPARE(usage.partial, before.partial + count * 1024);
+            QCOMPARE(usage.reserved, quint64(16384 - count * 1024));
+            QVERIFY(cache.canWrite(1024));
+        }
+        QVERIFY(cache.truncatePartial(fd, 1024));
+        QCOMPARE(cache.usage().bytes, before.bytes + 1024);
+        QCOMPARE(cache.usage().partial, before.partial + 1024);
+        QCOMPARE(cache.usage().reserved, quint64(12288));
+        cache.closePartial(fd);
+        cache.releaseReservation();
+        const auto checkpoint = "partials/" + rep.key + ".json";
+        const QJsonObject metadata{{"received", 1024}};
+        QVERIFY(cache.writeMetadata(checkpoint, metadata));
+        const auto staged = cache.usage();
+        cache.configure(staged.bytes, 0);
+        QCOMPARE(cache.writeFit(1), WriteFit::ManagedCap);
+        QVERIFY(!cache.writeMetadata(checkpoint, metadata));
+        cache.configure(1000000, std::numeric_limits<quint64>::max());
+        QCOMPARE(cache.writeFit(1), WriteFit::DiskPressure);
+        cache.configure(1000000, 0);
+        QVERIFY(cache.writeMetadata(checkpoint, metadata));
+        QCOMPARE(cache.usage().bytes, staged.bytes);
+        QVERIFY(cache.complete(rep, {{"initialFrameDecoded", true}}, 1));
+        QCOMPARE(cache.usage().partial, before.partial);
+        QCOMPARE(directoryReads, reads);
+        QCOMPARE(cache.usage().bytes, directBytes(cache.path()));
+    }
+
+    void queuedLedgerReconciliation()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        const auto path = root.path() + "/cache";
+        const auto rep = representation("fenced");
+        const auto partial = "partials/" + rep.key + ".part";
+        {
+            CacheStore seed(path); QVERIFY(seed.valid());
+            OwnedDirectory files(path);
+            for (int i = 0; i < 260; ++i)
+                QVERIFY(files.replace("marker-" + QString::number(i), "x"));
+            QVERIFY(files.replace(partial, "initial"));
+        }
+        CacheStore cache(path, std::nullopt, {}, CacheStore::Bootstrap::Queued);
+        cache.configure(1000000, 0);
+        QVERIFY(cache.valid());
+        QVERIFY(!cache.usage().safe);
+        QCOMPARE(cache.writeFit(1), WriteFit::StorageError);
+        OwnedDirectory files(path);
+        bool scheduled = false, invalidated = false;
+        observeDirectoryRead = [&] {
+            if (scheduled) return;
+            scheduled = true;
+            QMetaObject::invokeMethod(&cache, [&] {
+                QVERIFY(!cache.usage().safe);
+                invalidated = files.replace("marker-0", "external while scanning");
+            }, Qt::QueuedConnection);
+        };
+        const auto reset = qScopeGuard([] { observeDirectoryRead = {}; });
+        QTRY_VERIFY(cache.usage().safe);
+        QVERIFY(invalidated);
+        QCOMPARE(cache.usage().bytes, directBytes(path));
+        const int fd = cache.openPartial(rep.key); QVERIFY(fd >= 0);
+        QVERIFY(files.replace(partial, "replacement"));
+        QCOMPARE(cache.writeFit(1), WriteFit::StorageError);
+        QTRY_VERIFY(cache.usage().safe);
+        QVERIFY(!cache.append(fd, "late"));
+        cache.closePartial(fd);
+        QCOMPARE(files.read(partial, 100), "replacement");
+        QVERIFY(QFile::link(path + "/marker-0", path + "/suspect"));
+        QCOMPARE(cache.writeFit(1), WriteFit::StorageError);
+        // Observe a scan reach the unsafe entry, then remove it rather than
+        // waiting for the periodic maintenance check to recover.
+        scheduled = false;
+        observeDirectoryRead = [&] { scheduled = true; };
+        QTRY_VERIFY(scheduled);
+        QVERIFY(!cache.usage().safe);
+        QVERIFY(QFile::remove(path + "/suspect"));
+        QTRY_VERIFY(cache.usage().safe);
+        QCOMPARE(cache.usage().bytes, directBytes(path));
+    }
+
+    void detachedAncestorBlocksMetadata()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        const auto ancestor = root.path() + "/ancestor";
+        CacheStore cache(ancestor + "/cache");
+        cache.configure(1000000, 0);
+        QVERIFY(cache.usage().safe);
+        QVERIFY(QDir().rename(ancestor, root.path() + "/moved"));
+        QVERIFY(!cache.writeMetadata("manifests/late.json", {{"new", true}}));
+        QVERIFY(!QFileInfo::exists(root.path() + "/moved/cache/manifests/late.json"));
+        QVERIFY(!cache.usage().safe);
+    }
+
+    void invalidEventFilenameBlocksMetadata()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache");
+        cache.configure(1000000, 0);
+        QVERIFY(cache.usage().safe);
+        const auto name = QFile::encodeName(cache.path()) + "/invalid-\xff";
+        const int fd = ::open(name.constData(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        QVERIFY(fd >= 0);
+        QCOMPARE(::close(fd), 0);
+        const auto cleanup = qScopeGuard([&] { ::unlink(name.constData()); });
+        QVERIFY(!cache.writeMetadata("manifests/late.json", {{"new", true}}));
+        QVERIFY(!cache.usage().safe);
+    }
+
     void directoryDurability()
     {
         QTemporaryDir root; QVERIFY(root.isValid());
@@ -155,10 +301,11 @@ private slots:
             const QJsonObject index{{"version", 1}, {"entries", entries}};
             const auto bytes = QJsonDocument(index).toJson(QJsonDocument::Compact);
             const auto hash = contentDigest(bytes);
-            QVERIFY(cache.files().replace("generations/" + hash + ".json", bytes));
-            QVERIFY(cache.files().replace("committed.json", QJsonDocument(QJsonObject{{"version", 1},
+            OwnedDirectory files(cache.path());
+            QVERIFY(files.replace("generations/" + hash + ".json", bytes));
+            QVERIFY(files.replace("committed.json", QJsonDocument(QJsonObject{{"version", 1},
                 {"generation", hash}, {"index", index}}).toJson(QJsonDocument::Compact)));
-            QVERIFY(cache.files().replace("current.json", QJsonDocument(QJsonObject{{"version", 1},
+            QVERIFY(files.replace("current.json", QJsonDocument(QJsonObject{{"version", 1},
                 {"generation", hash}}).toJson(QJsonDocument::Compact)));
         }
         CacheStore cache(path); cache.configure(1000000, 0); QVERIFY(cache.valid());
@@ -309,8 +456,8 @@ private slots:
         QDir().mkdir(personal); QFile file(personal + "/keep"); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("mine"); file.close();
         CacheStore unowned(personal); QVERIFY(!unowned.valid()); QVERIFY(QFileInfo::exists(personal + "/keep"));
         QVERIFY(QFile::link(personal, root.path() + "/cache/escape"));
-        QVERIFY(!cache.usage().safe); QVERIFY(!cache.canWrite(1));
-        QVERIFY(!cache.files().replace("escape/keep", "changed"));
+        QVERIFY(!cache.canWrite(1)); QVERIFY(!cache.usage().safe);
+        QVERIFY(!OwnedDirectory(cache.path()).replace("escape/keep", "changed"));
         QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), "mine");
     }
 
@@ -357,12 +504,13 @@ private slots:
         QTemporaryDir root; QVERIFY(root.isValid());
         CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0); QVERIFY(cache.valid());
         QVERIFY(publish(cache, representation("first"), 1));
-        int lock = cache.files().open("playback.lock", O_RDWR); QVERIFY(lock >= 0); QCOMPARE(flock(lock, LOCK_EX | LOCK_NB), 0);
+        OwnedDirectory files(cache.path());
+        int lock = files.open("playback.lock", O_RDWR); QVERIFY(lock >= 0); QCOMPARE(flock(lock, LOCK_EX | LOCK_NB), 0);
         ContentSnapshot contended(cache.path()); QVERIFY(!contended.valid()); QVERIFY(contended.entries().isEmpty()); close(lock);
-        QVERIFY(cache.files().replace("current.json", "bad"));
+        QVERIFY(files.replace("current.json", "bad"));
         ContentSnapshot corrupt(cache.path()); QVERIFY(!corrupt.valid()); QVERIFY(corrupt.entries().isEmpty());
-        QVERIFY(!cache.files().replace("../escape", "bad"));
-        QVERIFY(!cache.files().replace("/absolute", "bad"));
+        QVERIFY(!files.replace("../escape", "bad"));
+        QVERIFY(!files.replace("/absolute", "bad"));
     }
 
     void localFallbackInventory()
@@ -439,13 +587,13 @@ private slots:
         QVERIFY(publish(*cache, representation("first"), 1));
         QVERIFY(publish(*cache, representation("second"), 2));
         const auto entries = cache->entries();
-        QVERIFY(cache->files().replace("current.json", "corrupt pointer"));
+        QVERIFY(OwnedDirectory(cache->path()).replace("current.json", "corrupt pointer"));
         cache.reset();
         cache = std::make_unique<CacheStore>(path);
         QVERIFY(cache->valid()); QCOMPARE(cache->entries(), entries);
         {
             ContentSnapshot recovered(path); QVERIFY(recovered.valid()); QCOMPARE(recovered.entries().size(), 2);
-            QVERIFY(cache->files().replace("generations/" + recovered.generation() + ".json", "corrupt generation"));
+            QVERIFY(OwnedDirectory(cache->path()).replace("generations/" + recovered.generation() + ".json", "corrupt generation"));
         }
         cache.reset(); cache = std::make_unique<CacheStore>(path);
         QVERIFY(cache->valid()); QCOMPARE(cache->entries(), entries);
@@ -577,24 +725,27 @@ private slots:
         QVERIFY(publish(cache, representation("second"), 2));
         const auto live = representation("live").key, stale = representation("stale").key;
         const auto manifest = "manifests/" + live + ".json";
-        QVERIFY(cache.files().replace(manifest, "live manifest"));
-        QVERIFY(cache.files().replace("manifests/" + stale + ".json", "stale manifest"));
-        QVERIFY(cache.files().replace("partials/" + live + ".part", "live partial"));
-        QVERIFY(cache.files().replace("partials/" + live + ".json", "live resume"));
-        QVERIFY(cache.files().replace("partials/" + stale + ".part", "stale partial"));
-        QVERIFY(cache.files().replace("partials/" + stale + ".json", "stale resume"));
-        QVERIFY(cache.files().replace("manifests/.write-0123456789abcdef0123456789abcdef", "interrupted atomic write"));
-        QVERIFY(cache.files().replace("manifests/personal.json", "not a managed name"));
+        OwnedDirectory files(cache.path());
+        QVERIFY(files.replace(manifest, "live manifest"));
+        QVERIFY(files.replace("manifests/" + stale + ".json", "stale manifest"));
+        QVERIFY(files.replace("partials/" + live + ".part", "live partial"));
+        QVERIFY(files.replace("partials/" + live + ".json", "live resume"));
+        QVERIFY(files.replace("partials/" + stale + ".part", "stale partial"));
+        QVERIFY(files.replace("partials/" + stale + ".json", "stale resume"));
+        QVERIFY(files.replace("manifests/.write-0123456789abcdef0123456789abcdef", "interrupted atomic write"));
+        QVERIFY(files.replace("manifests/personal.json", "not a managed name"));
+        QCOMPARE(cache.writeFit(1), WriteFit::StorageError);
+        QTRY_VERIFY(cache.usage().safe);
         const auto before = cache.usage().bytes;
         QVERIFY(cache.reconcile({manifest}, {live})); QVERIFY(cache.usage().bytes < before);
         QVERIFY(QFileInfo::exists(path + "/generations/" + frozen + ".json"));
         QVERIFY(!QFileInfo::exists(path + "/partials/" + stale + ".part"));
         QVERIFY(!QFileInfo::exists(path + "/partials/" + stale + ".json"));
         QVERIFY(!QFileInfo::exists(path + "/manifests/" + stale + ".json"));
-        QCOMPARE(cache.files().read(manifest, 100), "live manifest");
-        QCOMPARE(cache.files().read("partials/" + live + ".part", 100), "live partial");
-        QCOMPARE(cache.files().read("partials/" + live + ".json", 100), "live resume");
-        QCOMPARE(cache.files().read("manifests/personal.json", 100), "not a managed name");
+        QCOMPARE(files.read(manifest, 100), "live manifest");
+        QCOMPARE(files.read("partials/" + live + ".part", 100), "live partial");
+        QCOMPARE(files.read("partials/" + live + ".json", 100), "live resume");
+        QCOMPARE(files.read("manifests/personal.json", 100), "not a managed name");
         reader.reset(); QVERIFY(cache.reconcile({manifest}, {live}));
         QVERIFY(!QFileInfo::exists(path + "/generations/" + frozen + ".json"));
         // Replacing a managed path with a hard link never makes the external

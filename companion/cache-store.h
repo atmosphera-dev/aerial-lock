@@ -3,17 +3,23 @@
 #include "source-resolver.h"
 #include "../common/owned-directory.h"
 #include <QJsonArray>
+#include <QHash>
 #include <QSet>
+#include <QSocketNotifier>
+#include <QTimer>
 #include <functional>
 #include <optional>
 
 namespace Aerial {
 struct CacheUsage { quint64 bytes = 0, partial = 0, reserved = 0; bool safe = false; };
+enum class WriteFit { Fits, ManagedCap, DiskPressure, StorageError };
 
-class CacheStore {
+class CacheStore : public QObject {
+    Q_OBJECT
 public:
+    enum class Bootstrap { Queued, Immediate };
     explicit CacheStore(const QString &root, std::optional<quint64> initialMaximum = std::nullopt,
-                        std::function<void(const QString &)> transactionObserver = {});
+                        std::function<void(const QString &)> transactionObserver = {}, Bootstrap bootstrap = Bootstrap::Immediate);
     ~CacheStore();
     bool valid() const { return owned; }
     bool recover();
@@ -25,14 +31,17 @@ public:
     CacheUsage usage() const;
     bool reserve(quint64 remaining);
     void releaseReservation() { remaining = 0; }
-    bool canWrite(quint64 bytes, bool useReservation = false) const;
-    bool canAcquire(const Representation &representation, const QString &evict = {}) const;
+    WriteFit writeFit(quint64 bytes, bool useReservation = false);
+    bool canWrite(quint64 bytes, bool useReservation = false) { return writeFit(bytes, useReservation) == WriteFit::Fits; }
+    bool canAcquire(const Representation &representation, const QString &evict = {});
     bool writeMetadata(const QString &relative, const QJsonObject &object);
     QJsonObject metadata(const QString &relative) const;
     bool contains(const QString &key) const;
     bool publishedBy(const QString &key, const QString &job) const;
     QJsonArray entries() const { return completed; }
-    int openPartial(const QString &key, bool truncate = false) const;
+    int openPartial(const QString &key, bool truncate = false);
+    bool truncatePartial(int fd, qint64 size);
+    void closePartial(int fd);
     int openForProbe(const QString &key) const;
     bool append(int fd, const QByteArray &chunk);
     bool complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob = {});
@@ -40,15 +49,46 @@ public:
     bool reconcile(const QSet<QString> &manifestPaths, const QSet<QString> &representationKeys);
     QJsonObject prune(bool dryRun, const QSet<QString> &protectedKeys = {}, quint64 needed = 0);
     bool evict(const QString &key);
-    bool persistIndex(bool reclamation = false);
-    const OwnedDirectory &files() const { return directory; }
+    // Called only at the queue's idle boundary, before starting new work.
+    bool maintainWhenIdle();
+signals:
+    void usageValidityChanged();
+    void maintenanceRequested();
 private:
-    bool canWrite(quint64 bytes, bool useReservation, const CacheUsage &usage, quint64 available) const;
+    struct Ledger {
+        QHash<QString, struct stat> files;
+        QSet<QString> generations;
+        quint64 bytes = 0, partial = 0;
+        bool set(const QString &relative, const struct stat *identity);
+    };
+    WriteFit writeFit(quint64 bytes, bool useReservation, const CacheUsage &usage, quint64 available) const;
+    bool checkChanges();
+    void requestMaintenance();
+    void invalidateUsage();
+    bool beginScan();
+    void runScanBatch();
+    void onDirectoryEvents();
+    bool watchDirectory(const QString &prefix, int fd);
+    bool validateEvent(const QString &relative) const;
+    bool checkFile(const QString &relative);
+    bool updateFile(const QString &relative);
+    QString checkPartial(int fd);
+    bool replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap = false);
+    bool renameFile(const QString &from, const QString &to);
     bool removeFile(const QString &relative);
     bool recoverTransaction();
+    bool persistIndex(bool reclamation = false);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false);
     void observe(const QString &step) const;
     OwnedDirectory directory;
+    Bootstrap bootstrap;
+    Ledger ledger, rebuilding;
+    int changes = -1;
+    QHash<int, QString> watches, partialPaths;
+    std::unique_ptr<QSocketNotifier> notifier;
+    std::unique_ptr<OwnedDirectory::Scan> scan;
+    QTimer maintenance, scanStep;
+    bool usageKnown = false, recovering = false, maintenanceDue = false;
     std::function<void(const QString &)> transactionObserver;
     int writer = -1;
     bool owned = false, writerOwned = false, indexCommitted = false;

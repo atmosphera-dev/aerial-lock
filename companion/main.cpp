@@ -65,7 +65,7 @@ int main(int argc, char **argv)
         if (!maximum && !QFileInfo::exists(paths.cache)) return;
         service.bind(state.get(), nullptr, nullptr, &policy);
         cache.reset();
-        cache = std::make_unique<Aerial::CacheStore>(paths.cache, quint64(maximum));
+        cache = std::make_unique<Aerial::CacheStore>(paths.cache, quint64(maximum), nullptr, Aerial::CacheStore::Bootstrap::Queued);
         service.bind(state.get(), cache.get(), nullptr, &policy);
         if (!cache->valid()) { storageRetry.start(); return; }
         storageRetry.stop();

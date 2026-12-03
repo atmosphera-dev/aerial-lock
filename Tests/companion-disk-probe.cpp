@@ -32,7 +32,7 @@ void prepare(CacheStore &cache, const Representation &value)
 {
     const int fd = cache.openPartial(value.key, true);
     require(fd >= 0 && cache.reserve(payload.size()) && cache.append(fd, payload) && fsync(fd) == 0, "prepare bytes");
-    close(fd);
+    cache.closePartial(fd);
 }
 
 void clearFiller()
@@ -82,7 +82,7 @@ int main(int argc, char **argv)
         const int fd = target;
         require(cache.reserve(65536), "reserve before concurrent fill");
         require(!cache.append(fd, QByteArray(65536, 'y')), "append must fail safely");
-        close(fd); cache.releaseReservation(); clearFiller();
+        cache.closePartial(fd); cache.releaseReservation(); clearFiller();
         require(cache.entries().size() == 1 && cache.usage().safe, "failed append preserves inventory");
     }
     for (const auto &step : {QString("generation"), QString("committed")}) {

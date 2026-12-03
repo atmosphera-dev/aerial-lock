@@ -1,13 +1,19 @@
 #include "cache-store.h"
+#include "cache-store.moc"
 #include "../common/content-snapshot.h"
 
+#include <QFile>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QSet>
 #include <algorithm>
 #include <fcntl.h>
 #include <limits>
+#include <poll.h>
 #include <sys/file.h>
+#include <sys/inotify.h>
 #include <unistd.h>
+#include <utility>
 
 namespace Aerial {
 namespace {
@@ -27,22 +33,45 @@ QJsonObject mediaEntry(const Representation &rep, const QJsonObject &probe, qint
         {"metadata", rep.metadata}, {"probe", probe}, {"completedAt", now}, {"identity", identity}};
 }
 QByteArray encoded(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+bool generationPath(const QString &path)
+{
+    const auto hash = path.mid(12, 64);
+    return contentKey(hash) && path == "generations/" + hash + ".json";
+}
+
+bool ledgerIdentity(const struct stat &a, const struct stat &b)
+{
+    return OwnedDirectory::same(a, b) && a.st_nlink == b.st_nlink && a.st_mode == b.st_mode
+        && a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+}
+
+bool hasNoFiles(const OwnedDirectory &directory)
+{
+    auto scan = directory.scan();
+    OwnedDirectory::Scan::Result result;
+    do { result = scan->advance(128, [](const QString &, const struct stat &) { return false; }); }
+    while (result == OwnedDirectory::Scan::Result::More);
+    return result == OwnedDirectory::Scan::Result::Done;
+}
 }
 
 CacheStore::CacheStore(const QString &root, std::optional<quint64> initialMaximum,
-                      std::function<void(const QString &)> observer)
-    : directory(root, true), transactionObserver(std::move(observer))
+                      std::function<void(const QString &)> observer, Bootstrap bootstrap)
+    : directory(root, true), bootstrap(bootstrap), maintenance(this), transactionObserver(std::move(observer))
 {
     if (initialMaximum) cap = *initialMaximum;
+    maintenance.setObjectName("cacheMaintenance");
+    maintenance.setInterval(std::chrono::minutes(30));
+    scanStep.setSingleShot(true);
+    connect(&scanStep, &QTimer::timeout, this, &CacheStore::runScanBatch);
+    connect(&maintenance, &QTimer::timeout, this, &CacheStore::requestMaintenance);
     if (!directory.valid()) return;
-    bool safe = false;
-    const auto present = directory.files(&safe);
-    if (!safe) return;
     const auto ownership = metadata("ownership.json");
     if (ownership.value("format").toString() != "aerial-lock-managed-v1") {
         // Do not silently adopt an existing directory containing user files.
         const QByteArray marker("{\"format\":\"aerial-lock-managed-v1\"}");
-        if (!present.isEmpty() || (initialMaximum && quint64(marker.size()) > cap)
+        if ((initialMaximum && quint64(marker.size()) > cap)
+            || !hasNoFiles(directory)
             || !directory.replace("ownership.json", marker)) return;
     }
     writer = directory.open("owner.lock", O_RDWR | O_CREAT);
@@ -56,7 +85,13 @@ CacheStore::CacheStore(const QString &root, std::optional<quint64> initialMaximu
 
 bool CacheStore::recover()
 {
-    if (!writerOwned || !directory.valid()) return false;
+    if (!writerOwned || !directory.attached() || !partialPaths.isEmpty()) return false;
+    scan.reset();
+    scanStep.stop();
+    notifier.reset();
+    recovering = true;
+    usageKnown = false;
+    const auto finish = qScopeGuard([this] { recovering = false; });
     owned = false;
     completed = {};
     // The durable commit pointer precedes the public pointer. It is the recovery
@@ -71,7 +106,7 @@ bool CacheStore::recover()
         if (index.value("version").toInt() != 1 || !index.value("entries").isArray()
             || contentDigest(bytes) != commit.value("generation")) return false;
         const auto relative = "generations/" + commit.value("generation").toString() + ".json";
-        if (directory.read(relative, 8 * 1024 * 1024) != bytes && !directory.replace(relative, bytes)) return false;
+        if (directory.read(relative, 8 * 1024 * 1024) != bytes && !replaceFile(relative, bytes, true)) return false;
     }
     {
         const ContentSnapshot snapshot(directory.path(), hasCommit ? std::optional<QString>(commit.value("generation").toString()) : std::nullopt);
@@ -96,12 +131,200 @@ bool CacheStore::recover()
     if (hasCommit && metadata("current.json") != pointer) {
         // Existing verified data may be above a newly lowered cap. Repair only
         // its small pointer; real usage remains visible and acquisition stops.
-        if (!directory.replace("current.json", QJsonDocument(pointer).toJson(QJsonDocument::Compact))) owned = false;
+        if (!replaceFile("current.json", encoded(pointer), true)) owned = false;
     }
+    if (!owned) return false;
+    for (const auto *relative : {"partials", "objects", "generations", "manifests"}) {
+        if (!directory.ensureDirectory(relative)) { owned = false; return false; }
+    }
+    maintenance.start();
+    beginScan();
+    if (bootstrap == Bootstrap::Immediate) while (scan) runScanBatch();
     return owned;
 }
 
-CacheStore::~CacheStore() { if (writer >= 0) close(writer); }
+CacheStore::~CacheStore()
+{
+    notifier.reset();
+    if (changes >= 0) close(changes);
+    if (writer >= 0) close(writer);
+}
+
+bool CacheStore::Ledger::set(const QString &relative, const struct stat *st)
+{
+    const auto previous = files.constFind(relative);
+    const quint64 old = previous == files.cend() ? 0 : previous->st_size;
+    if (st && (st->st_size < 0 || quint64(st->st_size) > std::numeric_limits<quint64>::max() - (bytes - old))) return false;
+    const quint64 size = st ? st->st_size : 0;
+    bytes = bytes - old + size;
+    if (relative.startsWith("partials/")) partial = partial - old + size;
+    if (st) {
+        files.insert(relative, *st);
+        if (generationPath(relative)) generations.insert(relative);
+    } else {
+        files.remove(relative);
+        generations.remove(relative);
+    }
+    return true;
+}
+
+void CacheStore::requestMaintenance()
+{
+    maintenanceDue = true;
+    emit maintenanceRequested();
+}
+
+bool CacheStore::maintainWhenIdle()
+{
+    if (std::exchange(maintenanceDue, false)) invalidateUsage();
+    return scan || scanStep.isActive();
+}
+
+void CacheStore::invalidateUsage()
+{
+    if (usageKnown) {
+        usageKnown = false;
+        if (notifier) notifier->setEnabled(false);
+        QMetaObject::invokeMethod(this, &CacheStore::usageValidityChanged, Qt::QueuedConnection);
+    }
+    if (owned && !scan && !scanStep.isActive()) scanStep.start(0);
+}
+
+bool CacheStore::beginScan()
+{
+    if (scan || !owned || !directory.attached()) return false;
+    notifier.reset();
+    if (changes >= 0) close(changes);
+    changes = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    watches.clear();
+    rebuilding = {};
+    if (changes < 0) return false;
+    scan = directory.scan([this](const QString &prefix, int fd) { return watchDirectory(prefix, fd); });
+    scanStep.start(0);
+    return true;
+}
+
+bool CacheStore::watchDirectory(const QString &prefix, int fd)
+{
+    const auto proc = "/proc/self/fd/" + QByteArray::number(fd);
+    const auto mask = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE | IN_MODIFY
+        | IN_DELETE_SELF | IN_MOVE_SELF | IN_ATTRIB | IN_ONLYDIR;
+    const int watch = inotify_add_watch(changes, proc.constData(), mask);
+    if (watch < 0 || watches.contains(watch)) return false;
+    watches.insert(watch, prefix);
+    return true;
+}
+
+void CacheStore::runScanBatch()
+{
+    if (!scan) {
+        if (!beginScan()) QMetaObject::invokeMethod(this, &CacheStore::usageValidityChanged, Qt::QueuedConnection);
+        return;
+    }
+    const auto result = scan->advance(128, [this](const QString &relative, const struct stat &st) { return rebuilding.set(relative, &st); });
+    if (result == OwnedDirectory::Scan::Result::More) { scanStep.start(0); return; }
+    scan.reset();
+    scanStep.stop();
+    struct pollfd pending{changes, POLLIN, 0};
+    if (poll(&pending, 1, 0) != 0) { scanStep.start(0); return; }
+    notifier = std::make_unique<QSocketNotifier>(changes, QSocketNotifier::Read);
+    connect(notifier.get(), &QSocketNotifier::activated, this, &CacheStore::onDirectoryEvents);
+    if (result == OwnedDirectory::Scan::Result::Done && directory.attached()) {
+        ledger = std::move(rebuilding);
+        usageKnown = true;
+    }
+    QMetaObject::invokeMethod(this, &CacheStore::usageValidityChanged, Qt::QueuedConnection);
+}
+
+void CacheStore::onDirectoryEvents()
+{
+    if (usageKnown) checkChanges();
+    else {
+        notifier->setEnabled(false);
+        invalidateUsage();
+    }
+}
+
+bool CacheStore::validateEvent(const QString &relative) const
+{
+    struct stat st{};
+    const auto entry = directory.inspect(relative, st);
+    const auto expected = ledger.files.constFind(relative);
+    return expected == ledger.files.cend() ? entry == OwnedDirectory::Entry::Absent
+        : entry == OwnedDirectory::Entry::File && ledgerIdentity(*expected, st);
+}
+
+bool CacheStore::checkChanges()
+{
+    if (!owned || !usageKnown) return false;
+    // Moving an ancestor does not deliver IN_MOVE_SELF for the watched root.
+    if (!directory.attached()) { invalidateUsage(); return false; }
+    alignas(struct inotify_event) char events[4096];
+    const auto count = read(changes, events, sizeof(events));
+    if (count < 0 && errno == EAGAIN) return true;
+    bool verified = count > 0;
+    QSet<QString> changed;
+    for (ssize_t offset = 0; verified && offset < count;) {
+        const auto *event = reinterpret_cast<const struct inotify_event *>(events + offset);
+        offset += sizeof(*event) + event->len;
+        const auto watch = watches.constFind(event->wd);
+        if (event->mask & (IN_Q_OVERFLOW | IN_IGNORED | IN_ISDIR) || !event->len || watch == watches.cend()) verified = false;
+        else {
+            const QByteArray name(event->name);
+            const auto decoded = QFile::decodeName(name);
+            if (QFile::encodeName(decoded) != name) verified = false;
+            else changed.insert(*watch + decoded);
+        }
+    }
+    if (verified) for (const auto &relative : changed) if (!validateEvent(relative)) { verified = false; break; }
+    struct pollfd pending{changes, POLLIN, 0};
+    if (verified && poll(&pending, 1, 0) == 0) return true;
+    invalidateUsage();
+    return false;
+}
+
+bool CacheStore::checkFile(const QString &relative)
+{
+    if (recovering) return true;
+    if (!checkChanges()) return false;
+    if (validateEvent(relative)) return true;
+    invalidateUsage();
+    return false;
+}
+
+bool CacheStore::updateFile(const QString &relative)
+{
+    if (recovering) return true;
+    struct stat st{};
+    const auto entry = directory.inspect(relative, st);
+    if (entry != OwnedDirectory::Entry::Unsafe && ledger.set(relative, entry == OwnedDirectory::Entry::File ? &st : nullptr)) return true;
+    invalidateUsage();
+    return false;
+}
+
+bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap)
+{
+    if (!checkFile(relative)) return false;
+    if (!recovering) {
+        const auto available = directory.available();
+        if (bypassCap) {
+            if (available < freeReserve || quint64(bytes.size()) > available - freeReserve) return false;
+        } else if (writeFit(bytes.size(), false, usage(), available) != WriteFit::Fits) return false;
+    }
+    if (directory.replace(relative, bytes)) return updateFile(relative);
+    if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) { invalidateUsage(); owned = false; }
+    return false;
+}
+
+bool CacheStore::renameFile(const QString &from, const QString &to)
+{
+    if (!checkFile(from) || !checkFile(to)) return false;
+    const auto expected = ledger.files.constFind(from);
+    if (!recovering && expected == ledger.files.cend()) return false;
+    if (directory.rename(from, to, recovering ? nullptr : &*expected)) return updateFile(from) && updateFile(to);
+    if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) { invalidateUsage(); owned = false; }
+    return false;
+}
 
 void CacheStore::observe(const QString &step) const
 {
@@ -113,12 +336,7 @@ bool CacheStore::prepareTransaction(const QString &operation, const QJsonObject 
     if (!pending.isEmpty()) return false;
     const QJsonObject receipt{{"version", 1}, {"operation", operation}, {"entry", entry}};
     const auto bytes = QJsonDocument(receipt).toJson(QJsonDocument::Compact);
-    if (!(canWrite(bytes.size()) || (reclamation && usage().safe && directory.available() >= freeReserve
-        && quint64(bytes.size()) <= directory.available() - freeReserve))) return false;
-    if (!directory.replace("pending.json", bytes)) {
-        if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) owned = false;
-        return false;
-    }
+    if (!replaceFile("pending.json", bytes, reclamation)) return false;
     observe("prepared");
     return true;
 }
@@ -136,7 +354,7 @@ bool CacheStore::recoverTransaction()
     if (operation == "publish" && !contains(key) && directory.identity(object, st)) {
         // The rename happened but the commit did not. Retain verified bytes as
         // a resumable partial instead of promoting an uncommitted filename.
-        if (!matches(st, entry) || !directory.rename(object, partial)) return false;
+        if (!matches(st, entry) || !renameFile(object, partial)) return false;
     }
     if (operation == "publish" && contains(key)) removeFile("partials/" + key + ".json");
     if (operation == "remove" && !contains(key) && directory.identity(object, st)) {
@@ -144,7 +362,7 @@ bool CacheStore::recoverTransaction()
         const int lock = directory.open("playback.lock", O_RDWR);
         if (lock < 0) return false;
         const bool exclusive = flock(lock, LOCK_EX | LOCK_NB) == 0;
-        const bool removed = exclusive && directory.remove(object, st);
+        const bool removed = exclusive && removeFile(object);
         close(lock);
         // A surviving reader may still reopen this old generation. Leave its
         // receipt/bytes counted and inhibit growth until maintenance can retry.
@@ -161,33 +379,22 @@ bool CacheStore::recoverTransaction()
 
 CacheUsage CacheStore::usage() const
 {
-    CacheUsage result;
-    result.reserved = remaining;
-    const auto files = directory.files(&result.safe);
-    if (!result.safe) return result;
-    for (const auto &file : files) {
-        struct stat st{};
-        if (!directory.identity(file, st) || st.st_size < 0 || quint64(st.st_size) > std::numeric_limits<quint64>::max() - result.bytes) {
-            result.safe = false; return result;
-        }
-        result.bytes += st.st_size;
-        if (file.startsWith("partials/")) result.partial += st.st_size;
-    }
-    return result;
+    return {ledger.bytes, ledger.partial, remaining, owned && usageKnown};
 }
 
-bool CacheStore::canWrite(quint64 bytes, bool useReservation) const
+WriteFit CacheStore::writeFit(quint64 bytes, bool useReservation)
 {
-    return canWrite(bytes, useReservation, usage(), directory.available());
+    if (!checkChanges()) return WriteFit::StorageError;
+    return writeFit(bytes, useReservation, usage(), directory.available());
 }
 
-bool CacheStore::canWrite(quint64 bytes, bool useReservation, const CacheUsage &used, quint64 available) const
+WriteFit CacheStore::writeFit(quint64 bytes, bool useReservation, const CacheUsage &used, quint64 available) const
 {
-    if (!owned || !cap || !pending.isEmpty()) return false;
+    if (!owned || !used.safe || !pending.isEmpty()) return WriteFit::StorageError;
     const auto promised = useReservation ? std::max(remaining, bytes) : remaining;
-    if (!used.safe || used.bytes > cap || promised > cap - used.bytes) return false;
-    if (!useReservation && bytes > cap - used.bytes - promised) return false;
-    return available >= freeReserve && bytes <= available - freeReserve;
+    if (!cap || used.bytes > cap || promised > cap - used.bytes || (!useReservation && bytes > cap - used.bytes - promised))
+        return WriteFit::ManagedCap;
+    return available >= freeReserve && bytes <= available - freeReserve ? WriteFit::Fits : WriteFit::DiskPressure;
 }
 
 bool CacheStore::reserve(quint64 bytes)
@@ -199,11 +406,12 @@ bool CacheStore::reserve(quint64 bytes)
     return true;
 }
 
-bool CacheStore::canAcquire(const Representation &rep, const QString &evict) const
+bool CacheStore::canAcquire(const Representation &rep, const QString &evict)
 {
     // Unknown-length downloads can use ordinary streamed enforcement, but are
     // not evidence that deleting a verified clip will make a replacement fit.
     if (rep.bytes < 0) return evict.isEmpty() && canWrite(1);
+    if (!checkChanges()) return false;
     auto used = usage();
     auto available = directory.available();
     auto inventory = completed;
@@ -225,13 +433,8 @@ bool CacheStore::canAcquire(const Representation &rep, const QString &evict) con
         // prune replaces the commit/pointer, creates one generation and removes
         // all old generations under its exclusive playback lock. Project those
         // exact bytes, retaining every partial/manifest/unknown managed file.
-        for (const auto &path : directory.files()) {
-            const bool generation = path.startsWith("generations/") && contentKey(path.mid(12, 64))
-                && path == "generations/" + path.mid(12, 64) + ".json";
-            if (!generation && path != "committed.json" && path != "current.json") continue;
-            if (!directory.identity(path, file) || file.st_size < 0 || quint64(file.st_size) > used.bytes - std::min(used.bytes, removed)) return false;
-            removed += file.st_size;
-        }
+        for (const auto &path : ledger.generations) removed += ledger.files.value(path).st_size;
+        for (const auto *path : {"committed.json", "current.json"}) removed += ledger.files.value(path).st_size;
         const QJsonObject index{{"version", 1}, {"entries", inventory}};
         const auto bytes = encoded(index);
         const auto hash = contentDigest(bytes);
@@ -269,17 +472,14 @@ bool CacheStore::canAcquire(const Representation &rep, const QString &evict) con
         + 2 * (2 * rep.url.toEncoded().size() + 2048);
     const auto remainingBytes = quint64(rep.bytes) - std::min(quint64(rep.bytes), received);
     return remainingBytes <= std::numeric_limits<quint64>::max() - overhead
-        && canWrite(remainingBytes + overhead, false, used, available);
+        && writeFit(remainingBytes + overhead, false, used, available) == WriteFit::Fits;
 }
 
 bool CacheStore::writeMetadata(const QString &relative, const QJsonObject &object)
 {
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     // Count the old and replacement bytes while atomic replacement is staged.
-    if (bytes.size() > SourceResolver::maximumManifest || !canWrite(bytes.size())) return false;
-    const bool saved = directory.replace(relative, bytes);
-    if (!saved && directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) owned = false;
-    return saved;
+    return bytes.size() <= SourceResolver::maximumManifest && replaceFile(relative, bytes);
 }
 
 QJsonObject CacheStore::metadata(const QString &relative) const
@@ -293,10 +493,40 @@ bool CacheStore::contains(const QString &key) const
     return false;
 }
 
-int CacheStore::openPartial(const QString &key, bool truncate) const
+int CacheStore::openPartial(const QString &key, bool truncate)
 {
     if (!owned || !pending.isEmpty() || !contentKey(key)) return -1;
-    return directory.open("partials/" + key + ".part", O_RDWR | O_CREAT | (truncate ? O_TRUNC : O_APPEND), true);
+    const auto path = "partials/" + key + ".part";
+    if (!checkFile(path)) return -1;
+    const int fd = directory.open(path, O_RDWR | O_CREAT | O_APPEND);
+    if (fd < 0) return -1;
+    partialPaths.insert(fd, path);
+    if (!updateFile(path) || (truncate && !truncatePartial(fd, 0))) { closePartial(fd); return -1; }
+    return fd;
+}
+
+void CacheStore::closePartial(int fd)
+{
+    partialPaths.remove(fd);
+    close(fd);
+}
+
+QString CacheStore::checkPartial(int fd)
+{
+    const auto path = partialPaths.value(fd);
+    if (path.isEmpty() || !checkFile(path)) return {};
+    struct stat st{};
+    const auto expected = ledger.files.constFind(path);
+    if (expected != ledger.files.cend() && !fstat(fd, &st) && ledgerIdentity(*expected, st)) return path;
+    invalidateUsage();
+    return {};
+}
+
+bool CacheStore::truncatePartial(int fd, qint64 size)
+{
+    const auto path = checkPartial(fd);
+    if (path.isEmpty() || size < 0 || size > ledger.files.value(path).st_size || ftruncate(fd, size)) return false;
+    return updateFile(path);
 }
 
 int CacheStore::openForProbe(const QString &key) const
@@ -306,20 +536,31 @@ int CacheStore::openForProbe(const QString &key) const
 
 bool CacheStore::append(int fd, const QByteArray &chunk)
 {
-    if (!canWrite(chunk.size(), true)) return false;
+    const auto path = checkPartial(fd);
+    if (path.isEmpty() || !canWrite(chunk.size(), true)) return false;
     const auto count = ::write(fd, chunk.constData(), chunk.size());
     // Partial disk writes are real usage even when ENOSPC interrupts a chunk.
-    if (count > 0) remaining -= std::min<quint64>(remaining, count);
+    if (count > 0) {
+        remaining -= std::min<quint64>(remaining, count);
+        if (!updateFile(path)) return false;
+    }
     return count == chunk.size();
 }
 
 bool CacheStore::removeFile(const QString &relative)
 {
+    if (!checkFile(relative)) return false;
     struct stat st{};
-    if (!directory.identity(relative, st)) return false;
+    if (recovering) {
+        if (!directory.identity(relative, st)) return false;
+    } else {
+        const auto expected = ledger.files.constFind(relative);
+        if (expected == ledger.files.cend()) return false;
+        st = *expected;
+    }
     const bool removed = directory.remove(relative, st);
-    if (!removed && directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) owned = false;
-    return removed;
+    if (!removed && directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) { invalidateUsage(); owned = false; }
+    return removed && updateFile(relative);
 }
 
 bool CacheStore::discardPartial(const QString &key)
@@ -336,11 +577,10 @@ bool CacheStore::discardPartial(const QString &key)
 
 bool CacheStore::reconcile(const QSet<QString> &manifestPaths, const QSet<QString> &representationKeys)
 {
-    if (!owned || !recoverTransaction()) return false;
+    if (!checkChanges() || !recoverTransaction()) return false;
     if (!pending.isEmpty()) return true;
-    bool safe = false;
-    const auto files = directory.files(&safe);
-    if (!safe) return false;
+    auto files = ledger.files.keys();
+    files.sort();
     const int lock = directory.open("playback.lock", O_RDWR);
     const bool exclusive = lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0;
     const auto current = metadata("current.json").value("generation").toString();
@@ -354,8 +594,7 @@ bool CacheStore::reconcile(const QSet<QString> &manifestPaths, const QSet<QStrin
         const auto key = relative.mid(9, 64);
         const auto partial = relative.startsWith("partials/") && contentKey(key)
             && (relative == "partials/" + key + ".part" || relative == "partials/" + key + ".json");
-        const auto generation = relative.startsWith("generations/") && contentKey(relative.mid(12, 64))
-            && relative == "generations/" + relative.mid(12, 64) + ".json";
+        const auto generation = generationPath(relative);
         if (temporary || (manifest && !manifestPaths.contains(relative)) || (partial && !representationKeys.contains(key))
             || (generation && exclusive && relative != "generations/" + current + ".json")) {
             // A managed namespace is not permission to follow a replaced link.
@@ -390,9 +629,8 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     auto entry = mediaEntry(rep, probe, st.st_size, identity, now);
     if (!publisherJob.isEmpty()) entry["publisherJob"] = publisherJob;
     if (!prepareTransaction("publish", entry)) return false;
-    if (!directory.rename(part, object)) {
-        if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) owned = false;
-        else removeFile("pending.json");
+    if (!renameFile(part, object)) {
+        if (owned) removeFile("pending.json");
         return false;
     }
     observe("renamed");
@@ -403,7 +641,7 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
         if (indexCommitted || !owned) { owned = false; return false; }
         completed.removeLast();
         // No index entry exists. Keep the verified bytes as a resumable part.
-        if (directory.rename(object, part)) removeFile("pending.json");
+        if (renameFile(object, part)) removeFile("pending.json");
         else owned = false;
         return false;
     }
@@ -431,23 +669,23 @@ bool CacheStore::persistIndex(bool reclamation)
     const auto pointer = QJsonDocument(QJsonObject{{"version", 1}, {"generation", hash}}).toJson(QJsonDocument::Compact);
     const QJsonObject commit{{"version", 1}, {"generation", hash}, {"index", index}};
     const auto commitBytes = QJsonDocument(commit).toJson(QJsonDocument::Compact);
+    if (!shrinking && commitBytes.size() > SourceResolver::maximumManifest) return false;
     if (!existing) {
-        if (!(canWrite(bytes.size()) || (shrinking && directory.available() >= freeReserve + bytes.size() + pointer.size()))) return false;
-        if (!directory.replace(relative, bytes)) {
-            if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) owned = false;
-            return false;
+        if (shrinking && !canWrite(bytes.size())) {
+            const auto available = directory.available();
+            if (available < freeReserve || quint64(bytes.size() + pointer.size()) > available - freeReserve) return false;
         }
+        if (!replaceFile(relative, bytes, shrinking)) return false;
     }
     if (existing && directory.read(relative, 8 * 1024 * 1024) != bytes) return false;
     observe("generation");
-    if (!(shrinking ? directory.replace("committed.json", commitBytes) : writeMetadata("committed.json", commit))) {
-        if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) owned = false;
+    if (!replaceFile("committed.json", commitBytes, shrinking)) {
         if (owned && !existing) removeFile(relative);
         return false;
     }
     indexCommitted = true;
     observe("committed");
-    if (!(shrinking ? directory.replace("current.json", pointer) : writeMetadata("current.json", {{"version", 1}, {"generation", hash}}))) return false;
+    if (!replaceFile("current.json", pointer, shrinking)) return false;
     observe("published");
     return true;
 }
@@ -455,6 +693,7 @@ bool CacheStore::persistIndex(bool reclamation)
 QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, quint64 needed)
 {
     QJsonObject result{{"removedBytes", qint64(0)}, {"removedFiles", 0}, {"protected", false}, {"dryRun", dryRun}};
+    if (!checkChanges()) { result["error"] = "StorageError"; return result; }
     if (!pending.isEmpty()) {
         if (!dryRun && !recoverTransaction()) { owned = false; result["error"] = "StorageError"; return result; }
         if (!pending.isEmpty()) { result["protected"] = true; return result; }
@@ -497,8 +736,7 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
                 else owned = false;
                 break;
             }
-            if (!directory.remove(relative, st)) {
-                if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) owned = false;
+            if (!removeFile(relative)) {
                 pending = metadata("pending.json"); break;
             }
             removed += st.st_size;
@@ -515,10 +753,8 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
     // filenames are hashes and identities are rechecked at deletion time.
     if (!dryRun && owned && pending.isEmpty()) {
         const auto current = metadata("current.json").value("generation").toString();
-        for (const auto &relative : directory.files()) {
-            if (relative.startsWith("generations/") && relative != "generations/" + current + ".json"
-                && contentKey(relative.mid(12, 64)) && relative == "generations/" + relative.mid(12, 64) + ".json") removeFile(relative);
-        }
+        const auto generations = ledger.generations;
+        for (const auto &relative : generations) if (relative != "generations/" + current + ".json") removeFile(relative);
     }
     close(lock);
     if (!owned) result["error"] = "StorageError";

@@ -3,6 +3,8 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include <functional>
+#include <memory>
 #include <sys/stat.h>
 
 namespace Aerial {
@@ -11,6 +13,21 @@ namespace Aerial {
 class OwnedDirectory {
 public:
     enum class Mutation { NotApplied, Unsynchronized, Durable };
+    enum class Entry { Absent, Unsafe, File };
+    class Scan {
+    public:
+        enum class Result { More, Done, Unsafe };
+        ~Scan();
+        Result advance(int entries, const std::function<bool(const QString &, const struct stat &)> &file);
+    private:
+        friend class OwnedDirectory;
+        struct Cursor;
+        using Watch = std::function<bool(const QString &, int)>;
+        Scan(int fd, Watch watch);
+        bool push(int fd, const QString &prefix);
+        std::unique_ptr<Cursor> cursor;
+        Watch watch;
+    };
     explicit OwnedDirectory(const QString &path, bool create = false);
     ~OwnedDirectory();
     OwnedDirectory(const OwnedDirectory &) = delete;
@@ -21,11 +38,14 @@ public:
     QByteArray read(const QString &relative, qint64 maximum, bool *ok = nullptr) const;
     bool replace(const QString &relative, const QByteArray &bytes) const;
     bool remove(const QString &relative, const struct stat &expected) const;
-    bool rename(const QString &from, const QString &to) const;
+    bool rename(const QString &from, const QString &to, const struct stat *expected = nullptr) const;
     Mutation lastMutation() const { return mutation; }
     bool synchronizeParent(const QString &relative) const;
     bool identity(const QString &relative, struct stat &out) const;
-    QStringList files(bool *ok = nullptr) const;
+    Entry inspect(const QString &relative, struct stat &out) const;
+    bool ensureDirectory(const QString &relative) const;
+    bool attached() const;
+    std::unique_ptr<Scan> scan(Scan::Watch watch = {}) const;
     quint64 available() const;
     static bool same(const struct stat &a, const struct stat &b);
 private:
