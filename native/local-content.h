@@ -19,9 +19,13 @@ public:
     Q_INVOKABLE QVariantMap lookup(const QString &path) const;
     Q_INVOKABLE void reportPlayback(const QString &path);
     Q_INVOKABLE bool available(const QString &path) const;
+    Q_INVOKABLE int playbackStartIndex(int count) const;
+    Q_INVOKABLE QString playbackReceipt() const;
+    Q_INVOKABLE void savePlaybackReceipt(const QStringList &ring, const QStringList &failed, const QVariantMap &owners) const;
 signals:
     void changed();
 private:
+    QString playbackReceiptPath() const;
     std::unique_ptr<Aerial::ContentSnapshot> snapshot;
     QJsonArray entries;
     QString stateRoot;

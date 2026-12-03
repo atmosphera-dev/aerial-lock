@@ -43,7 +43,7 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 | `language`         | string  | `"en"`           | I18n language (`en.json`, future `ru.json`)    |
 | `backgroundColor`  | string  | `"#000000"`      | Solid color when no video. CSS hex.            |
 | `theme`            | string  | `"Macintosh.qml"`| Whole-surface theme filename (see below).      |
-| `sources`          | array   | One Apple TV descriptor | Video sources, played in list order (see below). An explicit array replaces the default. |
+| `sources`          | array   | One Apple TV descriptor | Ordered video sources (see below). An explicit array replaces the default. |
 | `preferredResolution` | number | *(absent)*    | `1080` or `2160`. Optional and **not** in the bundle defaults — absence is the signal. See "Resolution" below. |
 | `pamService`       | string  | `"aerial-lock"`  | PAM config under `/etc/pam.d/`                 |
 | `fallbackQuitMs`   | number  | `3000`           | Retry the explicit quit after unlock if the first deferred quit does not complete. |
@@ -52,8 +52,11 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 
 ### `sources` (array)
 
-One list of video sources, played in order as a single looping playlist
-behind the panel:
+One ordered list of video sources for the looping background playlist. Each
+lock picks one playable opener uniformly at random after theme selection, then
+continues in the existing order, wrapping at the end. All outputs share the
+order, but their playback is not synchronized. Re-adding an output, restarting
+the lock client, or losing a clip does not draw a new opener.
 
 ```json
 "sources": [

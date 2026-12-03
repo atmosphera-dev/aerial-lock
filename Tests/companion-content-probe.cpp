@@ -666,6 +666,15 @@ private slots:
         LocalContent respawn;
         respawn.freeze(cache.path(), root.path() + "/state", sources);
         QCOMPARE(respawn.forSource("fixture").size(), 1);
+        qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", root.path().toUtf8());
+        const QString pending = root.filePath("slow/clip.mp4");
+        const QString owner = QStringLiteral(R"(["slow","folder","/fixture/slow"])");
+        child.savePlaybackReceipt({pending}, {pending}, {{pending, owner}});
+        const auto receipt = QJsonDocument::fromJson(respawn.playbackReceipt().toUtf8()).object();
+        qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+        QCOMPARE(receipt.value("ring").toArray(), QJsonArray{pending});
+        QCOMPARE(receipt.value("failed").toArray(), QJsonArray{pending});
+        QCOMPARE(receipt.value("owners").toObject().value(pending).toString(), owner);
         qputenv("AERIAL_LOCK_CONTENT_GENERATION", "");
         LocalContent emptyEpisode;
         emptyEpisode.freeze(cache.path(), root.path() + "/state", sources);

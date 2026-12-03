@@ -35,6 +35,13 @@ Module {
         Method { name: "lookup"; type: "QVariantMap"; Parameter { name: "path"; type: "QString" } }
         Method { name: "reportPlayback"; Parameter { name: "path"; type: "QString" } }
         Method { name: "available"; type: "bool"; Parameter { name: "path"; type: "QString" } }
+        Method { name: "playbackStartIndex"; type: "int"; Parameter { name: "count"; type: "int" } }
+        Method { name: "playbackReceipt"; type: "QString" }
+        Method {
+            name: "savePlaybackReceipt"
+            Parameter { name: "ring"; type: "QStringList" }
+            Parameter { name: "failed"; type: "QStringList" }
+        }
     }
     Component {
         name: "LocalConfig"

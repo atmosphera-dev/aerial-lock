@@ -692,6 +692,21 @@ Scope {
                 active: root.hasBackground
                 source: "LockBackground.qml"
                 readonly property LockBackground background: item as LockBackground
+                property string reportedTrack: ""
+
+                Connections {
+                    target: bgLoader.background
+                    function onPositionChanged() { bgLoader.reportDecodedTrack(lockSurface.screen) }
+                }
+
+                function reportDecodedTrack(screen) {
+                    const video = bgLoader.background
+                    if (!root.logger.verbose || !video || !screen || !video.hasVideo || video.position <= 0
+                            || !video.currentFilename || video.currentFilename === bgLoader.reportedTrack)
+                        return
+                    bgLoader.reportedTrack = video.currentFilename
+                    root.logger.d("LockBackground", "decoded " + JSON.stringify({output: screen.name, path: video.currentFilename}))
+                }
 
                 onLoaded: {
                     // LockBackground.applySource() runs on the items change;

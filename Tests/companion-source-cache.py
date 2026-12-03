@@ -74,10 +74,13 @@ def main():
         results = {}
         for label, sources in cases.items():
             (config / "config.json").write_text(json.dumps({"sources": sources}))
+            episode = work / (label + "-episode")
+            episode.mkdir(mode=0o700)
             raw_log = output / (label + "-raw.log")
             with raw_log.open("w") as log:
                 process = subprocess.Popen(["bash", str(source / "Scripts/aerial-lock-run"), "--shell-dir", str(shell),
-                                            "--plugin-root", str(source / "native/qt-plugins")], env=environment,
+                                            "--plugin-root", str(source / "native/qt-plugins")],
+                                           env=dict(environment, AERIAL_LOCK_PLAYBACK_EPISODE=str(episode)),
                                            stdout=log, stderr=subprocess.STDOUT)
                 try:
                     code = process.wait(timeout=15)
@@ -92,7 +95,11 @@ def main():
             if len(lines) != 1 or re.search(r"(ReferenceError|TypeError|is not a type|Cannot assign)", text):
                 raise RuntimeError(text)
             observed = json.loads(lines[0]); results[label] = observed
+            receipt = json.loads((episode / "playlist.json").read_text())
+            assert receipt["ring"] == [clip["path"] for clip in observed["playlist"]], receipt
+            assert receipt["failed"] == [] and set(receipt["owners"]) == set(receipt["ring"]), receipt
             if label in ("managed", "mixed", "reenabled"):
+                assert json.loads(receipt["owners"][receipt["ring"][0]]) == [original[k] for k in ("id", "type", "source")], receipt
                 assert len(observed["playlist"]) == 1 and len(observed["metadata"]) == 1, observed
                 metadata = observed["metadata"][0]
                 assert metadata["id"] == "opaque/asset" and metadata["secondaryName"] == "Mountain fixture", observed

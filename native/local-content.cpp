@@ -2,6 +2,11 @@
 #include "local-content.moc"
 #include <QDateTime>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QRandomGenerator>
+#include <QSaveFile>
+#include <array>
+#include <random>
 
 void LocalContent::freeze(const QString &cacheRoot, const QString &stateRoot, const QVariantList &sources)
 {
@@ -66,6 +71,44 @@ bool LocalContent::available(const QString &path) const
     }
     const QFileInfo file(path);
     return file.isAbsolute() && file.isFile() && file.isReadable() && file.size() > 0;
+}
+
+int LocalContent::playbackStartIndex(int count) const
+{
+    if (count <= 1) return 0;
+    bool valid = false;
+    const auto seed = qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_SEED").toULongLong(&valid, 16);
+    const std::array<quint32, 2> words{quint32(seed), quint32(seed >> 32)};
+    QRandomGenerator seeded(words.data(), words.data() + words.size());
+    auto &source = valid ? seeded : *QRandomGenerator::global();
+    return std::uniform_int_distribution<int>(0, count - 1)(source);
+}
+
+QString LocalContent::playbackReceiptPath() const
+{
+    const QString episode = qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE");
+    return episode.startsWith('/') ? episode + QStringLiteral("/playlist.json") : QString();
+}
+
+QString LocalContent::playbackReceipt() const
+{
+    const auto path = playbackReceiptPath();
+    if (path.isEmpty()) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(file.readAll());
+}
+
+void LocalContent::savePlaybackReceipt(const QStringList &ring, const QStringList &failed, const QVariantMap &owners) const
+{
+    const auto path = playbackReceiptPath();
+    if (path.isEmpty()) return;
+    QSaveFile file(path);
+    const QJsonDocument document(QJsonObject{{"ring", QJsonArray::fromStringList(ring)},
+                                            {"failed", QJsonArray::fromStringList(failed)},
+                                            {"owners", QJsonObject::fromVariantMap(owners)}});
+    const auto data = document.toJson(QJsonDocument::Compact);
+    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) file.commit();
 }
 
 void LocalContent::reportPlayback(const QString &path)

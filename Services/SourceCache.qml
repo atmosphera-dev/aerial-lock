@@ -5,6 +5,7 @@ import Quickshell.Io
 import Qt.labs.folderlistmodel
 import AerialLock.Native
 import "ThemeSelection.js" as ThemeSelection
+import "EpisodePlaylist.js" as EpisodePlaylist
 
 // Playlist resolution for the lock background (d36/d40). Walks config
 // sources[] in order and, per source, enumerates an explicit clip
@@ -17,7 +18,7 @@ import "ThemeSelection.js" as ThemeSelection
 // nonblocking FileView per remote manifest, a 2000 ms deadline from
 // begin(). The resolved snapshot is published ONCE per lock (frozen);
 // theme topics select a matching subset in original order, else the full
-// pool. The locker never fetches anything.
+// pool. The episode rotates that order once. The locker never fetches anything.
 Scope {
     id: root
 
@@ -83,7 +84,7 @@ Scope {
 
     property bool _begun: false
     property var _inventory: []
-    property var _preferredPaths: []
+    property var _episode: ({})
     property var _failedPaths: []
     property string _lastPlayedPath: ""
 
@@ -120,41 +121,55 @@ Scope {
         publish(false)
     }
 
+    function sourceKey(source) {
+        // Changing a folder location must not preserve paths from the old
+        // location while scanning the new one. Names are only presentation.
+        return JSON.stringify([source.id, source.type, source.source])
+    }
+
     function publish(timedOut) {
         if (internal.resolved)
             return
         deadline.stop()
         var inventory = []
-        for (let i = 0; i < inv.count; i++) {
+        var unresolved = []
+        for (let i = 0; i < sources.length; i++) {
             const o = inv.objectAt(i)
             const source = sources[i]
+            const key = sourceKey(source)
             const complete = managed.forSource(source.id || "")
             const managedIds = ({})
             for (let n = 0; n < complete.length; n++) {
                 complete[n].cached = true
+                complete[n].sourceKey = key
                 inventory.push(complete[n])
                 managedIds[complete[n].assetId] = true
             }
             // qmllint disable missing-property
             // objectAt() is typed QObject; the delegates carry done/clips/
             // srcName — dynamic by design.
-            if (!o)
-                continue
-            if (!o.done) {
-                if (timedOut)
+            if (!o || !o.done) {
+                unresolved.push(key)
+                if (timedOut && o)
                     Logger.w("SourceCache", "source \"" + o.srcName + "\" did not resolve in time; no clips from it this lock")
                 continue
             }
             for (let j = 0; j < o.clips.length; j++) {
-                if (!managedIds[o.clips[j]._stem])
+                if (!managedIds[o.clips[j]._stem]) {
+                    o.clips[j].sourceKey = key
                     inventory.push(o.clips[j])
+                }
             }
             // qmllint enable missing-property
         }
         _inventory = inventory
         _lastPlayedPath = managed.lastPlayedPath
-        _preferredPaths = ThemeSelection.selectPlaylist(inventory, root.topics)
-        var out = availableItems(_preferredPaths)
+        const eligible = ThemeSelection.selectPlaylist(inventory, root.topics)
+        const playable = availableItems(eligible).map(function (item) { return item.path })
+        _episode = EpisodePlaylist.restoreOrChoose(managed.playbackReceipt(), inventory, playable, drawOpener, unresolved)
+        _failedPaths = _episode.failed
+        saveEpisode()
+        var out = availableItems(_episode.playable)
         if (out.length === 0)
             out = fallbackPlaylist()
         internal.playlist = out
@@ -166,6 +181,15 @@ Scope {
         for (let m = 0; m < out.length; m++)
             names.push(out[m].path.split("/").pop())
         Logger.d("SourceCache", "playlist: " + names.join(", "))
+    }
+
+    function drawOpener(count) {
+        return managed.playbackStartIndex(count)
+    }
+
+    function saveEpisode() {
+        managed.savePlaybackReceipt(_episode.ring, _failedPaths,
+            EpisodePlaylist.receiptOwners(_episode.ring, _failedPaths, _episode.owners))
     }
 
     function availableItems(paths) {
@@ -195,10 +219,12 @@ Scope {
     }
 
     function playbackFailed(path) {
-        if (!internal.resolved || !path || _failedPaths.indexOf(path) !== -1)
+        if (!internal.resolved || _failedPaths.indexOf(path) !== -1
+                || !_inventory.some(function (clip) { return clip.path === path }))
             return
         _failedPaths = _failedPaths.concat([path])
-        var remaining = availableItems(_preferredPaths)
+        saveEpisode()
+        var remaining = availableItems(_episode.playable)
         internal.playlist = remaining.length ? remaining : fallbackPlaylist()
     }
 

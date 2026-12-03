@@ -37,9 +37,11 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSocketNotifier>
 #include <QTextStream>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 
@@ -159,6 +161,12 @@ public:
         m_lockerCommand = lockerCommandLine();
         m_cacheRoot = Aerial::ConfigPaths::environment(m_lockerCommand).cache;
         m_content = std::make_unique<Aerial::ContentSnapshot>(m_cacheRoot);
+        m_playbackSeed = QString::number(QRandomGenerator::system()->generate64(), 16);
+        if (m_listenFd >= 0) {
+            // Never shared across supervisors, even if the PID is reused.
+            m_playbackEpisode = std::make_unique<QTemporaryDir>(
+                QFile::decodeName(channelBase()) + QStringLiteral("/playback-XXXXXX"));
+        }
         m_attempt = 0;
         launch();
     }
@@ -310,9 +318,14 @@ private:
         // clients. The supervisor retains the shared playback FD throughout.
         env.remove(QStringLiteral("AERIAL_LOCK_CONTENT_ROOT"));
         env.remove(QStringLiteral("AERIAL_LOCK_CONTENT_GENERATION"));
+        env.remove(QStringLiteral("AERIAL_LOCK_PLAYBACK_SEED"));
+        env.remove(QStringLiteral("AERIAL_LOCK_PLAYBACK_EPISODE"));
         if (m_stage == Stage::Normal) {
             env.insert(QStringLiteral("AERIAL_LOCK_CONTENT_ROOT"), m_cacheRoot);
             env.insert(QStringLiteral("AERIAL_LOCK_CONTENT_GENERATION"), m_content->generation());
+            env.insert(QStringLiteral("AERIAL_LOCK_PLAYBACK_SEED"), m_playbackSeed);
+            if (m_playbackEpisode && m_playbackEpisode->isValid())
+                env.insert(QStringLiteral("AERIAL_LOCK_PLAYBACK_EPISODE"), m_playbackEpisode->path());
         }
         if (!m_video.isEmpty())
             env.insert(QStringLiteral("AERIAL_LOCK_VIDEO"), m_video);
@@ -870,6 +883,8 @@ private:
     QString m_lastVideo;
     QString m_cacheRoot;
     std::unique_ptr<Aerial::ContentSnapshot> m_content;
+    QString m_playbackSeed;
+    std::unique_ptr<QTemporaryDir> m_playbackEpisode;
     int m_attempt = 0;
     Stage m_stage = Stage::Normal;
     bool m_attemptSettled = false;

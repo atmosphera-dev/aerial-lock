@@ -50,7 +50,8 @@ with tempfile.TemporaryDirectory(prefix="companion-episode-") as temporary, Priv
         f"marks, controls = Path({str(marks)!r}), Path({str(controls)!r})\n"
         "ordinal = len(list(marks.iterdir())) + 1\n"
         "publish(marks / str(ordinal), json.dumps({k: os.environ.get(k) for k in "
-        "['AERIAL_LOCK_CONTENT_ROOT', 'AERIAL_LOCK_CONTENT_GENERATION']}))\n"
+        "['AERIAL_LOCK_CONTENT_ROOT', 'AERIAL_LOCK_CONTENT_GENERATION', "
+        "'AERIAL_LOCK_PLAYBACK_SEED', 'AERIAL_LOCK_PLAYBACK_EPISODE']}))\n"
         "while not (controls / str(ordinal)).exists(): time.sleep(0.02)\n"
         "raise SystemExit(int((controls / str(ordinal)).read_text()))\n")
     runner.chmod(0o700)
@@ -102,7 +103,8 @@ with tempfile.TemporaryDirectory(prefix="companion-episode-") as temporary, Priv
         env.update(DBUS_SESSION_BUS_ADDRESS=address, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="wayland",
             XDG_CACHE_HOME=str(root / "cache"), AERIAL_LOCK_RUNNER=str(runner), AERIAL_LOCK_SHELL=str(root),
             AERIAL_LOCK_PLUGIN_ROOT=str(root), AERIAL_LOCK_CONTENT_GENERATION="inherited-wrong",
-            AERIAL_LOCK_CONTENT_ROOT="inherited-wrong")
+            AERIAL_LOCK_CONTENT_ROOT="inherited-wrong", AERIAL_LOCK_PLAYBACK_SEED="inherited-wrong",
+            AERIAL_LOCK_PLAYBACK_EPISODE="inherited-wrong")
 
         def start():
             process = subprocess.Popen([sys.argv[1]], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -112,7 +114,11 @@ with tempfile.TemporaryDirectory(prefix="companion-episode-") as temporary, Priv
         old = generation(["first"])
         first = start()
         initial = record(1)
-        assert initial == dict(AERIAL_LOCK_CONTENT_ROOT=str(cache), AERIAL_LOCK_CONTENT_GENERATION=old), initial
+        assert initial["AERIAL_LOCK_CONTENT_ROOT"] == str(cache), initial
+        assert initial["AERIAL_LOCK_CONTENT_GENERATION"] == old, initial
+        assert 0 <= int(initial["AERIAL_LOCK_PLAYBACK_SEED"], 16) < 2**64
+        episode = Path(initial["AERIAL_LOCK_PLAYBACK_EPISODE"])
+        assert episode.parent == runtime / "aerial-lock" and episode.stat().st_mode & 0o777 == 0o700
         new = generation(["first", "second"])
         assert pin_held(), "the supervisor must pin the entire frozen generation"
         release(1, 70)
@@ -121,8 +127,12 @@ with tempfile.TemporaryDirectory(prefix="companion-episode-") as temporary, Priv
         release(2)
         assert first.wait(15) == 0, first.stdout.read()
         assert not pin_held(), "episode end must release its shared pin"
+        assert not episode.exists(), "episode end must remove the private playlist receipt directory"
         second = start()
-        assert record(3)["AERIAL_LOCK_CONTENT_GENERATION"] == new, "next episode did not see publication"
+        following = record(3)
+        assert following["AERIAL_LOCK_CONTENT_GENERATION"] == new, "next episode did not see publication"
+        assert following["AERIAL_LOCK_PLAYBACK_SEED"] != initial["AERIAL_LOCK_PLAYBACK_SEED"]
+        assert following["AERIAL_LOCK_PLAYBACK_EPISODE"] != str(episode)
         release(3)
         assert second.wait(15) == 0, second.stdout.read()
         # A contended/empty initial snapshot is also final for that episode.

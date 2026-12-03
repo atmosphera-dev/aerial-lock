@@ -202,7 +202,8 @@ def installed_session(args, case="cold-load"):
 
     owned = OwnedInstance(args.vm_record, args.root)
     os.environ.update(owned.record["environment"])
-    options = SimpleNamespace(root=str(args.root), vm_record=str(args.vm_record), case=case, backend=args.backend,
+    backend = "niri-drm" if case == "random-start" else args.backend
+    options = SimpleNamespace(root=str(args.root), vm_record=str(args.vm_record), case=case, backend=backend,
                               recover_owned_failures=False, outputs=1, hyprland_virtual_outputs=False)
     session = InstalledSession(options)
     return driver, session
@@ -367,6 +368,9 @@ def main():
     if args.case == "fallback":
         from companion_fallback import fallback
         return fallback(args, installed_session)
+    if args.case == "random-start" and args.backend == "niri":
+        from companion_random_start import random_start
+        return random_start(args, installed_session)
     parser.error("case is not implemented yet; no acceptance coverage may be inferred")
 
 

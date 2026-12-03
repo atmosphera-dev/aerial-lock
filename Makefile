@@ -442,6 +442,7 @@ install: all
 	install -m 644 Services/Compositor.qml "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/SourceCache.qml "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/ThemeSelection.js "$(DESTDIR)$(DATADIR)/Services/"
+	install -m 644 Services/EpisodePlaylist.js "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/LockContext.qml "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/AuthInputState.qml "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/EngagementReport.qml "$(DESTDIR)$(DATADIR)/Services/"
