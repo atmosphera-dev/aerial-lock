@@ -7,6 +7,7 @@ SettingRow 1.0 SettingRow.qml
 StatusHeader 1.0 StatusHeader.qml
 StorageMeter 1.0 StorageMeter.qml
 Overview 1.0 Overview.qml
+ActivityTitle 1.0 ActivityTitle.qml
 EmptyPage 1.0 EmptyPage.qml
 SourcesPage 1.0 SourcesPage.qml
 SourceRow 1.0 SourceRow.qml

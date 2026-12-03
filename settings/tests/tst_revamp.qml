@@ -13,6 +13,7 @@ TestCase {
     height: 760
     visible: true
     when: windowShown
+    readonly property string longActivityTitle: "<Above the clouds> at sunrise, from the western edge of the Grand Canyon to the forests, distant mountains, and river valleys below"
     readonly property var pages: [
         { key: "overview", title: "Overview", icon: Qt.resolvedUrl("../qml/icons/sky.svg") },
         { key: "sources", title: "Sources", icon: Qt.resolvedUrl("../qml/icons/stack.svg") },
@@ -48,10 +49,11 @@ TestCase {
                 message: "Automatic locking needs the aerial-idle service, and it isn't running.",
                 actionId: "turn-on-idle", actionLabel: "Turn on", severity: "warning" }]
             activity: [
-                { path: "/one", label: "Downloaded 3 videos from Apple TV", time: "Today at 9:31 AM, 2.4 GB", state: "Done", error: false },
-                { path: "/two", label: "Checked 4 sources for new videos", time: "Today at 8:31 AM, 3 new videos found", state: "Done", error: false },
-                { path: "/three", label: "Couldn't reach Drone flights", time: "Yesterday at 6:02 PM, example.org didn't answer",
-                    state: "Needs attention", error: true, actionId: "open-sources", actionLabel: "Open Sources" }
+                { path: "/one", title: "Downloaded 3 videos from Apple TV", time: "Today at 9:31 AM, 2.4 GB", state: "Done", error: false },
+                { path: "/two", title: "Checked 4 sources for new videos", time: "Today at 8:31 AM, 3 new videos found", state: "Done", error: false },
+                { path: "/three", title: test.longActivityTitle, source: "Drone flights", time: "Yesterday at 6:02 PM",
+                    outcome: "Couldn't connect securely.", state: "Needs attention", error: true,
+                    actionId: "open-sources", actionLabel: "Open Sources" }
             ]
         }
         UI.EmptyPage {
@@ -163,7 +165,7 @@ TestCase {
     function test_unknownAndKnownProjectionConsumers() {
         const properties = { UsageKnown: false, ReadyClips: 0, DeferReason: "None" };
         const job = { State: "downloading", Cancellable: true, TotalKnown: false, TotalBytes: 100,
-            ReceivedBytes: 50, Details: { assetTitle: "Grand Canyon" } };
+            ReceivedBytes: 50, Details: { assetTitle: "Grand Canyon", sourceName: "Drone flights" } };
         let facts = Harness.statusProjection(properties, [job]);
         const status = createTemporaryObject(statusComponent, test, { facts: facts });
         const meter = createTemporaryObject(meterComponent, test, { facts: facts });
@@ -171,6 +173,8 @@ TestCase {
         verify(waitForPolish(test.Window.window));
         const progress = findChild(status, "overviewProgress");
         compare(progress.visible, true); compare(progress.indeterminate, true);
+        compare(findChild(status, "overviewHeadline").text, "Downloading Grand Canyon");
+        verify(findChild(status, "overviewDetail").text.startsWith("Drone flights - "));
         verify(findChild(status, "overviewDetail").text.indexOf("unknown size") >= 0);
         verify(findChild(status, "overviewDetail").text.indexOf("left") < 0);
         compare(meter.visible, false);
@@ -206,7 +210,8 @@ TestCase {
             failedJob = Harness.cache.activity.find(row => !previousPaths.has(row.path) && row.error);
             return failedJob !== undefined;
         });
-        compare(failedJob.label, "No online sources are enabled.");
+        compare(failedJob.title, "Download videos");
+        compare(failedJob.outcome, "No online sources are enabled.");
         const activityName = "activity-" + failedJob.path;
         tryVerify(() => findChild(overview, activityName) !== null);
         verify(waitForPolish(test.Window.window));
@@ -333,6 +338,8 @@ TestCase {
         }
     }
     function test_visualMockEquivalentFrames() {
+        shell.forceActiveFocus();
+        mouseMove(shell, 5, 5);
         reference.visible = true;
         for (const dark of [false, true]) {
             verify(Harness.appearance(dark));
@@ -355,5 +362,52 @@ TestCase {
                 }
             }
         }
+    }
+
+    function test_activityTitleAccess_data() {
+        return test_insets_data();
+    }
+    function test_activityTitleAccess(data) {
+        reference.visible = true;
+        resize(data.w, data.h);
+        verify(waitForPolish(test.Window.window));
+        reference.viewport.contentY = reference.viewport.contentHeight - reference.viewport.height;
+        const row = findChild(reference, "activity-/three");
+        const titleLabel = findChild(row, "activityTitle");
+        const context = findChild(row, "activityContext");
+        const action = findChild(row, "activityAction");
+        const tooltip = findChild(titleLabel, "fullActivityTitle");
+        compare(titleLabel.text, test.longActivityTitle);
+        compare(titleLabel.Accessible.name, test.longActivityTitle);
+        compare(titleLabel.truncated, true);
+        compare(context.text, "Drone flights - Couldn't connect securely. - Yesterday at 6:02 PM");
+        compare(titleLabel.Accessible.description, context.text);
+        verify(titleLabel.mapToItem(row, titleLabel.width, 0).x < action.mapToItem(row, 0, 0).x);
+        verify(action.width >= action.implicitWidth);
+        compare(reference.activityColumns(300, 140, 12), 1);
+        compare(reference.activityColumns(600, 140, 12), 2);
+        compare(reference.activityColumns(180, 0, 12), 2);
+        compare(reference.activityContext({ count: 2, time: "Today", source: "Apple" }), "Apple - 2 times, latest Today");
+
+        mouseMove(titleLabel, 15, 5);
+        tryCompare(tooltip, "visible", true);
+        compare(tooltip.contentItem.text, test.longActivityTitle);
+        compare(tooltip.contentItem.truncated, false);
+        verify(Harness.capture(shell, "activity-hover-" + data.w));
+        mouseMove(shell, 5, 5);
+        tryCompare(tooltip, "visible", false);
+
+        action.forceActiveFocus();
+        reference.viewport.contentY = 0;
+        keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
+        tryCompare(titleLabel, "activeFocus", true);
+        const point = titleLabel.mapToItem(reference.viewport, 0, titleLabel.height);
+        verify(point.y <= reference.viewport.height);
+        tryCompare(tooltip, "visible", true);
+        verify(Harness.capture(shell, "activity-focus-" + data.w));
+        keyClick(Qt.Key_Tab);
+        tryCompare(action, "activeFocus", true);
+        tryCompare(tooltip, "visible", false);
+        shell.forceActiveFocus();
     }
 }

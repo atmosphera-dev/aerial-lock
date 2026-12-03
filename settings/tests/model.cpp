@@ -35,13 +35,13 @@ private slots:
         auto second = first; second["path"] = "/jobs/two";
         const auto rows = CacheController::projectActivity({first, first, second});
         QCOMPARE(rows.size(), 2); // Repeated identity is one job; distinct operations stay distinct.
-        QCOMPARE(rows.first().toMap().value("label").toString(), QString("No online sources are enabled."));
+        QCOMPARE(rows.first().toMap().value("title").toString(), QString("Download videos"));
+        QCOMPARE(rows.first().toMap().value("outcome").toString(), QString("No online sources are enabled."));
         QCOMPARE(rows.first().toMap().value("state").toString(), QString("Needs attention"));
         QCOMPARE(rows.first().toMap().value("actionId").toString(), QString("open-sources"));
         auto future = first; future["ErrorCode"] = "FutureInternalIdentifier";
         const auto fallback = CacheController::projectActivity({future}).first().toMap();
-        QCOMPARE(fallback.value("label").toString(), QString("The operation couldn't finish. Try again or check your sources."));
-        QVERIFY(!fallback.value("text").toString().contains("FutureInternalIdentifier"));
+        QCOMPARE(fallback.value("outcome").toString(), QString("The operation couldn't finish. Try again or check your sources."));
         auto success = first; success["ErrorCode"] = ""; success["State"] = "succeeded";
         QCOMPARE(CacheController::projectActivity({success}).first().toMap().value("state").toString(), QString("Done"));
     }
@@ -112,6 +112,17 @@ private slots:
         QCOMPARE(rows[0].toMap().value("path").toString(), "/failed");
         QCOMPARE(rows[1].toMap().value("path").toString(), "/applied");
         QCOMPARE(rows[2].toMap().value("path").toString(), "/older");
+    }
+    void activityKeepsTitleSeparateFromSourceOutcomeAndTime()
+    {
+        const QString title = "<Flight over the canyon> at sunrise", source = "Drone flights";
+        const QVariantMap details{{"assetTitle", title}, {"sourceName", source}, {"finishedAt", 4000}};
+        const QVariantMap job{{"Kind", "manual"}, {"State", "failed"}, {"ErrorCode", "TlsError"}, {"Details", details}};
+        const auto row = CacheController::projectActivity({job}).first().toMap();
+        QCOMPARE(row.value("title").toString(), title);
+        QCOMPARE(row.value("source").toString(), source);
+        QCOMPARE(row.value("outcome").toString(), ServiceText::reason("TlsError"));
+        QVERIFY(!row.value("time").toString().isEmpty());
     }
     void healthyFullAndActionableStorageHaveDifferentCurrentStates()
     {

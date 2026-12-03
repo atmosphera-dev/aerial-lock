@@ -10,6 +10,7 @@
 <file>qml/StatusHeader.qml</file>
 <file>qml/StorageMeter.qml</file>
 <file>qml/Overview.qml</file>
+<file>qml/ActivityTitle.qml</file>
 <file>qml/EmptyPage.qml</file>
 <file>qml/SourcesPage.qml</file>
 <file>qml/SourceRow.qml</file>

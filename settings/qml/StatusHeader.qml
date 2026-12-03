@@ -10,6 +10,7 @@ ColumnLayout {
     required property var facts
     property string actionReason: ""
     signal actionRequested(string actionId)
+    signal titleFocused(Item item)
     spacing: IA.Appearance.metrics.spacingM
     RowLayout {
         Layout.fillWidth: true
@@ -32,20 +33,24 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             spacing: 2
-            IALabel {
+            ActivityTitle {
+                id: titleLabel
                 objectName: "overviewHeadline"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: root.facts.headline
                 fontPixelSize: 16
                 fontWeight: IA.Appearance.typography.emphasisWeight
+                onFocused: root.titleFocused(titleLabel)
             }
             IALabel {
                 objectName: "overviewDetail"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: text.length > 0
-                text: root.facts.detail
+                text: root.facts.downloading && root.facts.source
+                    ? root.facts.source + " - " + root.facts.detail : root.facts.detail
+                textFormat: Text.PlainText
                 fontPixelSize: IA.Appearance.typography.supportingSize
                 foregroundColor: IA.Appearance.colors.secondaryText
                 wrapMode: Text.Wrap

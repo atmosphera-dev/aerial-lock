@@ -12,6 +12,23 @@ PageScaffold {
     property string actionReason: ""
     signal actionRequested(string actionId, string sourceId)
     title: "Overview"
+
+    function revealTitle(item: Item): void {
+        const top = item.mapToItem(viewport.contentItem, 0, 0).y;
+        if (top < viewport.contentY)
+            viewport.contentY = top;
+        else if (top + item.height > viewport.contentY + viewport.height)
+            viewport.contentY = top + item.height - viewport.height;
+    }
+
+    function activityContext(event: var): string {
+        const time = event.count > 1 ? event.count + " times, latest " + event.time : event.time;
+        return [event.source, event.outcome, time].filter(part => !!part).join(" - ");
+    }
+
+    function activityColumns(rowWidth: real, actionWidth: real, gap: real): int {
+        return actionWidth > 0 && actionWidth + gap > rowWidth / 2 ? 1 : 2;
+    }
     Repeater {
         model: root.notices
         IAStatusBanner {
@@ -33,6 +50,7 @@ PageScaffold {
         Layout.fillWidth: true
         facts: root.facts
         actionReason: ["fetch-videos", "stop-download"].includes(facts.primaryActionId) ? root.actionReason : ""
+        onTitleFocused: item => root.revealTitle(item)
         onActionRequested: actionId => root.actionRequested(actionId, "")
     }
     SettingsSection {
@@ -64,21 +82,64 @@ PageScaffold {
         }
         Repeater {
             model: root.activity
-            SettingRow {
+            Rectangle {
+                id: row
                 required property var modelData
                 objectName: "activity-" + modelData.path
-                label: modelData.label
-                description: modelData.count > 1 ? modelData.count + " times, latest " + modelData.time : modelData.time
-                IALabel {
-                    visible: !modelData.error
-                    text: modelData.state
-                    foregroundColor: IA.Appearance.colors.secondaryText
-                }
-                IAButton {
-                    objectName: "activityAction"
-                    visible: modelData.error && !!modelData.actionLabel
-                    text: modelData.actionLabel
-                    onClicked: root.actionRequested(modelData.actionId, modelData.sourceId)
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: Math.max(layout.implicitHeight + 2 * IA.Appearance.metrics.spacingS + 2, 46)
+                color: IA.Appearance.colors.content
+                GridLayout {
+                    id: layout
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    // Keep the same stacked layout when the action would leave
+                    // less than half the row for the title and its context.
+                    columns: root.activityColumns(width, action.visible ? action.implicitWidth : 0, columnSpacing)
+                    columnSpacing: IA.Appearance.metrics.spacingL
+                    rowSpacing: IA.Appearance.metrics.spacingXS
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: IA.Appearance.metrics.spacingXS
+                        ActivityTitle {
+                            id: titleLabel
+                            objectName: "activityTitle"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: row.modelData.title
+                            Accessible.description: context.text
+                            onFocused: root.revealTitle(titleLabel)
+                        }
+                        IALabel {
+                            id: context
+                            objectName: "activityContext"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: root.activityContext(row.modelData)
+                            textFormat: Text.PlainText
+                            fontPixelSize: IA.Appearance.typography.supportingSize
+                            foregroundColor: IA.Appearance.colors.secondaryText
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignVCenter
+                        IALabel {
+                            visible: !row.modelData.error
+                            text: row.modelData.state
+                            foregroundColor: IA.Appearance.colors.secondaryText
+                        }
+                        IAButton {
+                            id: action
+                            objectName: "activityAction"
+                            visible: row.modelData.error && !!row.modelData.actionLabel
+                            text: row.modelData.actionLabel
+                            onClicked: root.actionRequested(row.modelData.actionId, row.modelData.sourceId)
+                        }
+                    }
                 }
             }
         }

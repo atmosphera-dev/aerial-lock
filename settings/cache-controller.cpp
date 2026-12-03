@@ -70,11 +70,11 @@ QVariantMap activityRow(const ActivityEvent &event)
     const bool completedDownload = event.downloaded && event.automaticNoWork();
     const bool failed = !completedDownload && (event.state == "failed" || ServiceText::isProblem(outcome));
     const auto action = failed ? ServiceText::action(outcome, event.kind == "prune" ? "open-about" : "open-sources") : QString();
-    const auto subject = !title.isEmpty() ? title + (source.isEmpty() ? "" : " from " + source)
-        : event.kind == "refresh" ? QString("Check sources") : event.kind == "prune" ? QString("Clean up storage") : QString("Download videos");
-    const auto label = failed && !event.reason.isEmpty() ? (title.isEmpty() ? QString() : subject + ": ") + ServiceText::reason(event.reason) : subject;
+    const auto subject = !title.isEmpty() ? title : event.kind == "refresh" ? QString("Check sources")
+        : event.kind == "prune" ? QString("Clean up storage") : QString("Download videos");
+    const auto message = failed && !event.reason.isEmpty() ? ServiceText::reason(event.reason) : QString();
     const auto state = ServiceText::state(completedDownload ? QString("succeeded") : event.state);
-    return {{"text", label + ": " + state}, {"error", failed}, {"path", event.path}, {"label", label}, {"state", state},
+    return {{"title", subject}, {"source", source}, {"outcome", message}, {"error", failed}, {"path", event.path}, {"state", state},
         {"actionId", action}, {"actionLabel", ServiceText::actionLabel(action)}, {"sourceId", event.job.value("SourceId")},
         {"count", 1}, {"completedAt", event.completed}, {"time", localTime(event.completed)}, {"glyph", failed ? "alert" : "checkcircle"}};
 }
