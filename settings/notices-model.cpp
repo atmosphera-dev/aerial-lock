@@ -2,6 +2,7 @@
 #include "sources-controller.h"
 #include "systemd-controller.h"
 #include "status-model.h"
+#include "service-text.h"
 
 namespace Aerial::Settings {
 NoticesModel::NoticesModel(Client::ServiceConnection &service, SourcesController &sources, SystemdController &systemd, StatusModel &status, QObject *parent)
@@ -55,10 +56,13 @@ void NoticesModel::sample()
     }
     for (const auto &entry : sources.rows()) {
         const auto row = entry.toMap();
-        if (!row.value("enabled", true).toBool() || row.value("errorCode").toString().isEmpty()) continue;
+        if (!row.value("problem").toBool()) continue;
         const auto id = row.value("id").toString();
+        const auto outcome = ServiceText::classify(row.value("errorCode").toString());
         const bool retry = !status.facts().value("primaryActionId").toString().isEmpty() && row.value("canRetry").toBool();
-        add("source:" + id, row.value("name").toString() + " needs attention", row.value("description").toString(), retry ? "retry-source" : "open-sources", id, retry ? "Try again" : "Open Sources", "error");
+        const auto action = ServiceText::action(outcome, retry ? "retry-source" : "open-sources");
+        add("source:" + id, row.value("name").toString() + " needs attention", row.value("description").toString(), action, id,
+            action == "retry-source" ? QString("Try again") : ServiceText::actionLabel(action), "error");
     }
     if (!systemd.error().isEmpty()) add("systemd", "Service operation needs attention", systemd.error(), "open-about", {}, "Open About");
     if (!downloadError.isEmpty()) add("download-operation", "Content operation needs attention", downloadError, "retry-service", {}, "Check service state", "error");

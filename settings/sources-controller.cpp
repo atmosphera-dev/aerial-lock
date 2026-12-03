@@ -97,9 +97,10 @@ QVariantList SourcesController::computeRows() const
             const auto id = row.value("id").toString();
             if (localPaths.contains(id)) description += ", " + localPaths.value(id);
         }
-        const bool failing = row.value("enabled", true).toBool() && !error.isEmpty();
+        const auto outcome = ServiceText::classify(error);
+        const bool failing = row.value("enabled", true).toBool() && ServiceText::isProblem(outcome);
         if (failing) description = ServiceText::reason(error);
-        row["description"] = description; row["canRetry"] = remote && failing; row["problem"] = failing;
+        row["description"] = description; row["canRetry"] = remote && failing && outcome != ServiceText::Outcome::Storage; row["problem"] = failing;
         row["pathDetail"] = !remote && !failing && localPaths.contains(row.value("id").toString());
         row["canMoveUp"] = !result.isEmpty(); row["canMoveDown"] = result.size() + 1 < service.snapshot().sources.size();
         row["glyph"] = type == "apple" ? "tv" : type == "folder" ? "folder" : type == "file" ? "movie" : "world";

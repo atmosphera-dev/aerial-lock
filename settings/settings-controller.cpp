@@ -222,9 +222,9 @@ void SettingsController::retry() { service.refresh(); }
 void SettingsController::dispatchAction(const QString &id, const QString &sourceId)
 {
     const auto facts = statusModel()->facts();
+    if (id == "open-sources" || id == "open-about" || id == "open-downloads") { emit pageRequested(id.mid(5)); return; }
     if (!id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
     if (!id.isEmpty() && id == facts.value("secondaryActionId")) { edit("automatic", id == "resume-downloads"); return; }
-    if (id == "open-sources" || id == "open-about") { emit pageRequested(id.mid(5)); return; }
     if (id == "retry-service") { retry(); return; }
     if (id == "start-service" && panel() == "unavailable") { systemdController.operate("aerial.service", "start"); return; }
     if (id == "restart-service") { systemdController.operate("aerial.service", "restart"); return; }

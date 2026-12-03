@@ -284,7 +284,7 @@ private slots:
             for (const auto &entry : f.controller->notices()->entries()) if (entry.toMap().value("id") == "source:failed") return entry.toMap();
             return QVariantMap{};
         };
-        QTRY_COMPARE(sourceNotice().value("actionId").toString(), QString("retry-source"));
+        QTRY_COMPARE(sourceNotice().value("actionId").toString(), QString("open-sources"));
         QCOMPARE(sourceNotice().value("sourceId").toString(), QString("failed"));
         QCOMPARE(sourceNotice().value("message"), sources->rows().first().toMap().value("description"));
         sources->toggle("failed", false); QTRY_VERIFY(!sources->rows().first().toMap().value("enabled").toBool());
@@ -419,11 +419,13 @@ private slots:
         QTRY_COMPARE(cache->cleanup().value("state").toString(), QString("confirm"));
         QVERIFY(cache->cleanup().value("message").toString().contains("0 files"));
         const auto count = f.service->snapshot().jobs.size(); cache->dismissCleanup();
-        QTest::qWait(100); QCOMPARE(f.service->snapshot().jobs.size(), count);
+        QVERIFY(cache->activity().isEmpty());
         cache->prepareCleanup(); QTRY_COMPARE(cache->cleanup().value("state").toString(), QString("confirm"));
         cache->confirmCleanup(); QTRY_COMPARE(cache->cleanup().value("state").toString(), QString("result"));
         QVERIFY(cache->cleanup().value("message").toString().startsWith("Removed "));
-        QVERIFY(cache->activity().size() >= 3);
+        QCOMPARE(f.service->snapshot().jobs.size(), count + 2); // Preview and apply remain durable jobs.
+        QCOMPARE(cache->activity().size(), 1);
+        QCOMPARE(cache->activity().first().toMap().value("label").toString(), "Clean up storage");
     }
     void cleanupDismissalDoesNotLoseAcceptedWork()
     {

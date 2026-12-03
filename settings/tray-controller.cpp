@@ -98,7 +98,9 @@ TrayController::TrayController(SettingsController &settings, QDBusConnection bus
     connect(open, &QAction::triggered, this, [this] { emit openRequested(SettingsController::OverviewPage, {}); });
     connect(transfer, &QAction::triggered, this, [this] {
         const auto id = this->settings.statusModel()->facts().value("primaryActionId").toString();
-        if (!id.isEmpty()) this->settings.dispatchAction(id);
+        if (id == "open-downloads") emit openRequested(SettingsController::DownloadsPage, {});
+        else if (id == "open-sources") emit openRequested(SettingsController::SourcesPage, {});
+        else if (!id.isEmpty()) this->settings.dispatchAction(id);
         else { emit openRequested(SettingsController::OverviewPage, {}); this->settings.dispatchAction("retry-service"); }
     });
     connect(pause, &QAction::triggered, this, [this] {

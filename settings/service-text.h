@@ -1,8 +1,46 @@
 #pragma once
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
 namespace Aerial::Settings::ServiceText {
+enum class Outcome { Ready, Waiting, Storage, Source, Configuration, Cancelled, Other };
+
+inline Outcome classify(const QString &code, bool healthyCapacity = false)
+{
+    if (code.isEmpty() || code == "None" || code == "Success" || (healthyCapacity && code == "CacheFull")) return Outcome::Ready;
+    if (code == "Cancelled") return Outcome::Cancelled;
+    if (code == "InvalidConfig") return Outcome::Configuration;
+    if (code == "CacheFull" || code == "CacheTooSmall" || code == "OverCap" || code == "DiskPressure" || code == "StorageError") return Outcome::Storage;
+    if (code == "Paused" || code == "Metered" || code == "ConnectionTypeDisallowed" || code == "PowerDisallowed"
+        || code == "Offline" || code == "Initializing" || code == "PlaybackProtected" || code == "Backoff"
+        || code == "CacheOff" || code == "NoAllowedResolution") return Outcome::Waiting;
+    static const QStringList sourceErrors{"NoRemoteSources", "NoEligibleAssets", "TransferFailed", "TransportError", "Timeout",
+        "HttpError", "TlsError", "UnsafeUrl", "UnsafeRedirect", "InvalidResponse", "InvalidManifest", "UnsafeManifestLink",
+        "InvalidRepresentation", "LengthMismatch", "ChecksumMismatch", "ProbeFailed"};
+    return sourceErrors.contains(code) ? Outcome::Source : Outcome::Other;
+}
+
+inline bool isProblem(Outcome outcome)
+{
+    return outcome != Outcome::Ready && outcome != Outcome::Waiting && outcome != Outcome::Cancelled;
+}
+
+inline QString action(Outcome outcome, const QString &fallback = {})
+{
+    if (outcome == Outcome::Storage) return "open-downloads";
+    if (outcome == Outcome::Source) return "open-sources";
+    return fallback;
+}
+
+inline QString actionLabel(const QString &action)
+{
+    if (action == "open-downloads") return "Open Downloads";
+    if (action == "open-sources") return "Open Sources";
+    if (action == "open-about") return "Open About";
+    return {};
+}
+
 // Protocol identifiers stay in model metadata. Every human-facing consumer
 // uses this projection, including unknown codes from a newer service.
 inline QString reason(const QString &code)
@@ -18,6 +56,10 @@ inline QString reason(const QString &code)
         {"Offline", "There is no network connection."},
         {"Initializing", "Checking the network connection."},
         {"CacheFull", "Storage is full. Free some space or raise the storage limit."},
+        {"CacheOff", "Video storage is turned off."},
+        {"CacheTooSmall", "The storage limit is too small for the available videos."},
+        {"OverCap", "Video storage is over its limit. Free some space or raise the storage limit."},
+        {"DiskPressure", "There isn't enough free disk space to download videos."},
         {"PlaybackProtected", "Videos in use can't be replaced yet."},
         {"Backoff", "Waiting before trying the source again."},
         {"InvalidConfig", "Download settings need attention."},

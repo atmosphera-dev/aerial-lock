@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <algorithm>
 #include <limits>
+#include <tuple>
 
 namespace Aerial::Settings {
 namespace {
@@ -22,6 +23,60 @@ QString sumBytes(qulonglong a, qulonglong b)
     if (b <= std::numeric_limits<qulonglong>::max() - a) return CacheController::bytes(a + b);
     // Aggregates beyond uint64 are already in the decimal-GB display range.
     return QString::number(double((static_cast<long double>(a) + b) / 1000000000.L), 'f', 1) + " GB";
+}
+struct ActivityEvent {
+    QVariantMap job, details;
+    QString path, kind, state, reason;
+    qlonglong completed;
+    int downloaded;
+
+    explicit ActivityEvent(const QVariant &entry) : job(entry.toMap()), details(job.value("Details").toMap()),
+        path(job.value("path").toString()), kind(job.value("Kind").toString()), state(job.value("State").toString()),
+        reason(job.value("ErrorCode").toString()), completed(details.value("finishedAt").toLongLong()), downloaded(details.value("downloaded").toInt()) {}
+
+    bool terminal() const
+    {
+        return !job.value("Cancellable").toBool() && (state == "succeeded" || state == "failed" || state == "deferred" || state == "cancelled");
+    }
+    bool automaticNoWork() const
+    {
+        // Some older no-work receipts were marked failed. CacheFull alone is
+        // ambiguous: only the typed deferred automatic receipt is healthy.
+        if (kind != "automatic") return false;
+        if (state == "succeeded" || reason == "NoRemoteSources" || reason == "NoEligibleAssets") return true;
+        const auto disposition = outcome();
+        return state == "deferred" && (disposition == ServiceText::Outcome::Ready || disposition == ServiceText::Outcome::Waiting
+            || reason == "CacheTooSmall");
+    }
+    bool visibleOutcome() const
+    {
+        // Opening a confirmation is a preview, not a cleanup performed.
+        const bool preview = kind == "prune" && state == "succeeded" && details.value("dryRun").toBool();
+        return terminal() && !preview && (downloaded || !automaticNoWork());
+    }
+    ServiceText::Outcome outcome() const { return ServiceText::classify(reason, kind == "automatic" && state == "deferred"); }
+    bool groupable() const { return kind == "automatic" && !downloaded; }
+    QVariantList identity() const
+    {
+        return {kind, state, reason, job.value("SourceId"), job.value("AssetId"), job.value("AssetKey"),
+            details.value("sources"), details.value("errors")};
+    }
+};
+
+QVariantMap activityRow(const ActivityEvent &event)
+{
+    const auto title = event.details.value("assetTitle").toString(), source = event.details.value("sourceName").toString();
+    const auto outcome = event.outcome();
+    const bool completedDownload = event.downloaded && event.automaticNoWork();
+    const bool failed = !completedDownload && (event.state == "failed" || ServiceText::isProblem(outcome));
+    const auto action = failed ? ServiceText::action(outcome, event.kind == "prune" ? "open-about" : "open-sources") : QString();
+    const auto subject = !title.isEmpty() ? title + (source.isEmpty() ? "" : " from " + source)
+        : event.kind == "refresh" ? QString("Check sources") : event.kind == "prune" ? QString("Clean up storage") : QString("Download videos");
+    const auto label = failed && !event.reason.isEmpty() ? (title.isEmpty() ? QString() : subject + ": ") + ServiceText::reason(event.reason) : subject;
+    const auto state = ServiceText::state(completedDownload ? QString("succeeded") : event.state);
+    return {{"text", label + ": " + state}, {"error", failed}, {"path", event.path}, {"label", label}, {"state", state},
+        {"actionId", action}, {"actionLabel", ServiceText::actionLabel(action)}, {"sourceId", event.job.value("SourceId")},
+        {"count", 1}, {"completedAt", event.completed}, {"time", localTime(event.completed)}, {"glyph", failed ? "alert" : "checkcircle"}};
 }
 }
 CacheController::CacheController(Client::ServiceConnection &service, QObject *parent) : QObject(parent), service(service), statusProjection(service)
@@ -92,29 +147,29 @@ QVariantList CacheController::activity() const
 }
 QVariantList CacheController::projectActivity(QVariantList jobs)
 {
-    std::stable_sort(jobs.begin(), jobs.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value("Details").toMap().value("createdAt").toLongLong() > b.toMap().value("Details").toMap().value("createdAt").toLongLong();
+    QList<ActivityEvent> events;
+    for (const auto &job : jobs) {
+        ActivityEvent event(job);
+        if (event.visibleOutcome()) events << std::move(event);
+    }
+    std::sort(events.begin(), events.end(), [](const ActivityEvent &a, const ActivityEvent &b) {
+        return std::tie(a.completed, a.path) > std::tie(b.completed, b.path);
     });
     QVariantList result;
     QSet<QString> seen;
-    for (const auto &entry : jobs) {
-        const auto job = entry.toMap(), details = job.value("Details").toMap();
-        const auto path = job.value("path").toString();
-        if (!path.isEmpty() && seen.contains(path)) continue;
-        if (!path.isEmpty()) seen.insert(path);
-        const auto state = job.value("State").toString(), error = job.value("ErrorCode").toString();
-        const auto title = details.value("assetTitle").toString(), source = details.value("sourceName").toString();
-        const auto kind = job.value("Kind").toString();
-        const bool failed = !error.isEmpty();
-        const auto action = kind == "prune" ? QString("open-about") : QString("open-sources");
-        const auto subject = !title.isEmpty() ? title + (source.isEmpty() ? "" : " from " + source)
-            : kind == "refresh" ? QString("Check sources") : kind == "prune" ? QString("Clean up storage") : QString("Download videos");
-        const auto label = failed ? (title.isEmpty() ? QString() : subject + ": ") + ServiceText::reason(error) : subject;
-        result << QVariantMap{{"text", label + ": " + ServiceText::state(state)}, {"error", failed}, {"path", path},
-            {"label", label}, {"state", ServiceText::state(state)},
-            {"actionId", failed ? action : QString()}, {"actionLabel", failed ? (action == "open-about" ? "Open About" : "Open Sources") : QString()},
-            {"sourceId", job.value("SourceId")},
-            {"time", job.value("Cancellable").toBool() ? "Now" : localTime(details.value("finishedAt"))}, {"glyph", failed ? "alert" : job.value("Cancellable").toBool() ? "download" : "checkcircle"}};
+    QVariantList previous;
+    for (const auto &event : events) {
+        if (!event.path.isEmpty() && seen.contains(event.path)) continue;
+        if (!event.path.isEmpty()) seen.insert(event.path);
+        const auto identity = event.groupable() ? event.identity() : QVariantList{};
+        if (!identity.isEmpty() && identity == previous) {
+            auto row = result.last().toMap();
+            row["count"] = row.value("count").toInt() + 1;
+            result.last() = row;
+        } else {
+            result << activityRow(event);
+            previous = identity;
+        }
     }
     return result;
 }

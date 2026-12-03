@@ -66,7 +66,7 @@ PageScaffold {
                 required property var modelData
                 objectName: "activity-" + modelData.path
                 label: modelData.label
-                description: modelData.time
+                description: modelData.count > 1 ? modelData.count + " times, latest " + modelData.time : modelData.time
                 IALabel {
                     visible: !modelData.error
                     text: modelData.state
@@ -74,7 +74,7 @@ PageScaffold {
                 }
                 IAButton {
                     objectName: "activityAction"
-                    visible: modelData.error
+                    visible: modelData.error && !!modelData.actionLabel
                     text: modelData.actionLabel
                     onClicked: root.actionRequested(modelData.actionId, modelData.sourceId)
                 }

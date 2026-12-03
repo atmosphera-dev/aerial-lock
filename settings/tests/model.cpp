@@ -41,6 +41,83 @@ private slots:
         snapshot.properties = {{"DeferReason", "FutureReasonCode"}};
         QVERIFY(!StatusModel::project(snapshot).value("headline").toString().contains("FutureReasonCode"));
     }
+    void activityKeepsTerminalOutcomesAndFoldsOnlyConsecutiveMatches()
+    {
+        const auto job = [](const char *path, int completed, const char *state, const char *code, const char *asset = "a",
+                             int downloaded = 0, const char *kind = "automatic", const char *source = "s") {
+            return QVariantMap{{"path", path}, {"Kind", kind}, {"State", state}, {"ErrorCode", code}, {"AssetId", asset},
+                {"SourceId", source}, {"Cancellable", !completed}, {"Details", QVariantMap{{"finishedAt", completed},
+                    {"createdAt", 1000 - completed}, {"assetTitle", "Same title"}, {"downloaded", downloaded}}}};
+        };
+        const auto older = job("/1", 10, "failed", "TlsError"), latest = job("/4", 4000, "failed", "TlsError");
+        const auto tie = job("/3", 4000, "failed", "TlsError"), distinct = job("/2", 15, "failed", "TlsError", "b");
+        const auto busy = job("/busy", 0, "downloading", "");
+        const auto healthy = job("/healthy", 3500, "deferred", "CacheFull");
+        const auto noop = job("/noop", 3400, "failed", "NoRemoteSources");
+        const auto rows = CacheController::projectActivity({older, tie, distinct, busy, healthy, noop, latest, latest});
+        QCOMPARE(rows.size(), 3);
+        const auto group = rows.first().toMap();
+        QCOMPARE(group.value("path").toString(), "/4");
+        QCOMPARE(group.value("count").toInt(), 2);
+        QCOMPARE(group.value("completedAt").toLongLong(), 4000);
+        QCOMPARE(group.value("time").toString(), QDateTime::fromSecsSinceEpoch(4000).toLocalTime().toString("ddd h:mm AP"));
+        QCOMPARE(rows.at(1).toMap().value("path").toString(), "/2");
+        QCOMPARE(rows.at(2).toMap().value("path").toString(), "/1");
+        QCOMPARE(CacheController::projectActivity({latest, tie, job("/5", 4000, "failed", "TlsError", "a", 0, "automatic", "other")}).size(), 2);
+
+        const auto downloaded = job("/download", 20, "deferred", "CacheFull", "a", 1);
+        const auto downloadedAgain = job("/download2", 21, "deferred", "CacheFull", "a", 1);
+        const auto legacy = job("/legacy", 18, "failed", "CacheFull");
+        const auto manual = job("/manual", 17, "failed", "CacheFull", "a", 0, "manual");
+        const auto manualAgain = job("/manual2", 16, "failed", "CacheFull", "a", 0, "manual");
+        const auto cancelled = job("/cancelled", 9, "cancelled", "Cancelled", "a", 0, "manual");
+        const auto kept = CacheController::projectActivity({downloaded, downloadedAgain, legacy, manual, manualAgain, cancelled});
+        QCOMPARE(kept.size(), 6);
+        QCOMPARE(kept.first().toMap().value("state").toString(), "Done");
+        QVERIFY(!kept.first().toMap().value("error").toBool());
+        for (int i : {2, 3, 4}) QCOMPARE(kept.at(i).toMap().value("actionId").toString(), "open-downloads");
+        QCOMPARE(kept.last().toMap().value("state").toString(), "Cancelled");
+        QCOMPARE(CacheController::projectActivity({older, manual, latest}).size(), 3);
+        QCOMPARE(CacheController::projectActivity({older, downloaded, latest}).size(), 3);
+    }
+    void activityKeepsCleanupReceiptsButNotSuccessfulPreviews()
+    {
+        const auto prune = [](const char *path, int completed, bool dryRun, const char *state, const char *error = "") {
+            return QVariantMap{{"path", path}, {"Kind", "prune"}, {"State", state}, {"ErrorCode", error},
+                {"Details", QVariantMap{{"finishedAt", completed}, {"dryRun", dryRun}}}};
+        };
+        const auto rows = CacheController::projectActivity({prune("/applied", 20, false, "succeeded"),
+            prune("/preview", 10, true, "succeeded"), prune("/preview2", 30, true, "succeeded"),
+            prune("/older", 5, false, "succeeded"), prune("/failed", 40, true, "failed", "StorageError")});
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows[0].toMap().value("path").toString(), "/failed");
+        QCOMPARE(rows[1].toMap().value("path").toString(), "/applied");
+        QCOMPARE(rows[2].toMap().value("path").toString(), "/older");
+    }
+    void healthyFullAndActionableStorageHaveDifferentCurrentStates()
+    {
+        Client::ServiceConnection::Snapshot snapshot;
+        snapshot.effective = {{"acquisition", QJsonObject{{"automatic", QJsonObject{{"enabled", true}}}}}};
+        snapshot.properties = {{"State", "deferred"}, {"DeferReason", "CacheFull"}, {"ReadyClips", 2},
+            {"MaxBytes", 1000}, {"ManagedBytes", 900}, {"UsageKnown", true}, {"NextCheck", 4000}};
+        auto facts = StatusModel::project(snapshot);
+        QCOMPARE(facts.value("headline").toString(), "Up to date, 2 videos ready");
+        QCOMPARE(facts.value("usage").toString(), "900 bytes of 1.0 kB used");
+        QCOMPARE(facts.value("nextCheckText").toString(), QDateTime::fromSecsSinceEpoch(4000).toLocalTime().toString("ddd h:mm AP"));
+        QVERIFY(!facts.value("attention").toBool());
+        QCOMPARE(facts.value("badge").toString(), "ready");
+        QCOMPARE(facts.value("primaryActionId").toString(), "fetch-videos"); // Independent manual command, not a corrective action.
+        for (const auto *reason : {"CacheTooSmall", "OverCap", "DiskPressure", "StorageError"}) {
+            snapshot.properties["DeferReason"] = reason;
+            facts = StatusModel::project(snapshot);
+            QVERIFY(facts.value("attention").toBool());
+            QCOMPARE(facts.value("primaryActionId").toString(), "open-downloads");
+        }
+        snapshot.properties["State"] = "error"; snapshot.properties["DeferReason"] = "TlsError";
+        facts = StatusModel::project(snapshot);
+        QVERIFY(facts.value("attention").toBool());
+        QCOMPARE(facts.value("primaryActionId").toString(), "open-sources");
+    }
     void statusFacts()
     {
         Client::ServiceConnection::Snapshot snapshot;
@@ -86,6 +163,7 @@ private slots:
         QVERIFY(QJsonDocument::fromJson(fixture.cli({"config", "show", "--json"})).object().value("acquisition").toObject().value("automatic").toObject().value("enabled").toBool());
         QSignalSpy navigation(&settings, &SettingsController::pageRequested);
         settings.dispatchAction("open-sources"); QCOMPARE(navigation.takeFirst().first().toString(), QString("sources"));
+        settings.dispatchAction("open-downloads"); QCOMPARE(navigation.takeFirst().first().toString(), QString("downloads"));
         settings.sources()->begin(); settings.sources()->field("name", "Unsaved source");
         // The private test bus has no systemd peer. Wait for discovery rather
         // than sampling its initial state against a later service outage.

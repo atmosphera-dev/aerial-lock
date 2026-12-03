@@ -150,9 +150,13 @@ private slots:
     }
     void statusClassification()
     {
-        for (const auto &reason : {"Offline", "Metered", "CacheFull", "TransferFailed", "NoRemoteSources", "PlaybackProtected"}) {
+        for (const auto &reason : {"Offline", "Metered", "NoRemoteSources", "PlaybackProtected"}) {
             QVariantMap p{{"DeferReason", reason}, {"State", "error"}}; QVERIFY(!TrayController::needsAttention(p));
         }
+        const QVariantMap healthy{{"DeferReason", "CacheFull"}, {"State", "deferred"}, {"ReadyClips", 1}, {"MaxBytes", 1000}};
+        QVERIFY(!TrayController::needsAttention(healthy));
+        QCOMPARE(TrayController::badge(healthy, false, false), QString("ready"));
+        QVERIFY(TrayController::needsAttention({{"DeferReason", "TransferFailed"}, {"State", "error"}}));
         QVERIFY(TrayController::needsAttention({{"DeferReason", "StorageError"}}));
         QVERIFY(TrayController::needsAttention({{"DeferReason", "InvalidConfig"}, {"SettingsDiagnostics", QVariantList{QVariantMap{{"severity", "warning"}, {"code", "InvalidField"}}}}}));
         QVERIFY(TrayController::needsAttention({{"SettingsDiagnostics", QVariantList{QVariantMap{{"severity", "error"}}}}}));

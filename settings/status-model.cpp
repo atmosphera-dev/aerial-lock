@@ -1,5 +1,6 @@
 #include "status-model.h"
 #include "cache-controller.h"
+#include "service-text.h"
 #include <QDateTime>
 
 namespace Aerial::Settings {
@@ -7,6 +8,20 @@ namespace {
 QString localTime(const QVariant &seconds)
 {
     return seconds.toLongLong() > 0 ? QDateTime::fromSecsSinceEpoch(seconds.toLongLong()).toLocalTime().toString("ddd h:mm AP") : "Not yet";
+}
+ServiceText::Outcome currentOutcome(const QVariantMap &p)
+{
+    // The old service could also advertise a deferred CacheFull when the cache
+    // was disabled. A healthy fill has a nonzero cap and something to play.
+    const bool healthy = p.value("State") == "deferred" && p.value("ReadyClips").toULongLong() > 0
+        && p.value("MaxBytes").toULongLong() > 0;
+    return ServiceText::classify(p.value("DeferReason").toString(), healthy);
+}
+bool sourceFault(const QVariantMap &p, ServiceText::Outcome outcome)
+{
+    const auto reason = p.value("DeferReason");
+    return outcome == ServiceText::Outcome::Source && p.value("State") == "error"
+        && reason != "NoRemoteSources" && reason != "NoEligibleAssets";
 }
 }
 StatusModel::StatusModel(Client::ServiceConnection &service, QObject *parent) : QObject(parent), service(service)
@@ -41,7 +56,8 @@ QVariantMap StatusModel::transfer(const Client::ServiceConnection::Snapshot &sna
 }
 bool StatusModel::needsAttention(const QVariantMap &p)
 {
-    if (p.value("DeferReason") == "StorageError" || p.value("DeferReason") == "InvalidConfig") return true;
+    const auto outcome = currentOutcome(p);
+    if (outcome == ServiceText::Outcome::Storage || outcome == ServiceText::Outcome::Configuration || sourceFault(p, outcome)) return true;
     for (const auto &entry : p.value("SettingsDiagnostics").toList()) if (entry.toMap().value("severity") == "error") return true;
     return false;
 }
@@ -49,7 +65,7 @@ QString StatusModel::badge(const QVariantMap &p, bool downloading, bool paused)
 {
     if (needsAttention(p) || p.value("State") == "error") return "problem";
     if (downloading) return "downloading";
-    if (paused || (p.value("DeferReason") != "None" && !p.value("DeferReason").toString().isEmpty())) return "paused";
+    if (paused || currentOutcome(p) != ServiceText::Outcome::Ready) return "paused";
     return "ready";
 }
 QVariantMap StatusModel::project(const Client::ServiceConnection::Snapshot &snapshot, bool available)
@@ -64,27 +80,33 @@ QVariantMap StatusModel::project(const Client::ServiceConnection::Snapshot &snap
     const auto count = p.value("ReadyClips").toULongLong();
     const auto ready = QString::number(count) + (count == 1 ? " video ready" : " videos ready");
     const auto reason = p.value("DeferReason").toString();
+    const auto outcome = currentOutcome(p);
+    const bool sourceWarning = sourceFault(p, outcome);
     const QMap<QString, QString> reasons{{"Metered", "metered connection"}, {"ConnectionTypeDisallowed", "connection not allowed"},
         {"PowerDisallowed", "power source not allowed"}, {"Offline", "offline"}, {"Initializing", "checking connections"},
-        {"NoAllowedResolution", "no quality allowed"}, {"NoRemoteSources", "no online sources"}, {"CacheFull", "cache full"}, {"PlaybackProtected", "videos in use"}};
-    QString headline = !available ? "Service not running" : reason == "StorageError" ? "Cache needs attention"
-        : reason == "InvalidConfig" ? "Settings need attention" : downloading ? "Downloading " + details.value("assetTitle", "video").toString()
-        : paused ? "Paused" : !reason.isEmpty() && reason != "None" ? "Waiting: " + reasons.value(reason, "checking download conditions") : "Up to date, " + ready;
+        {"NoAllowedResolution", "no quality allowed"}, {"NoRemoteSources", "no online sources"}, {"CacheOff", "storage is turned off"}, {"PlaybackProtected", "videos in use"}};
+    using ServiceText::Outcome;
+    QString headline = !available ? "Service not running" : outcome == Outcome::Configuration ? "Settings need attention"
+        : downloading ? "Downloading " + details.value("assetTitle", "video").toString()
+        : outcome == Outcome::Storage ? "Cache needs attention" : sourceWarning ? "Sources need attention" : paused ? "Paused"
+        : outcome != Outcome::Ready ? "Waiting: " + reasons.value(reason, "checking download conditions") : "Up to date, " + ready;
     auto summary = headline;
     if (available && downloading && known && !needsAttention(p)) summary += ", " + QString::number(int(qMin(100.L, 100.L * received / total))) + "%";
     const auto receivedText = CacheController::bytes(received), totalText = known ? CacheController::bytes(total) : QString("unknown size");
     bool editable = available;
     for (const auto &entry : p.value("SettingsDiagnostics").toList()) if (entry.toMap().value("severity") == "error") editable = false;
+    const auto destination = outcome == Outcome::Storage || sourceWarning ? ServiceText::action(outcome) : QString();
     QVariantMap result{{"headline", headline}, {"title", headline}, {"summary", summary},
-        {"detail", available && downloading ? receivedText + " of " + totalText : QString()},
+        {"detail", available && downloading ? receivedText + " of " + totalText
+            : available && !destination.isEmpty() && reason != "StorageError" ? ServiceText::reason(reason) : QString()},
         {"downloading", available && downloading}, {"source", details.value("sourceName").toString()},
         {"progressKnown", available && known}, {"progress", available ? progress : 0.}, {"received", receivedText}, {"total", totalText},
         {"readyCount", QVariant::fromValue(count)}, {"ready", ready}, {"readyCountText", QString::number(count) + (count == 1 ? " video" : " videos")},
         {"nextCheck", "Next check: " + localTime(p.value("NextCheck"))},
         {"nextCheckText", localTime(p.value("NextCheck"))}, {"lastCheck", "Last check: " + localTime(p.value("LastCheck"))}, {"reason", reason},
         {"attention", needsAttention(p)}, {"badge", available ? badge(p, downloading, paused) : "problem"},
-        {"primaryActionId", editable ? (downloading ? "stop-download" : "fetch-videos") : ""},
-        {"primaryActionLabel", editable ? (downloading ? "Stop download" : "Fetch videos now") : ""},
+        {"primaryActionId", editable ? (downloading ? "stop-download" : destination.isEmpty() ? QString("fetch-videos") : destination) : ""},
+        {"primaryActionLabel", editable ? (downloading ? "Stop download" : destination.isEmpty() ? QString("Fetch videos now") : ServiceText::actionLabel(destination)) : ""},
         {"secondaryActionId", editable ? (paused ? "resume-downloads" : "pause-downloads") : ""},
         {"secondaryActionLabel", editable ? (paused ? "Resume automatic downloads" : "Pause automatic downloads") : ""}};
     const auto storage = CacheController::storageFacts(p);
