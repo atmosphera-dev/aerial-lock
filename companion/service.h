@@ -3,9 +3,11 @@
 #include "../common/dbus-types.h"
 #include <QDBusConnection>
 #include <QDBusContext>
+#include <QSet>
 
 namespace Aerial {
 class CacheStore;
+struct CacheUsage;
 class PlannerState;
 class TransferQueue;
 class PolicyMonitor;
@@ -73,11 +75,16 @@ signals:
 private:
     void error(const ConfigTransaction &result);
     void notify();
+    void queueNotification();
+    void queueChanged();
     void syncJobs();
+    void syncJob(const QString &id, const QJsonObject &record);
+    CacheUsage usageSnapshot() const;
+    void refreshInventory();
+    void publishContentChange();
     QDBusObjectPath jobPath(const QString &id);
     QDBusObjectPath acceptedJob(const QString &id);
     bool available();
-    QJsonArray configuredEntries(bool enabledOnly = false) const;
     ConfigRepository &config;
     QDBusConnection bus;
     PlannerState *state = nullptr;
@@ -86,6 +93,10 @@ private:
     PolicyMonitor *policy = nullptr;
     QMap<QString, JobObject *> objects;
     QVariantMap lastProperties;
+    QHash<QString, uint> readyBySource;
+    QSet<QString> configuredKeys;
+    uint ready = 0;
+    bool writerValid = false, notificationQueued = false;
     qulonglong generation = 0;
 };
 }

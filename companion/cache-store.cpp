@@ -25,6 +25,13 @@ bool matches(const struct stat &st, const QJsonObject &entry)
         && st.st_mtim.tv_sec == identity.value("seconds").toInteger(-1)
         && st.st_mtim.tv_nsec == identity.value("nanoseconds").toInteger(-1);
 }
+
+qsizetype entryOffset(const QJsonArray &entries, const QString &key)
+{
+    for (qsizetype i = 0; i < entries.size(); ++i)
+        if (entries.at(i).toObject().value("key") == key) return i;
+    return -1;
+}
 QJsonObject mediaEntry(const Representation &rep, const QJsonObject &probe, qint64 bytes,
                       const QJsonObject &identity, qint64 now)
 {
@@ -91,7 +98,7 @@ bool CacheStore::recover()
     notifier.reset();
     recovering = true;
     usageKnown = false;
-    const auto finish = qScopeGuard([this] { recovering = false; });
+    const auto finish = qScopeGuard([this] { recovering = false; refreshVerifiedEntries(); });
     owned = false;
     completed = {};
     // The durable commit pointer precedes the public pointer. It is the recovery
@@ -180,11 +187,28 @@ bool CacheStore::maintainWhenIdle()
     return scan || scanStep.isActive();
 }
 
+void CacheStore::refreshVerifiedEntries()
+{
+    QJsonArray current;
+    if (owned && directory.attached()) {
+        for (const auto &value : completed) {
+            const auto entry = value.toObject();
+            struct stat st{};
+            if (directory.identity(entry.value("path").toString(), st) && matches(st, entry)) current.append(entry);
+        }
+    }
+    if (current == verified) return;
+    verified = std::move(current);
+    // May be called inside a mutator. Publish after it has unwound.
+    QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
+}
+
 void CacheStore::invalidateUsage()
 {
     if (usageKnown) {
         usageKnown = false;
         if (notifier) notifier->setEnabled(false);
+        refreshVerifiedEntries();
         QMetaObject::invokeMethod(this, &CacheStore::usageValidityChanged, Qt::QueuedConnection);
     }
     if (owned && !scan && !scanStep.isActive()) scanStep.start(0);
@@ -229,10 +253,12 @@ void CacheStore::runScanBatch()
     if (poll(&pending, 1, 0) != 0) { scanStep.start(0); return; }
     notifier = std::make_unique<QSocketNotifier>(changes, QSocketNotifier::Read);
     connect(notifier.get(), &QSocketNotifier::activated, this, &CacheStore::onDirectoryEvents);
-    if (result == OwnedDirectory::Scan::Result::Done && directory.attached()) {
+    if (result == OwnedDirectory::Scan::Result::Done && directory.attached()
+        && metadata("ownership.json").value("format") == "aerial-lock-managed-v1") {
         ledger = std::move(rebuilding);
         usageKnown = true;
     }
+    refreshVerifiedEntries();
     QMetaObject::invokeMethod(this, &CacheStore::usageValidityChanged, Qt::QueuedConnection);
 }
 
@@ -351,13 +377,14 @@ bool CacheStore::recoverTransaction()
         || !entry.value("probe").toObject().value("initialFrameDecoded").toBool()
         || (operation != "publish" && operation != "remove")) return false;
     struct stat st{};
-    if (operation == "publish" && !contains(key) && directory.identity(object, st)) {
+    const bool committed = containsReceipt(key);
+    if (operation == "publish" && !committed && directory.identity(object, st)) {
         // The rename happened but the commit did not. Retain verified bytes as
         // a resumable partial instead of promoting an uncommitted filename.
         if (!matches(st, entry) || !renameFile(object, partial)) return false;
     }
-    if (operation == "publish" && contains(key)) removeFile("partials/" + key + ".json");
-    if (operation == "remove" && !contains(key) && directory.identity(object, st)) {
+    if (operation == "publish" && committed) removeFile("partials/" + key + ".json");
+    if (operation == "remove" && !committed && directory.identity(object, st)) {
         if (!matches(st, entry)) return false;
         const int lock = directory.open("playback.lock", O_RDWR);
         if (lock < 0) return false;
@@ -371,7 +398,7 @@ bool CacheStore::recoverTransaction()
     }
     // A previous unlink may have happened without its directory sync. Before
     // retiring that receipt, make even an already-absent name durable.
-    if (operation == "remove" && !contains(key) && !directory.synchronizeParent(object)) return false;
+    if (operation == "remove" && !committed && !directory.synchronizeParent(object)) return false;
     if (!removeFile("pending.json")) return false;
     pending = {};
     return true;
@@ -410,22 +437,22 @@ bool CacheStore::canAcquire(const Representation &rep, const QString &evict)
 {
     // Unknown-length downloads can use ordinary streamed enforcement, but are
     // not evidence that deleting a verified clip will make a replacement fit.
-    if (rep.bytes < 0) return evict.isEmpty() && canWrite(1);
     if (!checkChanges()) return false;
+    if (containsReceipt(rep.key) && !contains(rep.key)) return false;
+    if (rep.bytes < 0) return evict.isEmpty() && canWrite(1);
     auto used = usage();
     auto available = directory.available();
     auto inventory = completed;
     if (!evict.isEmpty()) {
         if (!owned || !used.safe || !pending.isEmpty() || rep.key == evict) return false;
-        qsizetype victim = -1;
-        for (qsizetype i = 0; i < inventory.size(); ++i)
-            if (inventory[i].toObject().value("key") == evict) victim = i;
+        const auto victim = entryOffset(inventory, evict);
         if (victim < 0) return false;
         const auto entry = inventory[victim].toObject();
         const auto usable = [this](const QJsonValue &value) {
             return !playbackSources || playbackSources->contains(value.toObject().value("sourceId").toString());
         };
-        if (usable(entry) && std::count_if(inventory.begin(), inventory.end(), usable) <= 1) return false;
+        if (!contains(evict)) return false;
+        if (usable(entry) && std::count_if(verified.begin(), verified.end(), usable) <= 1) return false;
         struct stat file{};
         if (!directory.identity(entry.value("path").toString(), file) || !matches(file, entry)) return false;
         quint64 removed = file.st_size;
@@ -489,10 +516,13 @@ QJsonObject CacheStore::metadata(const QString &relative) const
 
 bool CacheStore::contains(const QString &key) const
 {
-    for (const auto &value : completed) if (value.toObject().value("key") == key) return true;
-    return false;
+    return entryOffset(verified, key) >= 0;
 }
 
+bool CacheStore::containsReceipt(const QString &key) const
+{
+    return entryOffset(completed, key) >= 0;
+}
 int CacheStore::openPartial(const QString &key, bool truncate)
 {
     if (!owned || !pending.isEmpty() || !contentKey(key)) return -1;
@@ -609,17 +639,13 @@ bool CacheStore::reconcile(const QSet<QString> &manifestPaths, const QSet<QStrin
 
 bool CacheStore::publishedBy(const QString &key, const QString &job) const
 {
-    if (job.isEmpty() || !contains(key)) return false;
-    for (const auto &value : completed) {
-        const auto entry = value.toObject();
-        if (entry.value("key").toString() == key) return entry.value("publisherJob").toString() == job;
-    }
-    return false;
+    const auto index = entryOffset(verified, key);
+    return !job.isEmpty() && index >= 0 && verified.at(index).toObject().value("publisherJob") == job;
 }
 
 bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob)
 {
-    if (!contentKey(rep.key) || !probe.value("initialFrameDecoded").toBool() || contains(rep.key)) return false;
+    if (!contentKey(rep.key) || !probe.value("initialFrameDecoded").toBool() || containsReceipt(rep.key)) return false;
     releaseReservation();
     const auto part = "partials/" + rep.key + ".part", object = "objects/" + rep.key + ".media";
     struct stat st{};
@@ -645,6 +671,7 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
         else owned = false;
         return false;
     }
+    verified.append(entry);
     removeFile("partials/" + rep.key + ".json");
     if (!removeFile("pending.json")) owned = false;
     return true;
@@ -705,7 +732,7 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
     }
     quint64 removed = 0;
     int removedFiles = 0;
-    auto candidates = completed;
+    auto candidates = verified;
     // Protect the last fallback the consumer can actually use, not a clip from
     // a removed source. The playback lock still protects every old generation.
     const auto usable = [this](const QJsonObject &entry) {
@@ -730,12 +757,13 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
         if (!dryRun) {
             if (!prepareTransaction("remove", entry, true)) break;
             const auto old = completed;
-            completed = candidates;
+            completed.removeAt(entryOffset(completed, entry.value("key").toString()));
             if (!persistIndex(true)) {
                 if (!indexCommitted && owned) { completed = old; removeFile("pending.json"); }
                 else owned = false;
                 break;
             }
+            verified = candidates;
             if (!removeFile(relative)) {
                 pending = metadata("pending.json"); break;
             }
@@ -765,7 +793,7 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
 
 bool CacheStore::evict(const QString &key)
 {
-    if (!contains(key)) return true;
+    if (!contains(key)) return !containsReceipt(key);
     QSet<QString> protectedKeys;
     for (const auto &value : completed) {
         const auto candidate = value.toObject().value("key").toString();

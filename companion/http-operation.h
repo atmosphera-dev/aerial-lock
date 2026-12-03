@@ -55,10 +55,15 @@ public:
     HttpResult result() const { return response; }
 signals:
     void finished();
+protected:
+    bool event(QEvent *event) override;
 private:
     void request(bool appleTrust = false);
     void metadata();
+    void scheduleDrain();
+    void clearDrain();
     void drain();
+    void finishReply();
     void complete(const QString &error = {});
     HttpTransport &transport;
     HttpRequest original;
@@ -71,6 +76,7 @@ private:
     HttpResult response;
     QUrl current;
     int redirects = 0;
+    bool drainQueued = false;
     bool started = false, terminal = false, deliveredHeaders = false, trustRetried = false;
 };
 }

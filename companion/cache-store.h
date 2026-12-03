@@ -38,7 +38,7 @@ public:
     QJsonObject metadata(const QString &relative) const;
     bool contains(const QString &key) const;
     bool publishedBy(const QString &key, const QString &job) const;
-    QJsonArray entries() const { return completed; }
+    QJsonArray entries() const { return verified; }
     int openPartial(const QString &key, bool truncate = false);
     bool truncatePartial(int fd, qint64 size);
     void closePartial(int fd);
@@ -54,6 +54,7 @@ public:
 signals:
     void usageValidityChanged();
     void maintenanceRequested();
+    void verifiedEntriesChanged();
 private:
     struct Ledger {
         QHash<QString, struct stat> files;
@@ -63,6 +64,8 @@ private:
     };
     WriteFit writeFit(quint64 bytes, bool useReservation, const CacheUsage &usage, quint64 available) const;
     bool checkChanges();
+    bool containsReceipt(const QString &key) const;
+    void refreshVerifiedEntries();
     void requestMaintenance();
     void invalidateUsage();
     bool beginScan();
@@ -94,7 +97,8 @@ private:
     bool owned = false, writerOwned = false, indexCommitted = false;
     QJsonObject pending;
     quint64 cap = 0, freeReserve = 0, remaining = 0;
-    QJsonArray completed;
+    // Publication/recovery receipts are not evidence that the file still matches.
+    QJsonArray completed, verified;
     std::optional<QSet<QString>> playbackSources;
 };
 }

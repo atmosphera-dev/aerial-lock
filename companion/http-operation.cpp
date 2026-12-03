@@ -1,11 +1,20 @@
 #include "http-operation.h"
 #include "source-resolver.h"
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QNetworkReply>
 #include <QSslCertificate>
 #include <QSslConfiguration>
 
 namespace Aerial {
+namespace {
+QEvent::Type drainEventType()
+{
+    static const auto type = static_cast<QEvent::Type>(QEvent::registerEventType());
+    return type;
+}
+}
 HttpOperation::HttpOperation(HttpTransport &transport, HttpRequest request, const QByteArray &appleRoot,
                              HeaderConsumer headers, ChunkConsumer chunk, QObject *parent)
     : QObject(parent), transport(transport), original(std::move(request)), appleRoot(appleRoot),
@@ -32,6 +41,7 @@ void HttpOperation::start()
 
 void HttpOperation::request(bool appleTrust)
 {
+    clearDrain();
     deliveredHeaders = false;
     response = {};
     response.url = current;
@@ -65,35 +75,36 @@ void HttpOperation::request(bool appleTrust)
     reply = original.head ? attempt->head(query) : attempt->get(query);
     reply->setReadBufferSize(65536);
     connect(reply, &QNetworkReply::metaDataChanged, this, &HttpOperation::metadata);
-    connect(reply, &QNetworkReply::readyRead, this, &HttpOperation::drain);
-    connect(reply, &QNetworkReply::finished, this, [this] {
-        if (terminal || !reply) return;
-        metadata();
-        if (terminal) return;
-        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status >= 300 && status <= 399 && status != 304) {
-            const auto next = SourceResolver::resolveRemote(current, reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl());
-            if (++redirects > 10 || next.isEmpty()) { complete("UnsafeRedirect"); return; }
-            reply->deleteLater(); reply = nullptr;
-            current = next;
-            trustRetried = false;
-            // Rebuild normal trust on every redirect. Apple-only CA never
-            // enters the manager's shared SSL configuration or another host.
-            request(); return;
-        }
-        if (reply->error() == QNetworkReply::SslHandshakeFailedError && !trustRetried
-            && current.scheme() == "https" && current.host() == "sylvan.apple.com" && !appleRoot.isEmpty()) {
-            trustRetried = true;
-            reply->deleteLater(); reply = nullptr;
-            request(true); return;
-        }
-        drain();
-        if (terminal) return;
-        if (status >= 400) complete("HttpError");
-        else if (reply->error() != QNetworkReply::NoError) complete(reply->error() == QNetworkReply::SslHandshakeFailedError ? "TlsError" : "TransportError");
-        else if (!status) complete("InvalidResponse");
-        else complete();
-    });
+    connect(reply, &QNetworkReply::readyRead, this, &HttpOperation::scheduleDrain);
+    connect(reply, &QNetworkReply::finished, this, &HttpOperation::scheduleDrain);
+}
+
+void HttpOperation::finishReply()
+{
+    const auto status = response.status;
+    const auto error = reply->error();
+    if (status >= 300 && status <= 399 && status != 304) {
+        const auto next = SourceResolver::resolveRemote(current, reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl());
+        if (++redirects > 10 || next.isEmpty()) { complete("UnsafeRedirect"); return; }
+        disconnect(reply, nullptr, this, nullptr);
+        reply->deleteLater(); reply = nullptr;
+        current = next;
+        trustRetried = false;
+        // Rebuild normal trust on every redirect. Apple-only CA never
+        // enters the manager's shared SSL configuration or another host.
+        request(); return;
+    }
+    if (error == QNetworkReply::SslHandshakeFailedError && !trustRetried
+        && current.scheme() == "https" && current.host() == "sylvan.apple.com" && !appleRoot.isEmpty()) {
+        trustRetried = true;
+        disconnect(reply, nullptr, this, nullptr);
+        reply->deleteLater(); reply = nullptr;
+        request(true); return;
+    }
+    if (status >= 400) complete("HttpError");
+    else if (error != QNetworkReply::NoError) complete(error == QNetworkReply::SslHandshakeFailedError ? "TlsError" : "TransportError");
+    else if (!status) complete("InvalidResponse");
+    else complete();
 }
 
 void HttpOperation::metadata()
@@ -113,15 +124,42 @@ void HttpOperation::metadata()
 void HttpOperation::drain()
 {
     metadata();
-    if (terminal || !reply || !deliveredHeaders || original.head || response.status >= 400) return;
-    while (!terminal && reply && reply->bytesAvailable() > 0) {
-        const auto bytes = reply->read(65536);
-        if (bytes.isEmpty()) break;
-        if (onChunk) {
+    if (terminal || !reply) return;
+    if (deliveredHeaders && !original.head && response.status < 400) {
+        int chunks = 0;
+        for (; chunks < 4 && reply->bytesAvailable() > 0; ++chunks) {
+            const auto bytes = reply->read(64 * 1024);
+            if (bytes.isEmpty()) break;
+            if (!onChunk) continue;
             const auto error = onChunk(bytes);
             if (!error.isEmpty()) cancel(error);
+            if (terminal) return;
         }
+        if (chunks == 4 && reply->bytesAvailable() > 0) { scheduleDrain(); return; }
     }
+    if (reply->isFinished()) finishReply();
+}
+
+void HttpOperation::scheduleDrain()
+{
+    if (terminal || drainQueued) return;
+    drainQueued = true;
+    QCoreApplication::postEvent(this, new QEvent(drainEventType()), Qt::LowEventPriority);
+}
+
+void HttpOperation::clearDrain()
+{
+    if (!drainQueued) return;
+    QCoreApplication::removePostedEvents(this, drainEventType());
+    drainQueued = false;
+}
+
+bool HttpOperation::event(QEvent *event)
+{
+    if (event->type() != drainEventType()) return QObject::event(event);
+    drainQueued = false;
+    if (!terminal) drain();
+    return true;
 }
 
 void HttpOperation::cancel(const QString &reason)
@@ -135,6 +173,7 @@ void HttpOperation::complete(const QString &error)
 {
     if (terminal) return;
     terminal = true;
+    clearDrain();
     deadline.stop();
     response.error = error;
     if (reply) {

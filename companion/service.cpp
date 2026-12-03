@@ -30,6 +30,7 @@ CompanionService::CompanionService(ConfigRepository &repository, QDBusConnection
     new Aerial1Adaptor(this);
     connect(&config, &ConfigRepository::diagnosticsChanged, this, &CompanionService::notify);
     connect(&config, &ConfigRepository::changed, this, [this](const QString &revision, const QStringList &paths) {
+        refreshInventory();
         emit SettingsChanged(revision, paths);
         notify();
     });
@@ -55,19 +56,31 @@ QString CompanionService::version() const
 void CompanionService::bind(PlannerState *planner, CacheStore *store, TransferQueue *transfers, PolicyMonitor *monitor)
 {
     if (queue != transfers && transfers) {
-        connect(transfers, &TransferQueue::changed, this, [this] { notify(); });
+        connect(transfers, &TransferQueue::changed, this, &CompanionService::queueChanged);
         connect(transfers, &TransferQueue::jobAdded, this, [this](const QString &id) {
             syncJobs(); emit JobAdded(jobPath(id));
         });
-        connect(transfers, &TransferQueue::jobChanged, this, [this] { syncJobs(); notify(); });
-        connect(transfers, &TransferQueue::contentChanged, this, [this] {
-            generation = std::max(generation + 1, qulonglong(QDateTime::currentMSecsSinceEpoch()));
-            emit ContentChanged(generation); notify();
+        connect(transfers, &TransferQueue::jobChanged, this, [this](const QString &id) {
+            syncJob(id, queue->job(id));
+            queueNotification();
         });
+        connect(transfers, &TransferQueue::contentChanged, this, &CompanionService::publishContentChange);
+    }
+    if (cache != store) {
+        if (cache) disconnect(cache, &CacheStore::verifiedEntriesChanged, this, &CompanionService::publishContentChange);
+        if (store) connect(store, &CacheStore::verifiedEntriesChanged, this, &CompanionService::publishContentChange);
     }
     if (policy != monitor && monitor) connect(monitor, &PolicyMonitor::changed, this, [this] { notify(); });
     state = planner; cache = store; queue = transfers; policy = monitor;
+    refreshInventory();
     syncJobs(); notify();
+}
+
+void CompanionService::publishContentChange()
+{
+    refreshInventory();
+    generation = std::max(generation + 1, qulonglong(QDateTime::currentMSecsSinceEpoch()));
+    emit ContentChanged(generation); notify();
 }
 
 QString CompanionService::status() const
@@ -82,30 +95,41 @@ QString CompanionService::deferReason() const
     if (!maxBytes()) return "CacheFull";
     return "Initializing";
 }
-bool CompanionService::usageKnown() const
+CacheUsage CompanionService::usageSnapshot() const
 {
-    return cache ? cache->usage().safe && cache->metadata("ownership.json").value("format") == "aerial-lock-managed-v1"
-                 : !QFileInfo::exists(config.document().paths.cache);
+    const auto usage = cache ? cache->usage() : CacheUsage{0, 0, 0, !QFileInfo::exists(config.document().paths.cache)};
+    return usage.safe ? usage : CacheUsage{};
 }
-qulonglong CompanionService::managedBytes() const { return cache && usageKnown() ? cache->usage().bytes : 0; }
-qulonglong CompanionService::partialBytes() const { return cache && usageKnown() ? cache->usage().partial : 0; }
-qulonglong CompanionService::reservedBytes() const { return cache && usageKnown() ? cache->usage().reserved : 0; }
+bool CompanionService::usageKnown() const { return usageSnapshot().safe; }
+qulonglong CompanionService::managedBytes() const { return usageSnapshot().bytes; }
+qulonglong CompanionService::partialBytes() const { return usageSnapshot().partial; }
+qulonglong CompanionService::reservedBytes() const { return usageSnapshot().reserved; }
 qulonglong CompanionService::maxBytes() const { return config.document().effective.value("cache").toObject().value("maxBytes").toInteger(); }
 qulonglong CompanionService::nextCheck() const { return queue ? std::max<qint64>(0, queue->nextCheck()) : 0; }
-QJsonArray CompanionService::configuredEntries(bool enabledOnly) const
+void CompanionService::refreshInventory()
 {
-    QSet<QString> configured;
-    for (const auto &source : config.document().effective.value("sources").toArray())
-        if (!enabledOnly || sourceEnabled(source.toObject())) configured.insert(source.toObject().value("id").toString());
-    QJsonArray result;
-    if (cache) {
-        const auto visible = cache->valid() ? cache->entries() : ContentSnapshot(cache->path()).entries();
-        for (const auto &entry : visible)
-            if (configured.contains(entry.toObject().value("sourceId").toString())) result.append(entry);
+    writerValid = cache && cache->valid();
+    readyBySource.clear();
+    configuredKeys.clear();
+    ready = 0;
+    if (!cache) return;
+    QHash<QString, bool> configured;
+    for (const auto &value : config.document().effective.value("sources").toArray()) {
+        const auto source = value.toObject();
+        configured.insert(source.value("id").toString(), sourceEnabled(source));
     }
-    return result;
+    const auto visible = writerValid ? cache->entries() : ContentSnapshot(cache->path()).entries();
+    for (const auto &value : visible) {
+        const auto entry = value.toObject();
+        const auto id = entry.value("sourceId").toString();
+        const auto enabled = configured.constFind(id);
+        if (enabled == configured.cend()) continue;
+        configuredKeys.insert(entry.value("key").toString());
+        ++readyBySource[id];
+        if (*enabled) ++ready;
+    }
 }
-uint CompanionService::readyClips() const { return uint(configuredEntries(true).size()); }
+uint CompanionService::readyClips() const { return ready; }
 QVariantMap CompanionService::paths() const
 {
     const auto &paths = config.document().paths;
@@ -118,9 +142,10 @@ qulonglong CompanionService::lastCheck() const { return state ? std::max<qint64>
 
 void CompanionService::notify()
 {
+    const auto usage = usageSnapshot();
     const QVariantMap properties{{"ConfigRevision", revision()}, {"State", status()}, {"DeferReason", deferReason()},
-        {"ManagedBytes", QVariant::fromValue(managedBytes())}, {"UsageKnown", usageKnown()}, {"PartialBytes", QVariant::fromValue(partialBytes())},
-        {"ReservedBytes", QVariant::fromValue(reservedBytes())}, {"MaxBytes", QVariant::fromValue(maxBytes())},
+        {"ManagedBytes", QVariant::fromValue(qulonglong(usage.bytes))}, {"UsageKnown", usage.safe}, {"PartialBytes", QVariant::fromValue(qulonglong(usage.partial))},
+        {"ReservedBytes", QVariant::fromValue(qulonglong(usage.reserved))}, {"MaxBytes", QVariant::fromValue(maxBytes())},
         {"ReadyClips", readyClips()}, {"NextCheck", QVariant::fromValue(nextCheck())}, {"Observations", observations()},
         {"SettingsDiagnostics", QVariant::fromValue(settingsDiagnostics())}, {"DefaultSources", QVariant::fromValue(defaultSources())},
         {"LastCheck", QVariant::fromValue(lastCheck())}};
@@ -132,6 +157,19 @@ void CompanionService::notify()
     auto signal = QDBusMessage::createSignal("/org/aeriallock/Aerial1", "org.freedesktop.DBus.Properties", "PropertiesChanged");
     signal << QString("org.aeriallock.Aerial1") << changed << QStringList{};
     bus.send(signal);
+}
+
+void CompanionService::queueNotification()
+{
+    if (notificationQueued) return;
+    notificationQueued = true;
+    QMetaObject::invokeMethod(this, [this] { notificationQueued = false; notify(); }, Qt::QueuedConnection);
+}
+
+void CompanionService::queueChanged()
+{
+    if (writerValid != (cache && cache->valid())) refreshInventory();
+    queueNotification();
 }
 
 QDBusObjectPath CompanionService::jobPath(const QString &id)
@@ -150,14 +188,20 @@ void CompanionService::syncJobs()
         if (jobs.contains(it.key())) { ++it; continue; }
         bus.unregisterObject(jobPath(it.key()).path()); delete it.value(); it = objects.erase(it);
     }
-    for (auto it = jobs.begin(); it != jobs.end(); ++it) {
-        if (!contentKey(it.key())) continue;
-        if (!objects.contains(it.key())) {
-            auto object = new JobObject(jobPath(it.key()).path(), bus, this);
-            object->update(it.value().toObject());
-            if (!bus.registerObject(jobPath(it.key()).path(), object, QDBusConnection::ExportAdaptors)) { delete object; continue; }
-            objects.insert(it.key(), object);
-        } else objects.value(it.key())->update(it.value().toObject());
+    for (auto it = jobs.begin(); it != jobs.end(); ++it) syncJob(it.key(), it.value().toObject());
+}
+
+void CompanionService::syncJob(const QString &id, const QJsonObject &record)
+{
+    if (!contentKey(id)) return;
+    if (auto *object = objects.value(id)) {
+        if (!record.isEmpty()) object->update(record);
+        else { bus.unregisterObject(jobPath(id).path()); objects.remove(id); delete object; }
+    } else if (!record.isEmpty()) {
+        auto *object = new JobObject(jobPath(id).path(), bus, this);
+        object->update(record);
+        if (bus.registerObject(jobPath(id).path(), object, QDBusConnection::ExportAdaptors)) objects.insert(id, object);
+        else delete object;
     }
 }
 
@@ -199,11 +243,11 @@ QDBusObjectPath CompanionService::Prune(bool dryRun) { return available() ? acce
 SourceList CompanionService::ListSources()
 {
     SourceList result;
+    const auto records = queue ? queue->jobs() : state ? state->jobs() : QJsonObject{};
     for (const auto &value : config.document().effective.value("sources").toArray()) {
-        const auto source = value.toObject(); uint count = 0;
-        for (const auto &entry : configuredEntries()) if (entry.toObject().value("sourceId") == source.value("id")) ++count;
+        const auto source = value.toObject();
+        const auto count = readyBySource.value(source.value("id").toString());
         QString diagnostic, legacyDiagnostic; qint64 latest = -1, legacyLatest = -1, checkedAt = 0; int httpStatus = 0; uint downloads = 0;
-        const auto records = queue ? queue->jobs() : state ? state->jobs() : QJsonObject{};
         for (const auto &value : records) {
             const auto record = value.toObject();
             const auto oldError = record.value("errors").toObject().value(source.value("id").toString());
@@ -245,10 +289,7 @@ void CompanionService::Cancel(const QDBusObjectPath &path)
 void CompanionService::ReportPlayback(const QString &requestedProfile, const QString &key)
 {
     if (requestedProfile != profile()) { error({{}, "ProfileMismatch", {"profile differs"}}); return; }
-    for (const auto &entry : configuredEntries()) if (entry.toObject().value("key").toString() == key) {
-        if (state) state->recordPlayback(key, QDateTime::currentSecsSinceEpoch());
-        return;
-    }
+    if (state && configuredKeys.contains(key)) state->recordPlayback(key, QDateTime::currentSecsSinceEpoch());
 }
 
 QString CompanionService::GetSettings(QString &effective, QString &revision)

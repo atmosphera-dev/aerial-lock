@@ -9,10 +9,13 @@
 #include <QDBusVirtualObject>
 #include <QDBusMetaType>
 #include <QDBusConnectionInterface>
+#include <QDBusPendingReply>
 #include <QDBusReply>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonDocument>
 #include <QNetworkProxy>
+#include <QNetworkReply>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QScopeGuard>
@@ -21,12 +24,87 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QtEndian>
 #include <QtTest>
+#include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
 
 using namespace Aerial;
+
+// Count the real enumeration boundary, including any scan started by a
+// projected eviction fit. No counters or test flags in the daemon.
+static qsizetype enumerations = 0;
+extern "C" DIR *__real_fdopendir(int fd);
+extern "C" DIR *__wrap_fdopendir(int fd)
+{
+    ++enumerations;
+    return __real_fdopendir(fd);
+}
+
+static quint64 fixtureBytes(const QString &path)
+{
+    quint64 total = 0;
+    QDirIterator files(path, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (files.hasNext()) { files.next(); total += files.fileInfo().size(); }
+    return total;
+}
+
+class ScriptedReply : public QNetworkReply {
+public:
+    ScriptedReply(const QNetworkRequest &request, const QByteArray &body, QObject *parent)
+        : QNetworkReply(parent), body(body)
+    {
+        setRequest(request);
+        setUrl(request.url());
+        open(ReadOnly | Unbuffered);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
+        setHeader(QNetworkRequest::ContentLengthHeader, body.size());
+        setRawHeader("ETag", "\"scripted\"");
+    }
+    bool isSequential() const override { return true; }
+    qint64 bytesAvailable() const override { return (gated ? 0 : offered - offset) + QNetworkReply::bytesAvailable(); }
+    void abort() override { setFinished(true); }
+    void gate() { gated = true; }
+    void offer(qint64 end, bool eof = false)
+    {
+        offered = end;
+        gated = false;
+        if (eof) setFinished(true);
+        emit readyRead();
+        if (eof) emit finished();
+    }
+protected:
+    qint64 readData(char *destination, qint64 maximum) override
+    {
+        const auto count = std::min(maximum, bytesAvailable());
+        if (!count) return isFinished() ? -1 : 0;
+        std::memcpy(destination, body.constData() + offset, count);
+        offset += count;
+        return count;
+    }
+private:
+    QByteArray body;
+    qint64 offset = 0, offered = 0;
+    bool gated = false;
+};
+
+class ScriptedNetwork : public QNetworkAccessManager {
+public:
+    ScriptedNetwork(QPointer<ScriptedReply> &current, const QByteArray &body, QObject *parent)
+        : QNetworkAccessManager(parent), current(current), body(body) {}
+protected:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override
+    {
+        current = new ScriptedReply(request, body, this);
+        return current;
+    }
+private:
+    QPointer<ScriptedReply> &current;
+    QByteArray body;
+};
 
 class PolicyPeer : public QDBusVirtualObject {
 public:
@@ -318,6 +396,45 @@ private slots:
         QCOMPARE(OwnedDirectory(cache.path()).read(entries[0].toObject().value("path").toString(), 1000000), media);
     }
 
+    void replacedMediaNoLongerCountsAsReady()
+    {
+        QTemporaryDir directory; HttpFixture server;
+        const auto paths = queueConfig(directory.path(), {source(server, "fixture"), source(server, "neighbor")});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        cache.configure(1000000, 0);
+        const auto clip = rep(server.url("/clip.mp4"));
+        auto neighbor = rep(server.url("/neighbor.mp4")); neighbor.sourceId = "neighbor";
+        for (const auto &representation : {clip, neighbor}) {
+            const int fd = cache.openPartial(representation.key); QVERIFY(fd >= 0);
+            QVERIFY(cache.append(fd, media)); cache.closePartial(fd);
+            QVERIFY(cache.complete(representation, {{"initialFrameDecoded", true}}, 100000));
+        }
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        queue.start();
+        CompanionService service(config, QDBusConnection::sessionBus()); service.bind(&state, &cache, &queue, nullptr);
+        QCOMPARE(service.readyClips(), uint(2));
+        QSignalSpy content(&service, &CompanionService::ContentChanged);
+        const auto receipt = cache.metadata("committed.json");
+        const auto relative = "objects/" + clip.key + ".media";
+        const auto staged = paths.cache + "/replacement";
+        const auto bytes = QByteArray(media.size(), 'x');
+        QFile file(staged); QVERIFY(file.open(QIODevice::WriteOnly)); QCOMPARE(file.write(bytes), bytes.size()); file.close();
+        QCOMPARE(::rename(QFile::encodeName(staged).constData(), QFile::encodeName(paths.cache + '/' + relative).constData()), 0);
+        // Force the external-invalidation path before the queued scan can repair accounting.
+        QCOMPARE(cache.writeFit(1), WriteFit::StorageError);
+        QTRY_COMPARE(service.readyClips(), uint(1));
+        QTRY_VERIFY(cache.usage().safe);
+        QCOMPARE(content.size(), 1);
+        const auto rows = service.ListSources(); QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows[0].value("readyClips").toUInt(), uint(0));
+        QCOMPARE(rows[1].value("readyClips").toUInt(), uint(1));
+        QVERIFY(!cache.contains(clip.key)); QVERIFY(cache.contains(neighbor.key));
+        QVERIFY(!cache.evict(neighbor.key)); // The unverified row cannot protect a playable fallback.
+        QCOMPARE(cache.metadata("committed.json"), receipt);
+        QCOMPARE(OwnedDirectory(paths.cache).read(relative, 1000000), bytes);
+        QCOMPARE(ContentSnapshot(paths.cache).entries().size(), 1);
+    }
     void requestDeadlines()
     {
         HttpFixture server; HttpTransport network;
@@ -599,6 +716,151 @@ private slots:
         QCOMPARE(metadata(), threshold + 2); QCOMPARE(done.size(), 0);
         transfer.cancel(); QTRY_COMPARE(done.size(), 1);
         QCOMPARE(cache.usage().reserved, quint64(0));
+    }
+    void backlogAllowsUsageReplies_data()
+    {
+        QTest::addColumn<bool>("backlogged");
+        QTest::addColumn<bool>("cancel");
+        QTest::newRow("burst") << true << false;
+        QTest::newRow("gated") << false << false;
+        QTest::newRow("cancel") << true << true;
+    }
+    void backlogAllowsUsageReplies()
+    {
+        QFETCH(bool, backlogged);
+        QFETCH(bool, cancel);
+        constexpr qint64 chunk = 64 * 1024;
+        constexpr quint64 cap = 32 * 1024 * 1024;
+        QTemporaryDir directory;
+        HttpFixture server;
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        const auto victim = rep(server.url("/victim.mp4"));
+        {
+            CacheStore seed(paths.cache);
+            seed.configure(cap, 0);
+            const int fd = seed.openPartial(victim.key);
+            QVERIFY(fd >= 0);
+            QVERIFY(seed.append(fd, media));
+            seed.closePartial(fd);
+            QVERIFY(seed.complete(victim, {{"initialFrameDecoded", true}}, 1));
+        }
+        for (int i = 0; i < 1024; ++i) {
+            const auto key = contentDigest(QByteArray::number(i));
+            QFile seedFile(paths.cache + "/objects/" + key + ".media");
+            QVERIFY(seedFile.open(QIODevice::WriteOnly));
+            QCOMPARE(seedFile.write("seed"), qint64(4));
+        }
+        const auto beforeBootstrap = enumerations;
+        CacheStore cache(paths.cache);
+        cache.configure(cap, 0);
+        cache.setPlaybackSources({}); // The fixture victim is not a protected fallback.
+        QVERIFY(cache.usage().safe);
+        QVERIFY(enumerations > beforeBootstrap);
+        const auto afterBootstrap = enumerations;
+
+        auto bus = QDBusConnection::sessionBus();
+        ConfigRepository config(paths);
+        CompanionService service(config, bus);
+        service.bind(nullptr, &cache, nullptr, nullptr);
+        QVERIFY(service.start());
+        const auto cleanup = qScopeGuard([&] {
+            bus.unregisterService("org.aeriallock.Aerial1");
+            bus.unregisterObject("/org/aeriallock/Aerial1");
+        });
+        const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "backlog-usage-client");
+        const auto disconnectClient = qScopeGuard([] { QDBusConnection::disconnectFromBus("backlog-usage-client"); });
+        QVERIFY(client.isConnected());
+        QVERIFY(client.baseService() != bus.baseService());
+
+        // A valid MP4 with enough trailing free space to exercise many chunks.
+        QByteArray body = media;
+        QVERIFY(media.size() < chunk);
+        const auto freeSize = quint32(40 * chunk + 17 - media.size());
+        char sizeHeader[4]; qToBigEndian(freeSize, sizeHeader);
+        body.append(sizeHeader, sizeof sizeHeader).append("free").append(QByteArray(freeSize - 8, 'x'));
+        auto clip = rep(server.url("/clip.mp4"));
+        clip.bytes = body.size();
+        clip.checksum = contentDigest(body).toLatin1();
+        QPointer<ScriptedReply> reply;
+        HttpTransport transport([&](QObject *parent) { return new ScriptedNetwork(reply, body, parent); });
+        qint64 checkpointNow = 10000;
+        Transfer transfer(cache, transport, clip, probe, {}, [] { return 123; }, nullptr, [&] { return checkpointNow; });
+        QSignalSpy done(&transfer, &Transfer::finished);
+        const auto firstOffer = (backlogged ? 20 : 1) * chunk;
+        qint64 atReply = 0, nextProgress = 0, lastProgress = 0;
+        connect(&transfer, &Transfer::progress, &transfer, [&] {
+            const auto received = transfer.received();
+            // The zero-byte headers notification primes the first checkpoint
+            // too, so a one-chunk gated stream can be inspected immediately.
+            checkpointNow += 2000; // Trigger real metadata checkpoints without waiting on a clock.
+            if (!received) return;
+            lastProgress = received;
+            if (atReply && !nextProgress) nextProgress = received;
+            if (received != chunk) return;
+            QMetaObject::invokeMethod(&transfer, [&] {
+                QVERIFY(reply);
+                QCOMPARE(done.size(), 0);
+                QVERIFY(transfer.received() <= 4 * chunk);
+                if (backlogged) QVERIFY(reply->bytesAvailable() > 0);
+                if (cancel) { transfer.cancel(); return; }
+
+                // Remember where dispatch yielded before gating the queued
+                // bytes. The real peer must reply before the rest is released.
+                reply->gate();
+                auto request = QDBusMessage::createMethodCall("org.aeriallock.Aerial1", "/org/aeriallock/Aerial1",
+                    "org.freedesktop.DBus.Properties", "GetAll");
+                request << "org.aeriallock.Aerial1";
+                auto *pending = new QDBusPendingCallWatcher(client.asyncCall(request), &transfer);
+                connect(pending, &QDBusPendingCallWatcher::finished, &transfer, [&, pending] {
+                    const QDBusPendingReply<QVariantMap> result = *pending;
+                    pending->deleteLater();
+                    QVERIFY2(result.isValid(), qPrintable(result.error().message()));
+                    atReply = transfer.received();
+                    QCOMPARE(done.size(), 0);
+                    const auto values = result.value();
+                    QVERIFY(values.value("UsageKnown").toBool());
+                    QCOMPARE(values.value("ReservedBytes").toULongLong(), quint64(body.size() - atReply));
+                    const auto checkpoint = cache.metadata("partials/" + clip.key + ".json").value("received").toInteger();
+                    QCOMPARE(checkpoint, atReply);
+                    QVERIFY(cache.canAcquire(clip, victim.key));
+                    QVERIFY(cache.canWrite(1, true));
+                    QCOMPARE(enumerations, afterBootstrap);
+                    QCOMPARE(QFileInfo(paths.cache + "/partials/" + clip.key + ".part").size(), atReply);
+                    QCOMPARE(values.value("PartialBytes").toULongLong(), fixtureBytes(paths.cache + "/partials"));
+                    QCOMPARE(values.value("ManagedBytes").toULongLong(), fixtureBytes(paths.cache));
+                    QVERIFY(reply);
+                    // Wire EOF is now delivered while the reply still holds a
+                    // burst; publication must follow consumption of its tail.
+                    reply->offer(body.size(), true);
+                });
+            }, Qt::QueuedConnection);
+        });
+        transfer.start();
+        QVERIFY(reply);
+        reply->offer(firstOffer);
+        QTRY_COMPARE(done.size(), 1);
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(enumerations, afterBootstrap);
+        const auto usage = cache.usage();
+        QVERIFY(usage.safe);
+        QCOMPARE(usage.reserved, quint64(0));
+        QCOMPARE(usage.bytes, fixtureBytes(paths.cache));
+        if (cancel) {
+            QCOMPARE(transfer.error(), "Cancelled");
+            QCOMPARE(transfer.received(), lastProgress);
+            QCOMPARE(lastProgress, 4 * chunk);
+            QVERIFY(!cache.contains(clip.key));
+            QVERIFY(usage.partial >= quint64(lastProgress));
+        } else {
+            QCOMPARE(transfer.error(), QString());
+            QCOMPARE(transfer.received(), qint64(body.size()));
+            QCOMPARE(nextProgress, atReply + chunk);
+            QCOMPARE(usage.partial, quint64(0));
+            QVERIFY(cache.contains(clip.key));
+        }
+        qInfo() << "usage trace: bootstrap/final enumerations" << afterBootstrap << enumerations
+                << "reply after bytes" << atReply << "next chunk end" << nextProgress
+                << "terminal bytes" << transfer.received();
     }
     void resumeUsesDurablePrefixAfterTail()
     {
