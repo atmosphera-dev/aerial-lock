@@ -7,19 +7,21 @@ import InterActive.Foundation as IA
 IALabel {
     id: root
     readonly property int windowWidth: Window.width
+    property string details: ""
     signal focused
     textFormat: Text.PlainText
-    activeFocusOnTab: truncated
+    activeFocusOnTab: truncated || details.length > 0
     Accessible.role: Accessible.StaticText
     Accessible.name: text
     onActiveFocusChanged: { if (activeFocus) focused(); }
     HoverHandler { id: hover }
     C.ToolTip {
+        id: tooltip
         objectName: "fullActivityTitle"
         parent: root
         x: 0
-        text: root.text
-        visible: root.truncated && (hover.hovered || root.activeFocus)
+        text: root.details ? root.text + "\n" + root.details : root.text
+        visible: root.activeFocusOnTab && (hover.hovered || root.activeFocus)
         width: Math.min(360, root.windowWidth - 2 * Insets.edge)
         popupType: C.Popup.Item
         background: Rectangle {
@@ -28,7 +30,7 @@ IALabel {
             radius: IA.Appearance.metrics.popupRadius
         }
         contentItem: IALabel {
-            text: root.text
+            text: tooltip.text
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             elide: Text.ElideNone

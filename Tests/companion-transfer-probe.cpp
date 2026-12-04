@@ -1126,6 +1126,13 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ended(*queue, id), 20000);
         QCOMPARE(queue->job(id).value("downloaded").toInteger(), 3);
         QCOMPARE(titles.value("one"), "<Literal label>"); QCOMPARE(titles.value("two"), "Second title"); QCOMPARE(titles.value("three"), "three");
+        QStringList publishedTitles;
+        for (const auto &clip : state->jobs().value(id).toObject().value("downloadedClips").toArray()) {
+            publishedTitles << clip.toObject().value("title").toString();
+            QCOMPARE(clip.toObject().value("sourceId"), "fixture");
+            QCOMPARE(clip.toObject().value("sourceName"), "<Source>");
+        }
+        QCOMPARE(publishedTitles, (QStringList{"<Literal label>", "Second title", "three"}));
         QCOMPARE(queue->job(id).value("sourceName"), "<Source>");
         QVERIFY(!QJsonDocument(queue->job(id)).toJson().contains("http://"));
         QCOMPARE(service.ListSources()[0].value("activeDownloads").toUInt(), uint(0));
@@ -1173,6 +1180,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ended(*queue, other), 10000);
         QCOMPARE(queue->job(other).value("downloaded").toInteger(), 0);
         QCOMPARE(queue->job(id).value("downloaded").toInteger(), 1);
+        QCOMPARE(queue->job(id).value("downloadedClips").toArray().size(), 1);
+        QCOMPARE(queue->job(id).value("downloadedClips").toArray().first().toObject().value("title"), "one");
         QCOMPARE(queue->job(id).value("assetTitle"), "one"); QCOMPARE(queue->job(id).value("sourceName"), "fixture");
         QCOMPARE(std::count_if(server.requests.begin(), server.requests.end(), [](const QByteArray &r) { return r.startsWith("GET /one.mp4"); }), 1);
     }

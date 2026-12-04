@@ -110,7 +110,8 @@ PageScaffold {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             text: row.modelData.title
-                            Accessible.description: context.text
+                            details: row.modelData.clipTitles ?? ""
+                            Accessible.description: [context.text, details].filter(part => !!part).join("\n")
                             onFocused: root.revealTitle(titleLabel)
                         }
                         IALabel {

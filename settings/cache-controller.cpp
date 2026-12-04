@@ -63,6 +63,29 @@ struct ActivityEvent {
     }
 };
 
+QPair<QString, QString> publishedClips(const ActivityEvent &event)
+{
+    QString summary = QString("Downloaded %1 videos").arg(event.downloaded);
+    QStringList titles;
+    QMap<QString, QString> sources;
+    for (const auto &value : event.details.value("downloadedClips").toList()) {
+        const auto clip = value.toMap();
+        const auto title = clip.value("title").toString();
+        if (!title.isEmpty()) titles << title;
+        sources.insert(clip.value("sourceId").toString(), clip.value("sourceName").toString());
+    }
+    // Old receipts have the count, but did not record every title or source.
+    if (titles.size() == event.downloaded) {
+        if (sources.size() > 1) summary += " from multiple sources";
+        else if (!sources.first().isEmpty()) summary += " from " + sources.first();
+    }
+    if (titles.isEmpty()) {
+        const auto title = event.details.value("assetTitle").toString();
+        if (!title.isEmpty()) titles << "Last recorded title: " + title;
+    }
+    return {summary, titles.join('\n')};
+}
+
 QVariantMap activityRow(const ActivityEvent &event)
 {
     const auto title = event.details.value("assetTitle").toString(), source = event.details.value("sourceName").toString();
@@ -74,7 +97,10 @@ QVariantMap activityRow(const ActivityEvent &event)
         : event.kind == "prune" ? QString("Clean up storage") : QString("Download videos");
     const auto message = failed && !event.reason.isEmpty() ? ServiceText::reason(event.reason) : QString();
     const auto state = ServiceText::state(completedDownload ? QString("succeeded") : event.state);
-    return {{"title", subject}, {"source", source}, {"outcome", message}, {"error", failed}, {"path", event.path}, {"state", state},
+    const bool multiple = event.downloaded > 1;
+    const auto [label, clipTitles] = multiple ? publishedClips(event) : qMakePair(subject, QString());
+    return {{"title", label}, {"source", multiple ? QString() : source}, {"clipTitles", clipTitles},
+        {"outcome", message}, {"error", failed}, {"path", event.path}, {"state", state},
         {"actionId", action}, {"actionLabel", ServiceText::actionLabel(action)}, {"sourceId", event.job.value("SourceId")},
         {"count", 1}, {"completedAt", event.completed}, {"time", localTime(event.completed)}, {"glyph", failed ? "alert" : "checkcircle"}};
 }

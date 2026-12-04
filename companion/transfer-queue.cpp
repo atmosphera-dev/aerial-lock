@@ -827,6 +827,12 @@ void TransferQueue::recordDownload(const QString &key)
     auto keys = current.value("downloadedKeys").toArray();
     if (keys.contains(key)) return;
     keys.append(key); current["downloadedKeys"] = keys;
+    // The selected clip can change before the job ends. Keep the metadata
+    // of each published clip alongside the publication receipt.
+    auto clips = current.value("downloadedClips").toArray();
+    clips.append(QJsonObject{{"title", current.value("assetTitle")}, {"sourceId", current.value("sourceId")},
+        {"sourceName", current.value("sourceName")}});
+    current["downloadedClips"] = clips;
     current["downloaded"] = keys.size();
 }
 

@@ -49,7 +49,8 @@ TestCase {
                 message: "Automatic locking needs the aerial-idle service, and it isn't running.",
                 actionId: "turn-on-idle", actionLabel: "Turn on", severity: "warning" }]
             activity: [
-                { path: "/one", title: "Downloaded 3 videos from Apple TV", time: "Today at 9:31 AM, 2.4 GB", state: "Done", error: false },
+                { path: "/one", title: "Downloaded 3 videos from Apple TV", clipTitles: "First\n<Second>\nThird",
+                    time: "Today at 9:31 AM, 2.4 GB", state: "Done", error: false },
                 { path: "/two", title: "Checked 4 sources for new videos", time: "Today at 8:31 AM, 3 new videos found", state: "Done", error: false },
                 { path: "/three", title: test.longActivityTitle, source: "Drone flights", time: "Yesterday at 6:02 PM",
                     outcome: "Couldn't connect securely.", state: "Needs attention", error: true,
@@ -366,6 +367,18 @@ TestCase {
 
     function test_activityTitleAccess_data() {
         return test_insets_data();
+    }
+    function test_activityPublishedClipTitles() {
+        reference.visible = true;
+        const row = findChild(reference, "activity-/one");
+        const title = findChild(row, "activityTitle");
+        const tooltip = findChild(title, "fullActivityTitle");
+        title.forceActiveFocus();
+        tryCompare(tooltip, "visible", true);
+        compare(title.activeFocusOnTab, true);
+        compare(tooltip.contentItem.text, "Downloaded 3 videos from Apple TV\nFirst\n<Second>\nThird");
+        compare(title.Accessible.description, "Today at 9:31 AM, 2.4 GB\nFirst\n<Second>\nThird");
+        shell.forceActiveFocus();
     }
     function test_activityTitleAccess(data) {
         reference.visible = true;

@@ -113,6 +113,40 @@ private slots:
         QCOMPARE(rows[1].toMap().value("path").toString(), "/applied");
         QCOMPARE(rows[2].toMap().value("path").toString(), "/older");
     }
+    void activitySummarizesPublishedClips_data()
+    {
+        QTest::addColumn<QVariantList>("clips");
+        QTest::addColumn<QString>("summary");
+        QTest::addColumn<QString>("titles");
+        const QVariantMap first{{"title", "<First clip>"}, {"sourceId", "apple"}, {"sourceName", "Apple"}};
+        const QVariantMap second{{"title", "Second clip"}, {"sourceId", "apple"}, {"sourceName", "Apple"}};
+        QTest::newRow("one source") << QVariantList{first, second} << QString("Downloaded 2 videos from Apple")
+            << QString("<First clip>\nSecond clip");
+        auto other = second;
+        other["sourceId"] = "mirror";
+        other["sourceName"] = "Mirror";
+        QTest::newRow("two sources") << QVariantList{first, other} << QString("Downloaded 2 videos from multiple sources")
+            << QString("<First clip>\nSecond clip");
+        QTest::newRow("legacy receipt") << QVariantList{} << QString("Downloaded 2 videos")
+            << QString("Last recorded title: Unpublished clip");
+    }
+    void activitySummarizesPublishedClips()
+    {
+        QFETCH(QVariantList, clips);
+        QFETCH(QString, summary);
+        QFETCH(QString, titles);
+        const QVariantMap job{{"Kind", "automatic"}, {"State", "deferred"}, {"ErrorCode", "CacheFull"},
+            {"Details", QVariantMap{{"downloaded", 2}, {"downloadedClips", clips}, {"assetTitle", "Unpublished clip"},
+                {"sourceName", "Unpublished source"}}}};
+        const auto rows = CacheController::projectActivity({job});
+        QCOMPARE(rows.size(), 1);
+        const auto row = rows.first().toMap();
+        QCOMPARE(row.value("title").toString(), summary);
+        QCOMPARE(row.value("clipTitles").toString(), titles);
+        QCOMPARE(row.value("source").toString(), QString());
+        QCOMPARE(row.value("state").toString(), "Done");
+        QCOMPARE(row.value("count").toInt(), 1);
+    }
     void activityKeepsTitleSeparateFromSourceOutcomeAndTime()
     {
         const QString title = "<Flight over the canyon> at sunrise", source = "Drone flights";
