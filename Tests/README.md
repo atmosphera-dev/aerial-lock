@@ -22,7 +22,10 @@ all non-settings cases and registers no settings/InterActive tests.
 `interactive-vendor` proves complete signed-tag refresh and refusal/no-op cases.
 `interactive-metadata` compares tooling-only `settings/lint` descriptors with
 the actual built native metadata and references the original vendor QML, never
-copied implementations. To refresh after a deliberate vendor update, run
+copied implementations. The `qmldir` projection omits runtime directives,
+including the `export 1.0` line added by Qt 6.12.1. Type declarations, source
+references, and `.qmltypes` metadata still have to match. To refresh after a
+deliberate vendor update, run
 `python3 Tests/interactive-metadata.py . <test-build> --write` inside the VM,
 then inspect and deliver the descriptors. Normal hooks only lint, without a
 build or descriptor rewrite. Unknown properties still fail source lint.

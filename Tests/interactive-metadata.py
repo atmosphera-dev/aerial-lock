@@ -8,6 +8,14 @@ import os
 from pathlib import Path
 
 
+def runtime_only_directive(words):
+    # Qt 6.12.1 emits the module export for these version-1.0 modules;
+    # 6.12.0 does not. The tooling tree declares each exported type below
+    # and does not need Qt's runtime module registration directive.
+    return words == ["export", "1.0"] or any(
+        word in words for word in ("plugin", "classname", "linktarget", "prefer"))
+
+
 def descriptors(source, build):
     inventory = (build / "interactive/runtime-files.txt").read_text().splitlines()
     assert len(inventory) == 12
@@ -21,7 +29,7 @@ def descriptors(source, build):
         for line in qmldir.read_text().splitlines():
             words = line.split()
             # These descriptors are intentionally tooling-only, not a plugin.
-            if any(word in words for word in ("plugin", "classname", "linktarget", "prefer")):
+            if runtime_only_directive(words):
                 continue
             # Qt 6.12.1 (QTBUG-147814) emits the module version explicitly.
             # These three projections already declare every versioned type.
