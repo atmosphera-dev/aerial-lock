@@ -455,7 +455,7 @@ private slots:
         QVERIFY(cache->cleanup().value("message").toString().startsWith("Removed "));
         QCOMPARE(f.service->snapshot().jobs.size(), count + 2); // Preview and apply remain durable jobs.
         QCOMPARE(cache->activity().size(), 1);
-        QCOMPARE(cache->activity().first().toMap().value("label").toString(), "Clean up storage");
+        QCOMPARE(cache->activity().first().toMap().value("title").toString(), "Clean up storage");
     }
     void cleanupDismissalDoesNotLoseAcceptedWork()
     {
