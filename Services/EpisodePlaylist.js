@@ -13,7 +13,7 @@ function restoreOrChoose(saved, inventory, playable, drawIndex, unresolved = [])
         owners[clip.path] = clip.sourceKey || ""
     if (!receipt || !Array.isArray(receipt.ring) || !Array.isArray(receipt.failed)) {
         const ring = rotateForOpener(playable, drawIndex)
-        return { ring, failed: [], owners, playable: ring }
+        return { ring, failed: [], owners, playable: ring, chosen: ring.length > 0 || unresolved.length === 0 }
     }
 
     // A pending scan can preserve previously recorded membership, never
@@ -31,7 +31,7 @@ function restoreOrChoose(saved, inventory, playable, drawIndex, unresolved = [])
     const ring = receipt.ring.filter(stillEnabled)
     const failed = receipt.failed.filter(stillEnabled)
     const failedSet = new Set(failed)
-    return { ring, failed, owners, playable: ring.filter(function (path) { return ready.has(path) && !failedSet.has(path) }) }
+    return { ring, failed, owners, chosen: true, playable: ring.filter(function (path) { return ready.has(path) && !failedSet.has(path) }) }
 }
 
 function receiptOwners(ring, failed, owners) {

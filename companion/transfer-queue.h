@@ -90,7 +90,7 @@ private:
     void publishState(const QString &phase, const QString &reason = {});
     QList<Representation> selected() const;
     int readyCount() const;
-    QString finalizeRotation();
+    EvictionBlock finalizeRotation();
     bool abandonRotation();
     void releaseActive();
     void recordDownload(const QString &key);

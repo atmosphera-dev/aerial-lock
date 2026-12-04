@@ -72,6 +72,13 @@ test('failed opener advances in the rotated ring and records the failure', () =>
     assert.deepEqual(paths(content.internal.playlist), ['/third', '/last'])
 })
 
+test('an unresolved first selection does not write an episode receipt', () => {
+    const content = owner('')
+    content._episode = content.EpisodePlaylist.restoreOrChoose('', [], [], () => assert.fail('unexpected draw'), ['folder'])
+    content.managed.savePlaybackReceipt = () => assert.fail('unexpected receipt')
+    content.saveEpisode()
+})
+
 test('last played cannot escape the frozen configured-source inventory', () => {
     const content = owner('/removed')
     assert.deepEqual(paths(content.fallbackPlaylist()), ['/last'])

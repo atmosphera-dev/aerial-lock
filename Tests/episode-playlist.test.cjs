@@ -32,6 +32,16 @@ test('respawn retains rotated order and failures while rejecting paths outside f
     assert.deepEqual(restoreOrChoose('bad json', inventory, paths, () => 2).ring, ['/three', '/one', '/two'])
 })
 
+test('first empty deadline does not create a receipt that freezes an unresolved source out', () => {
+    const incomplete = restoreOrChoose('', [], [], noDraw, ['folder'])
+    assert.equal(incomplete.chosen, false)
+    const resumed = restoreOrChoose('', inventory, paths, () => 1)
+    assert.equal(resumed.chosen, true)
+    assert.deepEqual(Array.from(resumed.playable), ['/two', '/three', '/one'])
+    assert.equal(restoreOrChoose('', [], [], noDraw).chosen, true)
+    assert.equal(restoreOrChoose('{"ring":[],"failed":[]}', [], [], noDraw, ['folder']).chosen, true)
+})
+
 test('a deadline preserves unresolved receipt paths without making them playable', () => {
     const pending = ['/slow/opener', '/slow/failed']
     const all = [{ path: pending[0], sourceKey: 'slow' }, { path: '/ready', sourceKey: 'ready' },

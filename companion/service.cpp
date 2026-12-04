@@ -55,6 +55,7 @@ QString CompanionService::version() const
 
 void CompanionService::bind(PlannerState *planner, CacheStore *store, TransferQueue *transfers, PolicyMonitor *monitor)
 {
+    if (queue && queue != transfers) disconnect(queue, nullptr, this, nullptr);
     if (queue != transfers && transfers) {
         connect(transfers, &TransferQueue::changed, this, &CompanionService::queueChanged);
         connect(transfers, &TransferQueue::jobAdded, this, [this](const QString &id) {
@@ -70,7 +71,10 @@ void CompanionService::bind(PlannerState *planner, CacheStore *store, TransferQu
         if (cache) disconnect(cache, &CacheStore::verifiedEntriesChanged, this, &CompanionService::publishContentChange);
         if (store) connect(store, &CacheStore::verifiedEntriesChanged, this, &CompanionService::publishContentChange);
     }
-    if (policy != monitor && monitor) connect(monitor, &PolicyMonitor::changed, this, [this] { notify(); });
+    if (policy != monitor) {
+        if (policy) disconnect(policy, nullptr, this, nullptr);
+        if (monitor) connect(monitor, &PolicyMonitor::changed, this, [this] { notify(); });
+    }
     state = planner; cache = store; queue = transfers; policy = monitor;
     refreshInventory();
     syncJobs(); notify();

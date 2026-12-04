@@ -165,7 +165,7 @@ bool SourcesController::appleAvailable() const
 QVariantMap SourcesController::draft() const
 {
     auto result = fields.toVariantMap();
-    result["editing"] = !editing.isEmpty(); result["pending"] = pending != 0;
+    result["editing"] = !editing.isEmpty(); result["pending"] = savingSheet;
     result["error"] = problem;
     QVariantList qualities{QVariantMap{{"label", "Same as Downloads"}, {"value", 0}},
         QVariantMap{{"label", "1080p"}, {"value", 1080}}, QVariantMap{{"label", "4K"}, {"value", 2160}}};
@@ -233,8 +233,9 @@ void SourcesController::submit(const QJsonArray &array, EditBase base, const QSt
     savingSheet = sheet; target = id;
     if (!pending) intentBase = base;
     issue.clear();
-    if (!submitEdit(array, std::move(base))) {
-        savingSheet = false; issue = "Repair the settings file before saving sources."; emit changed();
+    const auto rejected = submitEdit(array, std::move(base));
+    if (!rejected.isEmpty()) {
+        savingSheet = false; issue = rejected; emit changed();
     }
 }
 void SourcesController::save()

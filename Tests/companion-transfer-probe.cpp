@@ -1270,6 +1270,22 @@ private slots:
         QCOMPARE(payloads(server.requests), oldGets); QCOMPARE(cache.entries(), before);
     }
 
+    void unboundQueueDoesNotPublishJobSignals()
+    {
+        QTemporaryDir directory;
+        const auto paths = queueConfig(directory.path(), {}, false);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        PlannerState state(paths.state, [] { return 1000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 1000; });
+        CompanionService service(config, QDBusConnection::sessionBus());
+        service.bind(&state, &cache, &queue, nullptr);
+        service.bind(nullptr, nullptr, nullptr, nullptr);
+        QSignalSpy added(&service, &CompanionService::JobAdded);
+        emit queue.jobAdded(QStringLiteral("stale"));
+        QCOMPARE(added.size(), 0);
+        emit queue.jobChanged(QStringLiteral("stale"));
+    }
+
     void inheritedDefaultAcquisition()
     {
         // Use the ordinary shipped descriptor without rewriting it or adding a
@@ -2557,6 +2573,41 @@ private slots:
         QCOMPARE(std::count_if(server.requests.cbegin() + requests, server.requests.cend(), [](const QByteArray &request) {
             return request.startsWith("GET /fixture.json ");
         }), 1);
+    }
+
+    void finalCheckpointKeepsItsFailure_data()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("disk") << QString("DiskPressure");
+        QTest::newRow("cap") << QString("CacheFull");
+        QTest::newRow("fsync") << QString("StorageError");
+    }
+
+    void finalCheckpointKeepsItsFailure()
+    {
+        QFETCH(QString, kind);
+        QTemporaryDir directory; HttpFixture server; server.media = "fixture";
+        CacheStore cache(directory.path() + "/cache"); cache.configure(1000000, 0);
+        HttpTransport network;
+        Representation candidate; candidate.key = contentDigest("checkpoint"); candidate.url = server.url("/clip.mp4");
+        Transfer transfer(cache, network, candidate, probe, {}, [] { return 1000; }, nullptr, [] { return 0; });
+        bool received = false;
+        const auto reserve = cache.diskAvailable() + 1024 * 1024;
+        connect(&transfer, &Transfer::progress, this, [&] {
+            if (transfer.received() != server.media.size()) return;
+            received = true;
+            if (kind == "DiskPressure") cache.configure(1000000, reserve);
+            else if (kind == "CacheFull") cache.configure(cache.usage().bytes, 0);
+        });
+        SyncFault fault([&](int fd) {
+            return received && kind == "StorageError"
+                && QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)).endsWith(".part");
+        });
+        QSignalSpy done(&transfer, &Transfer::finished); transfer.start(); QTRY_COMPARE(done.size(), 1);
+        QVERIFY(received); QCOMPARE(transfer.error(), kind);
+        if (kind == "DiskPressure") QVERIFY(transfer.requiredDiskBytes() > reserve);
+        else QCOMPARE(transfer.requiredDiskBytes(), quint64(0));
+        QVERIFY(cache.entries().isEmpty());
     }
 
     void queueRetriesStorageFailureWithCapacity_data()

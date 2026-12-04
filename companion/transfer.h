@@ -21,6 +21,7 @@ public:
     void start();
     void cancel(const QString &reason = "Cancelled");
     QString error() const { return failure; }
+    quint64 requiredDiskBytes() const { return diskNeeded; }
     qint64 received() const { return offset; }
     qint64 total() const { return expected; }
     HttpResult response() const { return lastResponse; }
@@ -52,6 +53,7 @@ private:
     QUrl effectiveUrl;
     qint64 offset = 0, expected = -1, resumeOffset = 0;
     qint64 checkpointOffset = 0, checkpointTime = 0;
+    quint64 diskNeeded = 0;
     int file = -1;
     int hashInput = -1;
     qint64 hashed = 0;

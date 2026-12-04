@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <limits>
 #include <sys/file.h>
+#include <sys/inotify.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -26,13 +27,24 @@ using namespace Aerial;
 
 static unsigned directoryReads;
 static std::function<void()> observeDirectoryRead;
+static std::function<void(const QByteArray &)> observeDirectoryEntry;
+static bool failNextInotify;
+
+extern "C" int inotify_init1(int flags) noexcept
+{
+    static const auto next = reinterpret_cast<decltype(&inotify_init1)>(dlsym(RTLD_NEXT, "inotify_init1"));
+    if (std::exchange(failNextInotify, false)) { errno = EMFILE; return -1; }
+    return next(flags);
+}
 
 extern "C" struct dirent *readdir(DIR *directory)
 {
     static const auto next = reinterpret_cast<decltype(&readdir)>(dlsym(RTLD_NEXT, "readdir"));
     ++directoryReads;
     if (observeDirectoryRead) observeDirectoryRead();
-    return next(directory);
+    auto *entry = next(directory);
+    if (entry && observeDirectoryEntry) observeDirectoryEntry(entry->d_name);
+    return entry;
 }
 
 static Representation representation(const QString &name)
@@ -147,15 +159,72 @@ private slots:
         QCOMPARE(files.read(partial, 100), "replacement");
         QVERIFY(QFile::link(path + "/marker-0", path + "/suspect"));
         QCOMPARE(cache.writeFit(1), WriteFit::StorageError);
-        // Observe a scan reach the unsafe entry, then remove it rather than
-        // waiting for the periodic maintenance check to recover.
-        scheduled = false;
-        observeDirectoryRead = [&] { scheduled = true; };
-        QTRY_VERIFY(scheduled);
+        bool reachedSuspect = false;
+        observeDirectoryEntry = [&](const QByteArray &name) {
+            if (name == "suspect") QMetaObject::invokeMethod(&cache, [&] { reachedSuspect = true; }, Qt::QueuedConnection);
+        };
+        const auto clearEntryHook = qScopeGuard([] { observeDirectoryEntry = {}; });
+        QTRY_VERIFY(reachedSuspect);
         QVERIFY(!cache.usage().safe);
         QVERIFY(QFile::remove(path + "/suspect"));
         QTRY_VERIFY(cache.usage().safe);
         QCOMPARE(cache.usage().bytes, directBytes(path));
+    }
+
+    void transientInotifySetupFailureRecovers()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        failNextInotify = true;
+        CacheStore cache(root.path() + "/cache");
+        QVERIFY(!failNextInotify);
+        QVERIFY(cache.valid());
+        cache.configure(1000000, 0);
+        QCOMPARE(cache.writeFit(1), WriteFit::StorageError);
+        QTRY_VERIFY(cache.usage().safe);
+        QVERIFY(cache.writeMetadata("manifests/recovered.json", {{"ready", true}}));
+    }
+
+    void absentPublishedObjectCanBeAcquiredAgain()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache");
+        cache.configure(1000000, 0);
+        auto clip = representation("missing"); clip.bytes = 2;
+        const auto publish = [&] {
+            const int fd = cache.openPartial(clip.key); QVERIFY(fd >= 0);
+            QVERIFY(cache.append(fd, "ok")); cache.closePartial(fd);
+            QVERIFY(cache.complete(clip, {{"initialFrameDecoded", true}}, 1));
+        };
+        publish(); QVERIFY(cache.contains(clip.key));
+        const auto path = cache.path() + "/objects/" + clip.key + ".media";
+        QVERIFY(QFile::remove(path));
+        QCOMPARE(cache.acquisitionFit(clip), WriteFit::StorageError);
+        QTRY_VERIFY(cache.usage().safe);
+        QVERIFY(!cache.contains(clip.key));
+        QCOMPARE(cache.acquisitionFit(clip), WriteFit::Fits);
+        publish(); QVERIFY(cache.contains(clip.key));
+    }
+
+    void evictionReportsDiskPressureWithoutAReader()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        const auto a = representation("a"), b = representation("b");
+        for (const auto &clip : {a, b}) {
+            const int fd = cache.openPartial(clip.key); QVERIFY(fd >= 0);
+            QVERIFY(cache.append(fd, "ok")); cache.closePartial(fd);
+            QVERIFY(cache.complete(clip, {{"initialFrameDecoded", true}}, 1));
+        }
+        QVERIFY(cache.playbackBlocked() == false);
+        const auto reserve = cache.diskAvailable() + 1024 * 1024;
+        cache.configure(1000000, reserve);
+        EvictionBlock block;
+        QVERIFY(!cache.evict(a.key, &block));
+        QCOMPARE(block.error, QString("DiskPressure"));
+        QVERIFY(block.diskNeeded > reserve);
+        QVERIFY(cache.contains(a.key) && cache.contains(b.key));
+        cache.configure(1000000, 0);
+        QVERIFY(cache.evict(a.key, &block)); QVERIFY(!cache.contains(a.key)); QVERIFY(cache.contains(b.key));
     }
 
     void detachedAncestorBlocksMetadata()

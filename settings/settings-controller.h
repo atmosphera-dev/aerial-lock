@@ -85,7 +85,7 @@ private:
     struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
     EditBase editBase(const QString &key) const;
     bool overlaps(const Edit &edit) const;
-    void enqueueEdit(const QString &key, const QVariant &value, EditBase base);
+    QString enqueueEdit(const QString &key, const QVariant &value, EditBase base);
     QVariantMap projectEdit(const QString &key) const;
     void editReplied(quint64 id, const QVariant &result, const QString &error);
     void settleEdit();

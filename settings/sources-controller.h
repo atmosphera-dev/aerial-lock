@@ -6,7 +6,10 @@
 
 namespace Aerial::Settings {
 class PortalClient;
-struct EditBase { QJsonValue user, effective; };
+struct EditBase {
+    QJsonValue user, effective;
+    bool operator!=(const EditBase &other) const { return user != other.user || effective != other.effective; }
+};
 // Stable view identity across source projection and reconciliation.
 class SourceRows : public QAbstractListModel {
 public:
@@ -40,7 +43,7 @@ public:
     QString error() const;
     QString checkReason() const;
     bool busy() const { return !service.hasSnapshot() || (pending && service.ready()); }
-    using Submit = std::function<bool(const QJsonArray &, EditBase)>;
+    using Submit = std::function<QString(const QJsonArray &, EditBase)>;
     void bindEdits(Submit submit);
     void projectEdit(const QVariantMap &projection);
     Q_INVOKABLE void begin(const QString &id = {});

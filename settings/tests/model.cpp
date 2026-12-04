@@ -2,6 +2,7 @@
 #include "service-text.h"
 #include <QSaveFile>
 #include <QDBusReply>
+#include <QDBusPendingCallWatcher>
 #include <limits>
 using namespace Aerial;
 using namespace Aerial::Settings;
@@ -475,7 +476,15 @@ private slots:
         QTRY_VERIFY(shown().value("error").toString().contains("Couldn't confirm"));
         QVERIFY(!shown().value("pending").toBool()); QCOMPARE(shown().value("value").toInt(), 86400);
         old.call("Release");
+        auto barrier = QDBusMessage::createMethodCall("org.aeriallock.TestPeer.p" + QString::number(old.process.processId()),
+            "/control", "org.aeriallock.TestPeer", "Stats");
+        QDBusPendingCallWatcher drained(QDBusConnection::sessionBus().asyncCall(barrier));
+        QSignalSpy done(&drained, &QDBusPendingCallWatcher::finished);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!drained.isError());
         QCOMPARE(fresh.count("UpdateSettings"), 0);
+        QVERIFY(shown().value("error").toString().contains("Couldn't confirm"));
+        QVERIFY(!shown().value("pending").toBool()); QCOMPARE(shown().value("value").toInt(), 86400);
         QCOMPARE(service.snapshot().user.value("acquisition").toObject().value("checkIntervalSeconds").toInt(), 3600);
     }
     void invalidExistingFieldIsAnObservedDefault()

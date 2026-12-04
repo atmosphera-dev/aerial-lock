@@ -115,11 +115,12 @@ void Transfer::request()
         http->deleteLater(); http = nullptr;
         if (!result.error.isEmpty() && !(resumedComplete && result.status == 416)) {
             if (result.error == "InvalidRange" || result.error == "LengthMismatch") cache.discardPartial(rep.key);
-            else persist();
+            else if (failure.isEmpty() || failure == "StorageError") persist();
             finish(result.error); return;
         }
         if (expected >= 0 && offset != expected) { persist(); finish("LengthMismatch"); return; }
-        if (offset <= 0 || !persist()) { finish("StorageError"); return; }
+        if (offset <= 0) { finish("StorageError"); return; }
+        if (!persist()) { finish(failure); return; }
         if (!rep.checksum.isEmpty()) {
             if (checksum.result().toHex() != rep.checksum) { cache.discardPartial(rep.key); finish("ChecksumMismatch"); return; }
         }
@@ -187,12 +188,14 @@ QString Transfer::chunk(const QByteArray &bytes)
 
 bool Transfer::persist()
 {
+    diskNeeded = 0;
     if (file < 0 || fsync(file)) { failure = "StorageError"; return false; }
     WriteFit writeFailure = WriteFit::StorageError;
     if (!cache.writeMetadata("partials/" + rep.key + ".json", {{"version", 1}, {"key", rep.key},
         {"url", rep.url.toString(QUrl::FullyEncoded)}, {"effectiveUrl", effectiveUrl.toString(QUrl::FullyEncoded)}, {"validator", QString::fromLatin1(validator)},
-        {"received", offset}, {"total", expected}}, &writeFailure)) {
-        failure = writeFailure == WriteFit::StorageError ? "StorageError" : "CacheFull";
+        {"received", offset}, {"total", expected}}, &writeFailure, &diskNeeded)) {
+        failure = writeFailure == WriteFit::DiskPressure ? "DiskPressure"
+            : writeFailure == WriteFit::ManagedCap ? "CacheFull" : "StorageError";
         return false;
     }
     checkpointOffset = offset; checkpointTime = checkpointClock();

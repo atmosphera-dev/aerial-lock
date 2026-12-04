@@ -13,6 +13,7 @@
 namespace Aerial {
 struct CacheUsage { quint64 bytes = 0, partial = 0, reserved = 0; bool safe = false; quint64 manifestBytes = 0; };
 enum class WriteFit { Fits, ManagedCap, DiskPressure, StorageError };
+struct EvictionBlock { QString error; quint64 diskNeeded = 0; };
 
 class CacheStore : public QObject {
     Q_OBJECT
@@ -50,8 +51,8 @@ public:
     bool complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob = {});
     bool discardPartial(const QString &key);
     bool reconcile(const QSet<QString> &manifestPaths, const QSet<QString> &representationKeys);
-    QJsonObject prune(bool dryRun, const QSet<QString> &protectedKeys = {}, quint64 needed = 0);
-    bool evict(const QString &key);
+    QJsonObject prune(bool dryRun, const QSet<QString> &protectedKeys = {}, quint64 needed = 0, EvictionBlock *block = nullptr);
+    bool evict(const QString &key, EvictionBlock *block = nullptr);
     // Called only at the queue's idle boundary, before starting new work.
     bool maintainWhenIdle();
 signals:
@@ -68,6 +69,8 @@ private:
     WriteFit writeFit(quint64 bytes, bool useReservation, const CacheUsage &usage, quint64 available) const;
     bool checkChanges();
     bool containsReceipt(const QString &key) const;
+    bool objectAbsent(const QString &relative) const;
+    bool retireMissingReceipt(const QString &key);
     void refreshVerifiedEntries();
     void requestMaintenance();
     void invalidateUsage();
@@ -84,8 +87,9 @@ private:
     bool renameFile(const QString &from, const QString &to);
     bool removeFile(const QString &relative);
     bool recoverTransaction();
-    bool persistIndex(bool reclamation = false);
-    bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false);
+    bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
+    bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
+        WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     void observe(const QString &step) const;
     OwnedDirectory directory;
     Bootstrap bootstrap;
@@ -95,6 +99,7 @@ private:
     std::unique_ptr<QSocketNotifier> notifier;
     std::unique_ptr<OwnedDirectory::Scan> scan;
     QTimer maintenance, scanStep;
+    int scanRetryMs = 100;
     bool usageKnown = false, recovering = false, maintenanceDue = false;
     std::function<void(const QString &)> transactionObserver;
     int writer = -1;

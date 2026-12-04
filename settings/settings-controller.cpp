@@ -38,9 +38,8 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
       noticesModel(service, sourceController, systemdController, *cacheController.statusModel())
 {
     sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
-        if (panel() != "settings") return false;
-        enqueueEdit("sources", array.toVariantList(), std::move(base));
-        return true;
+        if (panel() != "settings") return QString("Repair the settings file before saving sources.");
+        return enqueueEdit("sources", array.toVariantList(), std::move(base));
     });
     connect(&systemdController, &SystemdController::changed, this, &SettingsController::changed);
     connect(&portalClient, &PortalClient::finished, this, [this](quint64 id, const QString &, bool, const QString &error) {
@@ -234,13 +233,15 @@ void SettingsController::edit(const QString &key, const QVariant &value)
         ? QVariant(value.toBool() ? QVariantList{1080, 2160} : QVariantList{1080}) : value;
     enqueueEdit(key, sent, editBase(key));
 }
-void SettingsController::enqueueEdit(const QString &key, const QVariant &value, EditBase base)
+QString SettingsController::enqueueEdit(const QString &key, const QVariant &value, EditBase base)
 {
+    if (key == "sources" && queued.contains(key) && queued.value(key).base != base) return shortError(".Conflict");
     errors.remove(key);
     unresolved.remove(key);
     if (queued.contains(key)) queued[key].value = value;
     else { queued[key] = {key, value, std::move(base)}; editOrder.append(key); }
     dispatchEdit(); observeIdleWrites(); emit changed();
+    return {};
 }
 void SettingsController::observeIdleWrites()
 {
@@ -253,7 +254,18 @@ void SettingsController::dispatchEdit()
 {
     // Only unsent edits may be coalesced. Never replay a rejected mutation, and
     // wait for its post-reply snapshot before choosing the next revision.
-    if (activeEdit || !service.ready() || panel() != "settings") return;
+    if (!service.ready()) return;
+    if (panel() != "settings") {
+        // A definite diagnostic is not a warm outage. Release the source
+        // sheet's modal save hold without losing fields or replaying the edit.
+        if (queued.contains("sources") && (!activeEdit || activeEdit->edit.key != "sources")) {
+            unresolved["sources"] = queued.take("sources").value;
+            editOrder.removeOne("sources");
+            errors["sources"] = "Repair the settings file before saving sources.";
+        }
+        return;
+    }
+    if (activeEdit) return;
     while (!editOrder.isEmpty()) {
         const auto edit = queued.take(editOrder.takeFirst());
         if (overlaps(edit)) {

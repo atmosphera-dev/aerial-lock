@@ -188,6 +188,8 @@ Scope {
     }
 
     function saveEpisode() {
+        if (!_episode.chosen)
+            return
         managed.savePlaybackReceipt(_episode.ring, _failedPaths,
             EpisodePlaylist.receiptOwners(_episode.ring, _failedPaths, _episode.owners))
     }

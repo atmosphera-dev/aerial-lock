@@ -635,7 +635,7 @@ void TransferQueue::sizeCandidates()
     sizer->start(candidates);
 }
 
-QString TransferQueue::finalizeRotation()
+EvictionBlock TransferQueue::finalizeRotation()
 {
     const auto rotation = state.rotation();
     if (rotation.isEmpty()) return {};
@@ -646,10 +646,11 @@ QString TransferQueue::finalizeRotation()
     const bool configured = std::any_of(eligible.begin(), eligible.end(), [&](const Representation &rep) {
         return rep.key == replacement;
     });
-    if (!configured || state.permanentlyFailed(replacement)) return abandonRotation() ? QString() : "StorageError";
+    if (!configured || state.permanentlyFailed(replacement)) return abandonRotation() ? EvictionBlock{} : EvictionBlock{"StorageError"};
     if (!cache.contains(replacement)) return {};
-    if (cache.contains(victim) && !cache.evict(victim)) return cache.valid() ? "PlaybackProtected" : "StorageError";
-    if (!state.finishRotation()) return "StorageError";
+    EvictionBlock block;
+    if (cache.contains(victim) && !cache.evict(victim, &block)) return block;
+    if (!state.finishRotation()) return {"StorageError"};
     emit contentChanged(); return {};
 }
 
@@ -683,8 +684,8 @@ void TransferQueue::nextTransfer()
     if (invalidated) { schedule(); return; }
     if (current.value("kind") == "automatic" && !automaticReason().isEmpty()) { finish(automaticReason()); return; }
     const auto settings = config.document().effective;
-    const auto rotationError = finalizeRotation();
-    if (!rotationError.isEmpty()) { finish(rotationError, cache.playbackBlocked() == true); return; }
+    const auto rotation = finalizeRotation();
+    if (!rotation.error.isEmpty()) { finish(rotation.error, rotation.error == "PlaybackProtected", rotation.diskNeeded); return; }
     const auto limit = current.value("limit").toInt();
     const auto pendingRotation = state.rotation();
     // Releasing a binding may retire a removed victim. Plan only after those
@@ -737,9 +738,10 @@ void TransferQueue::nextTransfer()
         });
         if (candidate != plan.candidates.end()) {
             if (!state.beginRotation(victim, candidate->key)) { finish("StorageError"); return; }
-            if (!cache.evict(victim)) {
+            EvictionBlock block;
+            if (!cache.evict(victim, &block)) {
                 if (!abandonRotation()) { finish("StorageError"); return; }
-                finish(cache.valid() ? "PlaybackProtected" : "StorageError", cache.playbackBlocked() == true, 0, assessment.managedCap);
+                finish(block.error, block.error == "PlaybackProtected", block.diskNeeded, assessment.managedCap);
                 return;
             }
             emit contentChanged();
@@ -778,10 +780,15 @@ void TransferQueue::startTransfer(const Representation &rep)
     });
     connect(transfer, &Transfer::finished, this, [this, rep] {
         auto failure = transfer->error();
+        const auto diskNeeded = transfer->requiredDiskBytes();
         const auto http = transfer->response();
         current["received"] = transfer->received();
         transfer->deleteLater(); transfer = nullptr;
         if (invalidated) { schedule(); return; }
+        if (failure == "DiskPressure") {
+            if (current.value("kind") == "automatic") { finish(failure, false, diskNeeded); return; }
+            failure = "CacheFull"; // Preserve existing manual capacity outcome.
+        }
         if (failure == "CacheFull" && current.value("kind") == "automatic") {
             if (finishAutomaticCapacityFailure(rep)) return;
             failure = "StorageError";

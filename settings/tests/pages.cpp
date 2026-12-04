@@ -189,8 +189,15 @@ private slots:
     {
         QTest::addColumn<bool>("menu"); QTest::newRow("menu") << true; QTest::newRow("drag") << false;
     }
+    void sourceDropPreservesQueuedToggle_data()
+    {
+        QTest::addColumn<bool>("externalReorder");
+        QTest::newRow("same-baseline") << false;
+        QTest::newRow("different-baseline") << true;
+    }
     void sourceDropPreservesQueuedToggle()
     {
+        QFETCH(bool, externalReorder);
         Fixture f; QVERIFY(f.start()); auto *s = f.controller->sources();
         const auto folder = [&](const QString &id) {
             return QJsonObject{{"id", id}, {"name", id.toUpper()}, {"type", "folder"}, {"source", f.root.path()}, {"enabled", true}};
@@ -200,15 +207,41 @@ private slots:
         f.cli({"config", "set", "sources", QString::fromUtf8(QJsonDocument(original).toJson(QJsonDocument::Compact))});
         QTRY_COMPARE(s->rows().size(), 3);
         s->beginReorder("a");
+        const QJsonArray base = externalReorder ? QJsonArray{b, c, a} : original;
+        if (externalReorder) {
+            f.cli({"config", "set", "sources", QString::fromUtf8(QJsonDocument(base).toJson(QJsonDocument::Compact))});
+            QTRY_COMPARE(s->rows().first().toMap().value("id").toString(), QString("b"));
+        }
         f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished()); QTRY_VERIFY(f.controller->reconnecting());
         s->toggle("b", false);
-        QVERIFY(!s->rows().at(1).toMap().value("enabled").toBool());
+        QVERIFY(!s->rows().at(externalReorder ? 0 : 1).toMap().value("enabled").toBool());
+        s->begin(); QVERIFY(s->sheetOpen()); QVERIFY(!s->draft().value("pending").toBool());
+        s->dismiss(); QVERIFY(!s->sheetOpen());
         s->dropBefore("c");
-        QCOMPARE(QJsonDocument::fromJson(bytes(f.paths.config)).object().value("sources").toArray(), original);
+        if (externalReorder) QVERIFY(s->error().contains("Changed elsewhere"));
+        QCOMPARE(QJsonDocument::fromJson(bytes(f.paths.config)).object().value("sources").toArray(), base);
         f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {}); QVERIFY(f.daemon.waitForStarted());
         QTRY_VERIFY(f.service->ready() && !s->busy());
         auto disabled = b; disabled["enabled"] = false;
-        QCOMPARE(saved(f), (QJsonArray{disabled, a, c}));
+        QCOMPARE(saved(f), externalReorder ? (QJsonArray{disabled, c, a}) : (QJsonArray{disabled, a, c}));
+    }
+
+    void diagnosticReleasesQueuedSourceDraft()
+    {
+        Fixture f; QVERIFY(f.start()); auto *s = f.controller->sources();
+        f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished()); QTRY_VERIFY(f.controller->reconnecting());
+        s->begin(); s->field("name", "Held draft"); s->field("source", "https://example.org/fixture.json");
+        s->save(); QVERIFY(s->draft().value("pending").toBool());
+        const QByteArray invalid = "{invalid";
+        QSaveFile malformed(f.paths.config);
+        QVERIFY(malformed.open(QIODevice::WriteOnly)); QCOMPARE(malformed.write(invalid), invalid.size()); QVERIFY(malformed.commit());
+        f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {}); QVERIFY(f.daemon.waitForStarted());
+        QTRY_COMPARE(f.controller->panel(), QString("diagnostic"));
+        QVERIFY(s->sheetOpen()); QVERIFY(!s->draft().value("pending").toBool());
+        QCOMPARE(s->draft().value("name").toString(), QString("Held draft"));
+        QVERIFY(s->draft().value("error").toString().contains("Repair"));
+        QCOMPARE(bytes(f.paths.config), invalid);
+        s->dismiss(); QVERIFY(!s->sheetOpen());
     }
     void sourceOrderCaptureChecksChangedSourcesNotUnrelatedRevisionOrOwner()
     {
