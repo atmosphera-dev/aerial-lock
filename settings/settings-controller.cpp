@@ -75,6 +75,7 @@ void SettingsController::sampled()
     settleEdit();
     dispatchEdit();
     observeIdleWrites();
+    observeWallpaperMode();
     emit changed();
 }
 EditBase SettingsController::editBase(const QString &key) const
@@ -205,8 +206,18 @@ QVariantMap SettingsController::fallbackBackgroundControl(const QVariantMap &des
     return result;
 }
 
+void SettingsController::observeWallpaperMode()
+{
+    const bool selected = projectEdit("fallbackBackground").value("value").toMap().value("mode") == "desktop";
+    if (desktopWallpaperSelected == selected) return;
+    desktopWallpaperSelected = selected;
+    if (selected) refreshWallpaper();
+    else wallpaper.refresh("solid", {}, {});
+}
+
 void SettingsController::refreshWallpaper()
 {
+    if (!desktopWallpaperSelected) return;
     QStringList names;
     for (const auto *screen : QGuiApplication::screens()) names.append(screen->name());
     wallpaper.refresh("desktop", {}, names);
@@ -227,7 +238,6 @@ void SettingsController::chooseFallbackBackground(const QString &mode)
         emit changed();
         return;
     }
-    if (mode == "desktop") refreshWallpaper();
     auto value = projectEdit("fallbackBackground").value("value").toMap();
     value["mode"] = mode;
     enqueueEdit("fallbackBackground", value, base);
@@ -310,7 +320,7 @@ QString SettingsController::enqueueEdit(const QString &key, const QVariant &valu
     unresolved.remove(key);
     if (queued.contains(key)) queued[key].value = value;
     else { queued[key] = {key, value, std::move(base)}; editOrder.append(key); }
-    dispatchEdit(); observeIdleWrites(); emit changed();
+    dispatchEdit(); observeIdleWrites(); observeWallpaperMode(); emit changed();
     return {};
 }
 void SettingsController::observeIdleWrites()

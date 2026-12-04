@@ -95,6 +95,7 @@ private:
     void editReplied(quint64 id, const QVariant &result, const QString &error);
     void settleEdit();
     void sampled();
+    void observeWallpaperMode();
     void dispatchEdit();
     void observeIdleWrites();
     Client::ServiceConnection &service;
@@ -105,6 +106,7 @@ private:
     SystemdController systemdController;
     NoticesModel noticesModel;
     StillImageResolver wallpaper;
+    bool desktopWallpaperSelected = false;
     quint64 imageRequest = 0;
     EditBase imageRequestBase;
     QMap<QString, QString> errors;

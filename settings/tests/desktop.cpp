@@ -3,6 +3,8 @@
 #include "tray-controller.h"
 #include "window-controller.h"
 #include "fixture.h"
+#include <QImage>
+#include <QScopeGuard>
 #include "common/client/client-support.h"
 #include <QCoreApplication>
 #include <QApplication>
@@ -224,6 +226,38 @@ private slots:
         peer.call("Late");
         QTRY_VERIFY(fixture.control("fallbackBackground").value("error").toString().contains("Changed elsewhere"));
         QCOMPARE(selected().value("imagePath").toString(), path);
+    }
+    void savedDesktopWallpaper()
+    {
+        Test::Fixture fixture; QVERIFY(fixture.start());
+        const QByteArray previous = qgetenv("ATMOSPHERA_CACHE_DIR");
+        const auto restore = qScopeGuard([previous] {
+            if (previous.isNull()) qunsetenv("ATMOSPHERA_CACHE_DIR");
+            else qputenv("ATMOSPHERA_CACHE_DIR", previous);
+        });
+        const auto path = fixture.root.filePath("wallpaper.png");
+        qputenv("ATMOSPHERA_CACHE_DIR", QFile::encodeName(fixture.root.path()));
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(path));
+        QFile cache(fixture.root.filePath("wallpapers.json"));
+        QVERIFY(cache.open(QIODevice::WriteOnly));
+        const auto json = QJsonDocument(QJsonObject{{"defaultWallpaper", path}}).toJson();
+        QCOMPARE(cache.write(json), json.size());
+        cache.close();
+
+        fixture.cli({"config", "set", "fallbackBackground.mode", "\"desktop\""});
+        QTRY_COMPARE(fixture.control("fallbackBackground").value("selected").toInt(), 1);
+        fixture.controller = std::make_unique<SettingsController>(*fixture.service);
+        const auto description = [&] { return fixture.control("fallbackBackground").value("description").toString(); };
+        QTRY_VERIFY(description().isEmpty());
+
+        fixture.cli({"config", "set", "fallbackBackground.mode", "\"solid\""});
+        QTRY_COMPARE(fixture.control("fallbackBackground").value("selected").toInt(), 0);
+        QVERIFY(QFile::remove(path));
+        fixture.cli({"config", "set", "fallbackBackground.mode", "\"desktop\""});
+        QTRY_COMPARE(fixture.control("fallbackBackground").value("selected").toInt(), 1);
+        QTRY_VERIFY(description().contains("No supported wallpaper found"));
     }
     void portalFeedbackSurvivesPanelChanges()
     {
