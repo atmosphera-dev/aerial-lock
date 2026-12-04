@@ -116,6 +116,13 @@ runs the portable CTest/Python cases offscreen, the Node suites, and every
 no network and bounded memory, processes, CPU and run time. The checkout is
 read-only; `.devcontainer/test.sh` copies it to the container's writable layer.
 
+The image keeps Arch's Qt packages and QML plugins on a coherent full upgrade;
+do not pin an individual Qt package against rolling dependencies. The lint job
+checks the exact `qmllint` version before scanning so the tool cannot change
+silently. To bump `QMLLINT_EXPECTED_VERSION` in `qmllint.yml`, first run the
+whole-tree lint and test gates with the proposed Qt version in a disposable
+VM, then update the expected version and run Checks on the bump PR.
+
 Production `make`, test configuration and test compilation share one 15-minute
 deadline, independent of the existing test execution deadlines. In 17 Checks
 attempts on November 24, 2026, the 16 completed test builds took 134-197 seconds

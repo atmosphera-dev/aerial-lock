@@ -10,7 +10,7 @@ TestCase {
 
     function solidPixels(r, g, b, count) {
         var data = new Uint8ClampedArray(count * 4)
-        for (var i = 0; i < count; i++) {
+        for (let i = 0; i < count; i++) {
             data[i * 4] = r
             data[i * 4 + 1] = g
             data[i * 4 + 2] = b
@@ -51,7 +51,7 @@ TestCase {
         // 1% saturated red in a gray field: below the 2% share guard.
         var count = 64 * 40
         var data = solidPixels(120, 120, 120, count)
-        for (var i = 0; i < Math.floor(count * 0.01); i++) {
+        for (let i = 0; i < Math.floor(count * 0.01); i++) {
             data[i * 4] = 220
             data[i * 4 + 1] = 30
             data[i * 4 + 2] = 30
@@ -63,7 +63,7 @@ TestCase {
     function test_transparent_pixels_are_skipped() {
         var count = 64 * 40
         var data = solidPixels(200, 40, 30, count)
-        for (var i = 0; i < count; i++)
+        for (let i = 0; i < count; i++)
             data[i * 4 + 3] = 0
         var seed = AccentTone.seedFromPixels(data, 64, 40)
         compare(seed, null, "fully transparent frame yields no seed")

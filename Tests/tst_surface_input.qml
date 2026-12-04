@@ -236,8 +236,8 @@ Item {
             host.focusInput()
             var incoming = fallback
             if (data.theme) {
-                var lifecycle = findChild(host, "themeLifecycle")
-                var loader = findChild(host, "themeCandidateLoader")
+                const lifecycle = findChild(host, "themeLifecycle")
+                const loader = findChild(host, "themeCandidateLoader")
                 lifecycle.phase = "candidate"
                 host.allowLoading = true
                 loader.setSource(Qt.resolvedUrl("../Themes/Macintosh.qml"), {context: context})
@@ -303,8 +303,8 @@ Item {
             surfaces.sink.visible = true
             var expected = ""
             var previous = surfaces.panel
-            for (var i = 0; i < 100; i++) {
-                var next = i % 2 ? surfaces.panel : surfaces.sink
+            for (let i = 0; i < 100; i++) {
+                const next = i % 2 ? surfaces.panel : surfaces.sink
                 previous.windowActive = false
                 next.windowActive = true
                 keyClick(Qt.Key_A + i % 26)

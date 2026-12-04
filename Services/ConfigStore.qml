@@ -47,7 +47,7 @@ Scope {
 
     function initialize() {
         var loaded = local.load(Quickshell.shellDir, configPath)
-        for (var i = 0; i < local.diagnostics.length; i++)
+        for (let i = 0; i < local.diagnostics.length; i++)
             Logger.w("ConfigStore", local.diagnostics[i])
         if (!loaded) {
             fail("Bundle configuration failed validation")
@@ -69,8 +69,8 @@ Scope {
     // normalization. The native shared reader is the only settings reader.
     function mergeLabels(base, override) {
         var result = {}
-        for (var key in base) result[key] = base[key]
-        for (var okey in override) result[okey] = override[okey]
+        for (const key in base) result[key] = base[key]
+        for (const okey in override) result[okey] = override[okey]
         return result
     }
 
@@ -79,14 +79,14 @@ Scope {
         i18nFile.waitForJob()
         var strings = ({})
         try {
-            var raw = i18nFile.text()
+            const raw = i18nFile.text()
             if (!raw || raw.length === 0)
                 throw new Error("missing, unreadable or empty file")
-            var parsed = JSON.parse(raw)
+            const parsed = JSON.parse(raw)
             if (!isPlainObject(parsed))
                 throw new Error("expected an object of nonempty strings")
-            var invalid = false
-            for (var key in parsed) {
+            let invalid = false
+            for (const key in parsed) {
                 if (typeof parsed[key] === "string" && parsed[key].trim().length > 0)
                     strings[key] = parsed[key]
                 else

@@ -25,6 +25,15 @@ if [ -z "$QMLLINT" ]; then
 fi
 
 QMLLINT_VERSION=$("$QMLLINT" --version 2>&1 || echo "unknown")
+check_expected_version() {
+    local actual=$1 expected=$2
+    [[ -n "$expected" ]] || return 0
+    printf 'CI lint tool: %s (expected %s)\n' "$actual" "$expected"
+    [[ "$actual" == "qmllint $expected" ]] && return 0
+    echo 'Validate the Qt upgrade and update QMLLINT_EXPECTED_VERSION in the Checks workflow.' >&2
+    return 1
+}
+check_expected_version "$QMLLINT_VERSION" "${QMLLINT_EXPECTED_VERSION:-}"
 if [[ ! "$QMLLINT_VERSION" =~ ^qmllint\ [6-9]\. ]]; then
     echo "qmllint version $QMLLINT_VERSION is too old." >&2
     echo "Install Qt 6.6+ qmllint via 'qt6-declarative-tools' or equivalent." >&2
@@ -46,8 +55,28 @@ for root in "$@"; do
         *) roots+=("./$root") ;;
     esac
 done
-file_list=$(mktemp)
-trap 'rm -f -- "$file_list"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+file_list="$scratch/files"
+
+# QTBUG-147814: Qt 6.12.1 requires a version in the descriptor even for
+# re-export-only modules with empty qmltypes. Older Quickshell packages omit
+# it; supply Quickshell.Hyprland's declared 0.1 for tooling only. Keep its
+# real imports and typeinfo, and leave missing packages to the import gate.
+add_hyprland_lint_import() {
+    local module=$1 overlay=$2
+    [[ -r "$module/qmldir" ]] || return 0
+    grep -q '^export ' "$module/qmldir" && return 0
+    mkdir -p "$overlay/Quickshell/Hyprland"
+    {
+        sed "s@^typeinfo @typeinfo $module/@" "$module/qmldir"
+        printf '\nexport 0.1\n'
+    } > "$overlay/Quickshell/Hyprland/qmldir"
+    IMPORT_OPTS=(-I "$overlay" "${IMPORT_OPTS[@]}")
+}
+if [[ "$QMLLINT_VERSION" == 'qmllint 6.12.1' ]]; then
+    add_hyprland_lint_import /usr/lib/qt6/qml/Quickshell/Hyprland "$scratch/imports"
+fi
 find "${roots[@]}" -name '*.qml' -type f ! -path './.git/*' -print0 | sort -z > "$file_list"
 # Out-of-source CMake output is derived, regardless of its chosen directory
 # name. This also classifies module copies reached through development links.

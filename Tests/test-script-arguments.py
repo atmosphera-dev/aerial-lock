@@ -71,6 +71,32 @@ class LiteralArguments(unittest.TestCase):
                                     cwd=d, capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
+    def test_lint_reports_expected_tool_version_mismatch(self):
+        env = dict(os.environ, QMLLINT_EXPECTED_VERSION="0.0.0")
+        result = subprocess.run(["bash", str(source / "Scripts/dev/qmllint.sh"), "-missing"],
+                                env=env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("(expected 0.0.0)", result.stdout)
+        self.assertIn("QMLLINT_EXPECTED_VERSION", result.stderr)
+
+    @unittest.skipUnless(Path("/usr/lib/qt6/qml/Quickshell/Hyprland/qmldir").is_file(),
+                         "needs the installed Arch Quickshell Hyprland module")
+    def test_lint_checks_types_forwarded_by_quickshell_hyprland(self):
+        with tempfile.TemporaryDirectory(prefix="aerial-lint-hyprland-") as d:
+            fixture = Path(d) / "Consumer.qml"
+            qml = """import QtQuick
+import Quickshell.Hyprland
+Item { readonly property string outputName: Hyprland.focusedMonitor.name }
+"""
+            command = ["bash", str(source / "Scripts/dev/qmllint.sh"), str(fixture)]
+            fixture.write_text(qml)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            fixture.write_text(qml.replace(".name", ".unknownAerialProperty"))
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unknownAerialProperty", result.stderr)
+
     def test_fetch_url_cannot_supply_curl_options(self):
         with tempfile.TemporaryDirectory(prefix="aerial-args-") as d:
             root = Path(d)

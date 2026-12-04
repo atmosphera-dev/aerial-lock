@@ -153,7 +153,7 @@ Scope {
     readonly property bool hasBackground: sourceCache.resolved && bgItems.length > 0
     readonly property var selectedSurface: {
         var usable = root.usableSurfaces()
-        for (var i = 0; i < usable.length; i++) {
+        for (let i = 0; i < usable.length; i++) {
             if (usable[i].screen.name === root.panelScreenName)
                 return usable[i]
         }
@@ -225,11 +225,11 @@ Scope {
     Binding { target: lockContext.power; property: "busy"; value: root.powerEndpoint.busy }
     Binding { target: lockContext.power; property: "error"; value: {
             if (root.powerEndpoint.errorCode === "inhibited") {
-                var who = root.powerEndpoint.blockerWho
-                var why = root.powerEndpoint.blockerWhy
-                var pattern = !who ? lockContext.labels.powerBlockedByApplication
+                const who = root.powerEndpoint.blockerWho
+                const why = root.powerEndpoint.blockerWhy
+                const pattern = !who ? lockContext.labels.powerBlockedByApplication
                         : why ? lockContext.labels.powerBlockedBy : lockContext.labels.powerBlockedByName
-                var values = [root.powerActionLabel(root.powerEndpoint.activeAction), who, why]
+                const values = [root.powerActionLabel(root.powerEndpoint.activeAction), who, why]
                 return pattern.replace(/%([123])/g, function(match, number) { return values[Number(number) - 1] })
             }
             if (root.powerEndpoint.errorCode === "failed") {
@@ -460,10 +460,10 @@ Scope {
         var text = ""
         var at = -1
         var nums = []
-        for (var k in map)
+        for (const k in map)
             nums.push(Number(k))
         nums.sort(function (a, b) { return a - b })
-        for (var j = 0; j < nums.length; j++) {
+        for (let j = 0; j < nums.length; j++) {
             if (position >= nums[j])
                 at = nums[j]
             else
@@ -528,7 +528,7 @@ Scope {
         // this optional hint. It never waits for inventory or acquisition.
         var height = 0
         var screens = Quickshell.screens || []
-        for (var i = 0; i < screens.length; i++)
+        for (let i = 0; i < screens.length; i++)
             height = Math.max(height, screens[i].height)
         companion.ensureContent(Quickshell.shellDir, root.config.profile, height, sourceCache.topics)
     }
@@ -540,11 +540,11 @@ Scope {
     function usableSurfaces() {
         var result = []
         var screens = Quickshell.screens || []
-        for (var i = 0; i < root.surfaceRecords.length; i++) {
-            var record = root.surfaceRecords[i]
+        for (let i = 0; i < root.surfaceRecords.length; i++) {
+            const record = root.surfaceRecords[i]
             if (!record.screen || !record.attachment)
                 continue
-            for (var j = 0; j < screens.length; j++) {
+            for (let j = 0; j < screens.length; j++) {
                 if (screens[j] === record.screen) {
                     result.push(record)
                     break
@@ -576,7 +576,7 @@ Scope {
     function resolvePanelScreen() {
         var records = root.usableSurfaces()
         var focused = compositor.focusedOutputName
-        for (var i = 0; i < records.length; i++) {
+        for (let i = 0; i < records.length; i++) {
             if (records[i].screen.name === focused)
                 return focused
         }
@@ -590,7 +590,7 @@ Scope {
         if (root.tearingDown)
             return
         var records = root.usableSurfaces()
-        for (var i = 0; i < records.length; i++) {
+        for (let i = 0; i < records.length; i++) {
             if (records[i].screen.name === root.panelScreenName)
                 return // keep the selected usable surface pinned
         }
@@ -774,7 +774,7 @@ Scope {
                     // prompt. Clear before respond so the property holds a
                     // value only across the async gap; the state is set
                     // before respond, which may answer synchronously.
-                    var response = root.acceptedResponse.text
+                    const response = root.acceptedResponse.text
                     root.acceptedResponse = null
                     root.enterAuthenticating()
                     endpoint.respond(response)

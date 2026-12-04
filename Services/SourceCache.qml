@@ -107,8 +107,8 @@ Scope {
     function checkAllDone() {
         if (!_begun || internal.resolved)
             return
-        for (var i = 0; i < inv.count; i++) {
-            var o = inv.objectAt(i)
+        for (let i = 0; i < inv.count; i++) {
+            const o = inv.objectAt(i)
             // qmllint disable missing-property
             // objectAt() is typed QObject; the delegate below carries
             // done — dynamic by design.
@@ -125,12 +125,12 @@ Scope {
             return
         deadline.stop()
         var inventory = []
-        for (var i = 0; i < inv.count; i++) {
-            var o = inv.objectAt(i)
-            var source = sources[i]
-            var complete = managed.forSource(source.id || "")
-            var managedIds = ({})
-            for (var n = 0; n < complete.length; n++) {
+        for (let i = 0; i < inv.count; i++) {
+            const o = inv.objectAt(i)
+            const source = sources[i]
+            const complete = managed.forSource(source.id || "")
+            const managedIds = ({})
+            for (let n = 0; n < complete.length; n++) {
                 complete[n].cached = true
                 inventory.push(complete[n])
                 managedIds[complete[n].assetId] = true
@@ -145,7 +145,7 @@ Scope {
                     Logger.w("SourceCache", "source \"" + o.srcName + "\" did not resolve in time; no clips from it this lock")
                 continue
             }
-            for (var j = 0; j < o.clips.length; j++) {
+            for (let j = 0; j < o.clips.length; j++) {
                 if (!managedIds[o.clips[j]._stem])
                     inventory.push(o.clips[j])
             }
@@ -163,15 +163,15 @@ Scope {
             Logger.w("SourceCache", "inventory deadline hit; resolved with " + out.length + " clips")
         Logger.d("SourceCache", "resolved: " + out.length + " clips, topics=" + JSON.stringify(root.topics))
         var names = []
-        for (var m = 0; m < out.length; m++)
+        for (let m = 0; m < out.length; m++)
             names.push(out[m].path.split("/").pop())
         Logger.d("SourceCache", "playlist: " + names.join(", "))
     }
 
     function availableItems(paths) {
         var out = []
-        for (var i = 0; i < paths.length; i++) {
-            var path = paths[i]
+        for (let i = 0; i < paths.length; i++) {
+            const path = paths[i]
             if (_failedPaths.indexOf(path) === -1 && managed.available(path))
                 out.push({ kind: "file", path: path })
         }
@@ -183,8 +183,8 @@ Scope {
     function fallbackPlaylist() {
         var cached = []
         var last = ""
-        for (var i = 0; i < _inventory.length; i++) {
-            var clip = _inventory[i]
+        for (let i = 0; i < _inventory.length; i++) {
+            const clip = _inventory[i]
             if (clip.path === _lastPlayedPath)
                 last = clip.path
             if (clip.cached)
@@ -238,8 +238,8 @@ Scope {
             // matched on filename stems. Nonrecursive per FolderListModel.
             function collectFolder() {
                 var out = []
-                for (var i = 0; i < invModel.count; i++) {
-                    var p = invModel.get(i, "filePath")
+                for (let i = 0; i < invModel.count; i++) {
+                    const p = invModel.get(i, "filePath")
                     if (p && p.length > 0)
                         out.push({ path: p, matchText: root.stemOf(p) })
                 }
@@ -253,10 +253,10 @@ Scope {
             function collectRemote() {
                 var mp4 = ({})
                 var doneMarks = ({})
-                for (var i = 0; i < invModel.count; i++) {
-                    var name = invModel.get(i, "fileName")
-                    var p = invModel.get(i, "filePath")
-                    var size = invModel.get(i, "fileSize")
+                for (let i = 0; i < invModel.count; i++) {
+                    const name = invModel.get(i, "fileName")
+                    const p = invModel.get(i, "filePath")
+                    const size = invModel.get(i, "fileSize")
                     if (!name || !p)
                         continue
                     if (name.slice(-5) === ".done") {
@@ -268,15 +268,15 @@ Scope {
                 var entries = root._manifests[del.safeName]
                 var assets = entries ? entries.assets : null
                 var out = []
-                for (var fname in mp4) {
+                for (const fname in mp4) {
                     // doneMarks keys are the marker's stem ("aaa111.mp4"
                     // for "aaa111.mp4.done"); the clip name is the same.
                     if (!doneMarks[fname])
                         continue
-                    var stem = root.stemOf(fname)
-                    var matchText = ""
+                    const stem = root.stemOf(fname)
+                    let matchText = ""
                     if (assets) {
-                        for (var a = 0; a < assets.length; a++) {
+                        for (let a = 0; a < assets.length; a++) {
                             if (assets[a].id === stem) {
                                 matchText = (assets[a].accessibilityLabel || "") + " "
                                           + (assets[a].title || "") + " "
@@ -389,26 +389,26 @@ Scope {
             return managedInfo
         var base = path.split("/").pop()
         var id = base.replace(/\.[^.]+$/, "")
-        for (var i = 0; i < sources.length; i++) {
-            var src = sources[i]
+        for (let i = 0; i < sources.length; i++) {
+            const src = sources[i]
             if (src.type === "file") {
                 if (expandHome(src.source) !== path)
                     continue
                 return { id: id, sourceName: src.name }
             } else if (src.type === "folder") {
-                var dir = expandHome(src.source)
+                const dir = expandHome(src.source)
                 if (path !== dir && !path.startsWith(dir + "/"))
                     continue
                 return { id: id, sourceName: src.name }
             } else {
-                var prefix = cacheBase + "/" + src.safeName + "/videos/"
+                const prefix = cacheBase + "/" + src.safeName + "/videos/"
                 if (!path.startsWith(prefix))
                     continue
-                var entries = _manifests[src.safeName]
-                var info = { id: id, sourceName: src.name }
-                var assets = entries ? entries.assets : null
+                const entries = _manifests[src.safeName]
+                const info = { id: id, sourceName: src.name }
+                const assets = entries ? entries.assets : null
                 if (assets) {
-                    for (var a = 0; a < assets.length; a++) {
+                    for (let a = 0; a < assets.length; a++) {
                         if (assets[a].id === id) {
                             info.name = assets[a].accessibilityLabel || ""
                             info.secondaryName = assets[a].title || ""

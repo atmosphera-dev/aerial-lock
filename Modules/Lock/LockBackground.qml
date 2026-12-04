@@ -45,7 +45,7 @@ Item {
     readonly property color accentColor: sampler.accent
     readonly property string currentFilename: {
         var pl = videoPlayer.playlist
-        for (var i = 0; i < pl.length; i++) {
+        for (let i = 0; i < pl.length; i++) {
             if (pl[i] && pl[i].current && pl[i].filename)
                 return pl[i].filename
         }
@@ -96,8 +96,8 @@ Item {
             return
         var first = true
         activePath = items[0].path || ""
-        for (var i = 0; i < items.length; i++) {
-            var it = items[i]
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i]
             if (!it || !it.path || it.path.length === 0)
                 continue
             if (it.kind === "dir")
@@ -147,7 +147,7 @@ Item {
         // decides the next local candidate. Defer replacement out of mpv's event.
         onEndFile: function (reason) {
             if (reason === "error" && !root.stopped && !root.mediaFailed) {
-                var path = root.activePath
+                const path = root.activePath
                 Qt.callLater(function () {
                     if (!root.stopped && !root.mediaFailed)
                         root.playbackFailed(path)

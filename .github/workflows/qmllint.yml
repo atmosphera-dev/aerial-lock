@@ -35,9 +35,12 @@ jobs:
 
       - name: Run the shared checks offline
         timeout-minutes: 6
+        env:
+          QMLLINT_EXPECTED_VERSION: '6.12.1'
         run: |
           timeout 5m docker run --rm --pull=never --network=none \
             --memory=4g --memory-swap=4g --pids-limit=256 --cpus=2 \
+            --env QMLLINT_EXPECTED_VERSION \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" -w "$GITHUB_WORKSPACE" \
             aerial-lock-lint:ci bash .devcontainer/check.sh
 

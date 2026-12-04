@@ -27,7 +27,7 @@ ShellRoot {
             }
             secure = false
             var notifications = fixture.mode === "none" || fixture.mode === "late" ? 0 : fixture.mode === "twice" ? 2 : 1
-            for (var i = 0; i < notifications; i++) {
+            for (let i = 0; i < notifications; i++) {
                 secureStateChanged()
                 lockStateChanged()
             }

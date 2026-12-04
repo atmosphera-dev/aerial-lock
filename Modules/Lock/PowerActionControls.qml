@@ -16,7 +16,7 @@ FocusScope {
     readonly property var availableActions: context.power.enabled
             ? actions.filter(function(action) { return action.available }) : []
     readonly property var selected: {
-        for (var action of actions) {
+        for (const action of actions) {
             if (action.action === context.power.activeAction)
                 return action
         }

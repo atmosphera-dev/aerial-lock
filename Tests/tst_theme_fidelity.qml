@@ -51,8 +51,8 @@ Item {
 
         function test_failure_motion_data() {
             var rows = []
-            for (var i = 0; i < bundledThemes.length; i++) {
-                for (var narrow = 0; narrow < 2; narrow++)
+            for (let i = 0; i < bundledThemes.length; i++) {
+                for (let narrow = 0; narrow < 2; narrow++)
                     rows.push({tag: bundledThemes[i] + (narrow ? "-narrow" : "-wide"),
                                filename: bundledThemes[i], w: narrow ? 492 : 1280})
             }
@@ -74,7 +74,7 @@ Item {
             var rest = position()
             ctx.auth.isError = true
             var excursion = 0
-            for (var i = 0; i < 22; i++) {
+            for (let i = 0; i < 22; i++) {
                 wait(16)
                 excursion = Math.max(excursion, Math.abs(position() - rest))
             }
@@ -95,9 +95,9 @@ Item {
 
         function test_prompt_while_typing_data() {
             var rows = []
-            for (var i = 0; i < bundledThemes.length; i++) {
-                for (var error = 0; error < 2; error++) {
-                    for (var longMessage = 0; longMessage < 2; longMessage++)
+            for (let i = 0; i < bundledThemes.length; i++) {
+                for (let error = 0; error < 2; error++) {
+                    for (let longMessage = 0; longMessage < 2; longMessage++)
                         rows.push({tag: bundledThemes[i] + "-" + error + "-" + longMessage,
                                    filename: bundledThemes[i], error: !!error,
                                    message: longMessage
@@ -159,9 +159,9 @@ Item {
         function test_portrait_bounds_data() {
             var rows = []
             var sizes = [[492, 768], [600, 1024], [768, 1366]]
-            for (var i = 0; i < bundledThemes.length; i++) {
-                for (var j = 0; j < sizes.length; j++) {
-                    for (var longMessage = 0; longMessage < 2; longMessage++)
+            for (let i = 0; i < bundledThemes.length; i++) {
+                for (let j = 0; j < sizes.length; j++) {
+                    for (let longMessage = 0; longMessage < 2; longMessage++)
                         rows.push({tag: bundledThemes[i] + "-" + sizes[j].join("x") + "-" + longMessage,
                                    filename: bundledThemes[i], w: sizes[j][0], h: sizes[j][1],
                                    message: longMessage ? ("Verification challenge: enter the six-digit code from your security token, followed by the recovery suffix supplied by your administrator. Keep this instruction visible until the complete response has been entered. ").repeat(3) : ""})
@@ -231,8 +231,8 @@ Item {
         function findByName(item, name) {
             if (item.objectName === name)
                 return item
-            for (var i = 0; i < item.children.length; i++) {
-                var found = findByName(item.children[i], name)
+            for (let i = 0; i < item.children.length; i++) {
+                const found = findByName(item.children[i], name)
                 if (found)
                     return found
             }
@@ -279,7 +279,7 @@ Item {
 
         function test_unbacked_controls_absent(data) {
             load(data.filename)
-            for (var i = 0; i < data.controls.length; i++)
+            for (let i = 0; i < data.controls.length; i++)
                 absent(data.controls[i])
         }
 
@@ -354,8 +354,8 @@ Item {
             close(field.h, 52 * s, "material field height")
 
             var tileNames = ["powerTile", "rebootTile", "sleepTile"]
-            for (var i = 0; i < tileNames.length; i++) {
-                var tile = region(tileNames[i]).obj
+            for (let i = 0; i < tileNames.length; i++) {
+                const tile = region(tileNames[i]).obj
                 close(tile.width, (tileNames[i] === "sleepTile" ? 376 : 180) * s, tileNames[i] + ": material tile width")
                 close(tile.height, 76 * s, tileNames[i] + ": material tile height")
                 compare(tile.opacity, 1, tileNames[i] + ": working control is not dimmed")
@@ -403,10 +403,10 @@ Item {
                 new Date(2026, 0, 1, 0, 0)       // Thursday, Jan 1 — 00:00
             ]
             var baseline = null
-            for (var i = 0; i < variants.length; i++) {
+            for (let i = 0; i < variants.length; i++) {
                 ctx.clock.now = variants[i]
                 waitForRendering(theme)
-                var g = region("group")
+                const g = region("group")
                 if (baseline === null) {
                     baseline = g
                     continue
@@ -487,12 +487,12 @@ Item {
             var expectY = 800 / 2
             // The sharp and soft layers co-locate the label at the axis.
             var names = ["minuteScaleSharpLabel25", "minuteScaleSoftLabel25"]
-            for (var i = 0; i < names.length; i++) {
-                var label = region(names[i]).obj
+            for (let i = 0; i < names.length; i++) {
+                const label = region(names[i]).obj
                 compare(label.text, "25")
                 close(label.font.pixelSize, 22 * s, names[i] + ": minute label font size", 0.5)
                 verify(label.visible, names[i] + ": minute label visible")
-                var center = label.mapToItem(theme, label.width / 2, label.height / 2)
+                const center = label.mapToItem(theme, label.width / 2, label.height / 2)
                 verify(Math.abs(center.x - expectX) < 2, names[i] + ": on the reading axis (x)")
                 verify(Math.abs(center.y - expectY) < 2, names[i] + ": on the reading axis (y)")
             }
@@ -528,8 +528,8 @@ Item {
         }
 
         function collectCores(item, out) {
-            for (var i = 0; i < item.children.length; i++) {
-                var c = item.children[i]
+            for (let i = 0; i < item.children.length; i++) {
+                const c = item.children[i]
                 if (c && c.objectName === "authField")
                     out.push(c)
                 collectCores(c, out)

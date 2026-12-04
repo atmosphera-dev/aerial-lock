@@ -48,17 +48,17 @@ FocusScope {
     function inventory(item, result) {
         if (!item) return
         if (item.objectName && item.visible) {
-            var p = item.mapToItem(root, 0, 0)
-            var q = item.mapToItem(root, item.width, item.height)
-            var entry = {name: item.objectName, x: p.x, y: p.y,
-                         width: q.x - p.x, height: q.y - p.y, focused: item.activeFocus}
+            const p = item.mapToItem(root, 0, 0)
+            const q = item.mapToItem(root, item.width, item.height)
+            const entry = {name: item.objectName, x: p.x, y: p.y,
+                           width: q.x - p.x, height: q.y - p.y, focused: item.activeFocus}
             if (item.objectName === "powerMessage") {
                 entry.text = item.text
                 entry.format = item.textFormat
             }
             result.push(entry)
         }
-        for (var child of item.children) inventory(child, result)
+        for (const child of item.children) inventory(child, result)
     }
     Timer {
         interval: 100

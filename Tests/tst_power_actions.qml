@@ -72,8 +72,8 @@ Item {
         }
         function rows() {
             var result = []
-            for (var name of ["Windows7", "MaterialYou", "Enfield", "Clockwork"]) {
-                for (var width of [1280, 492]) result.push({tag: name + "-" + width, name: name, width: width})
+            for (const name of ["Windows7", "MaterialYou", "Enfield", "Clockwork"]) {
+                for (const width of [1280, 492]) result.push({tag: name + "-" + width, name: name, width: width})
             }
             return result
         }
@@ -98,8 +98,8 @@ Item {
         }
         function rebootName(name) { return name === "MaterialYou" ? "rebootTile" : name === "Clockwork" ? "rebootAction" : "restartAction" }
         function noNormalControls(name) {
-            for (var control of powerNames(name)) {
-                var object = findChild(root.theme, control)
+            for (const control of powerNames(name)) {
+                const object = findChild(root.theme, control)
                 verify(object === null || !object.visible, control + " must not remain during active state")
             }
         }
@@ -124,7 +124,7 @@ Item {
             compare(root.context.auth.input.text, "a", "confirmation never consumes the response")
             inside(item("powerCancel")); inside(item("powerConfirm")); inside(item("powerMessage"))
             if (data.name === "Windows7" || data.name === "Enfield") {
-                var area = item("powerRow")
+                const area = item("powerRow")
                 if (!area.stacked)
                     tryCompare(item("powerMessage"), "lineCount", 1, 1000, "a fitting question stays on one line")
             }
@@ -161,7 +161,7 @@ Item {
             var dismiss = item("powerDismiss")
             mouseClick(dismiss, dismiss.width / 2, dismiss.height / 2)
             compare(root.dismissals, 1)
-            for (var name of powerNames(data.name)) verify(item(name).visible)
+            for (const name of powerNames(data.name)) verify(item(name).visible)
         }
         function test_hide_unavailable_data() { return rows() }
         function test_hide_unavailable(data) {
@@ -171,8 +171,8 @@ Item {
             verify(reboot === null || !reboot.visible)
             root.context.power.enabled = false
             wait(0)
-            for (var name of powerNames(data.name)) {
-                var control = findChild(root.theme, name)
+            for (const name of powerNames(data.name)) {
+                const control = findChild(root.theme, name)
                 verify(control === null || !control.visible)
             }
             compare(root.requests.length, 0)

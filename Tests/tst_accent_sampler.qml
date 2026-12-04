@@ -364,7 +364,7 @@ TestCase {
         tryVerify(function () { return fixture.fakePlayer.calls.length === 3 }, 2500)
         var paths = {}
         var urls = {}
-        for (var i = 0; i < fixture.fakePlayer.calls.length; i++) {
+        for (let i = 0; i < fixture.fakePlayer.calls.length; i++) {
             paths[fixture.fakePlayer.calls[i].path] = true
             urls[fixture.fakePlayer.calls[i].url] = true
         }

@@ -22,8 +22,8 @@ Scope {
             if (!content.resolved) return
             fixture.reported = true
             var result = { playlist: content.playlist, metadata: [] }
-            for (var i = 0; i < content.playlist.length; i++) {
-                var path = content.playlist[i].path
+            for (let i = 0; i < content.playlist.length; i++) {
+                const path = content.playlist[i].path
                 result.metadata.push(content.lookup(path))
                 content.reportPlayback(path)
             }

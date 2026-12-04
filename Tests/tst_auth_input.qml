@@ -564,7 +564,7 @@ Item {
         function acceptedIs(list) {
             if (accepted.length !== list.length)
                 return false
-            for (var i = 0; i < list.length; i++)
+            for (let i = 0; i < list.length; i++)
                 if (accepted[i] !== list[i])
                     return false
             return true
@@ -573,7 +573,7 @@ Item {
         function mkfield(props, comp) {
             var base = { "context": ctx }
             if (props)
-                for (var k in props)
+                for (const k in props)
                     base[k] = props[k]
             return createTemporaryObject(comp || fieldComponent, fields, base)
         }

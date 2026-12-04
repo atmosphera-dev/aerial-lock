@@ -310,7 +310,7 @@ Item {
                 internal.topics = root.readTopics(item)
                 // Read the component's public nomination, never its children.
                 // A missing/invalid contract keeps the trusted fallback.
-                var writer = root.readWriter(item)
+                const writer = root.readWriter(item)
                 if (typeof writer !== "number" || writer < 0) {
                     root.failSelected("theme has no authWriterToken")
                     return

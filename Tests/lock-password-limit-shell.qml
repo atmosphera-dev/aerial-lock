@@ -69,7 +69,7 @@ ShellRoot {
             fixture.editor.focusField()
             var input = fixture.lock.context.auth.input
             var prompt = fixture.lock.context.auth.status
-            for (var i = 0; i < 4; i++)
+            for (let i = 0; i < 4; i++)
                 fixture.check(keys.keyClick(Qt.Key_A, Qt.NoModifier, 0), "native key delivered")
             fixture.check(input.text === "aaaa", "exact fit retained")
             fixture.check(fixture.lock.context.auth.status === prompt, "exact fit has no hint")

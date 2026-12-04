@@ -23,6 +23,10 @@ def descriptors(source, build):
             # These descriptors are intentionally tooling-only, not a plugin.
             if any(word in words for word in ("plugin", "classname", "linktarget", "prefer")):
                 continue
+            # Qt 6.12.1 (QTBUG-147814) emits the module version explicitly.
+            # These three projections already declare every versioned type.
+            if words == ["export", "1.0"]:
+                continue
             if words and words[-1].endswith(".qml"):
                 original = source / "third_party/interactive/src" / directory / words[-1]
                 assert original.is_file(), original
