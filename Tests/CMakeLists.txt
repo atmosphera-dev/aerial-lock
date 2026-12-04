@@ -306,7 +306,7 @@ add_dependencies(companion-transfer-probe companion-cache-moc)
 target_include_directories(companion-transfer-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${AERIAL_LOCK_SOURCE}")
 target_compile_definitions(companion-transfer-probe PRIVATE AERIAL_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
 target_link_libraries(companion-transfer-probe PRIVATE Qt6::Core Qt6::DBus Qt6::Network Qt6::Test PkgConfig::ARCHIVE)
-target_link_options(companion-transfer-probe PRIVATE "-Wl,--wrap=fdopendir")
+target_link_options(companion-transfer-probe PRIVATE "-Wl,--wrap=fdopendir" "-Wl,--wrap=fstatvfs")
 # Discover every Qt slot, but give it one suite owner. Running the unfiltered
 # probe here would repeat the policy/control matrix before those suites run.
 foreach(suite IN ITEMS transfer policy control)

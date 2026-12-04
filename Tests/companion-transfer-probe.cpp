@@ -30,6 +30,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 using namespace Aerial;
@@ -42,6 +43,19 @@ extern "C" DIR *__wrap_fdopendir(int fd)
 {
     ++enumerations;
     return __real_fdopendir(fd);
+}
+
+static QString diskFixtureRoot;
+static quint64 diskFixtureBytes;
+extern "C" int __real_fstatvfs(int fd, struct statvfs *stats);
+extern "C" int __wrap_fstatvfs(int fd, struct statvfs *stats)
+{
+    const auto rc = __real_fstatvfs(fd, stats);
+    if (!rc && !diskFixtureRoot.isEmpty() && QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == diskFixtureRoot) {
+        stats->f_frsize = 1;
+        stats->f_bavail = diskFixtureBytes;
+    }
+    return rc;
 }
 
 static quint64 fixtureBytes(const QString &path)
@@ -2661,6 +2675,35 @@ private slots:
         QCOMPARE(std::count_if(server.requests.cbegin() + requests, server.requests.cend(), [](const QByteArray &request) {
             return request.startsWith("GET /one.mp4 ");
         }), 1);
+    }
+
+    void overCapPruneWakesWhenOnlyFreeSpaceChanges()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "two"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&] { return now; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [&] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); const auto seed = queue.acquire(); QTRY_VERIFY(ended(queue, seed));
+        QCOMPARE(cache.entries().size(), 2);
+        const auto cap = cache.usage().bytes - media.size() / 2;
+        const auto before = cache.entries();
+        diskFixtureRoot = paths.cache; diskFixtureBytes = 4096;
+        const auto clearDiskFixture = qScopeGuard([] { diskFixtureRoot.clear(); });
+        QCOMPARE(cache.diskAvailable(), quint64(4096));
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", qint64(cap)}, {"minFreeBytes", 4096}}},
+            {"acquisition", QJsonObject{{"automatic", QJsonObject{{"enabled", true}}}}}}).ok());
+        QTRY_COMPARE(queue.deferReason(), "OverCap");
+        QCOMPARE(cache.entries(), before);
+        const auto jobsBefore = jobs.size(), requests = server.requests.size();
+        queue.evaluate(); queue.ensure(); QCOMPARE(jobs.size(), jobsBefore); QCOMPARE(server.requests.size(), requests);
+        diskFixtureBytes = 1000000;
+        queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 1);
+        QVERIFY(cache.usage().bytes <= cap);
     }
 
     void queueCapacityReaderWake()

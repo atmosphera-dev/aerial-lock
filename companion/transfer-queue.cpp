@@ -160,6 +160,11 @@ void TransferQueue::admitAutomatic()
     submit("automatic", {});
 }
 
+QJsonObject TransferQueue::reclaim(EvictionBlock &block, const QSet<QString> &protectedKeys, quint64 needed)
+{
+    return cache.prune(false, protectedKeys, needed, &block);
+}
+
 qint64 TransferQueue::rotationDeadline() const
 {
     const auto days = config.document().effective.value("cache").toObject().value("rotationDays").toInteger();
@@ -368,10 +373,11 @@ void TransferQueue::evaluate()
     if (!observation && active.isEmpty()) checkManifestSpace(usage, maximum);
     if (!flushObservationCheck()) return;
     if (!transfer && !observation && usage.bytes > maximum && !capacityUnchanged()) {
-        const auto maintenance = cache.prune(false, {}, usage.bytes - maximum);
+        EvictionBlock block;
+        const auto maintenance = reclaim(block, {}, usage.bytes - maximum);
         if (maintenance.value("removedBytes").toInteger() > 0) emit contentChanged();
         if (maintenance.contains("error")) { publishState("error", maintenance.value("error").toString()); return; }
-        if (cache.usage().bytes > maximum) rememberCapacity("OverCap", maintenance.value("protected").toBool());
+        if (cache.usage().bytes > maximum) rememberCapacity("OverCap", maintenance.value("protected").toBool(), block.diskNeeded);
     }
     admitAutomatic(); schedule();
 }
@@ -721,13 +727,16 @@ void TransferQueue::nextTransfer()
             if (configured.contains(entry.value("sourceId").toString())) useful.insert(entry.value("key").toString());
         }
         if (useful.size() < cache.entries().size()) {
-            const auto reclaimed = cache.prune(false, useful);
+            EvictionBlock block;
+            const auto reclaimed = reclaim(block, useful);
             if (reclaimed.contains("error")) { finish("StorageError"); return; }
             reader = reclaimed.value("protected").toBool();
             if (reclaimed.value("removedBytes").toInteger() > 0) {
                 emit contentChanged(); assessment = {};
                 candidate = std::find_if(plan.candidates.begin(), plan.candidates.end(), [&](const Representation &rep) { return fits(rep); });
             }
+            if (block.diskNeeded && (!assessment.diskNeeded || block.diskNeeded < assessment.diskNeeded))
+                assessment.diskNeeded = block.diskNeeded;
         }
     }
     QString victim = pendingRotation.value("victim").toString();
