@@ -182,7 +182,7 @@ add_test(NAME settings-appearance COMMAND ${settings_test_wrapper} "$<TARGET_FIL
 add_dependencies(settings-model-probe settings-client-probe)
 add_test(NAME settings-pages COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-pages-probe>")
 add_test(NAME settings-portals COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-desktop-probe>"
-    portals missingPortal cancelledPortalClosesLateAlternateHandleOnce sourceSaveWaitsForTheChooser portalFeedbackSurvivesPanelChanges connectionRetryWithoutSystemd failedOpenDoesNotNotifyWindowClosed fallbackImageChooser savedDesktopWallpaper)
+    portals missingPortal cancelledPortalClosesLateAlternateHandleOnce sourceSaveWaitsForTheChooser portalFeedbackSurvivesPanelChanges connectionRetryWithoutSystemd failedOpenDoesNotNotifyWindowClosed fallbackImageChooser imageChooserAfterLocalWallpaperEdit savedDesktopWallpaper)
 add_test(NAME settings-systemd COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-desktop-probe>"
     systemd enablingRunningIdleDoesNotConfirmSettings missingManager disablingDoesNotRequireRuntimeProperties
     disablingCannotBeConfirmedByFailedFileRead enableStartRequiresPersistentEnablement delayedIdleSampleDoesNotConfirmSettings

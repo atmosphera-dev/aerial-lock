@@ -227,6 +227,25 @@ private slots:
         QTRY_VERIFY(fixture.control("fallbackBackground").value("error").toString().contains("Changed elsewhere"));
         QCOMPARE(selected().value("imagePath").toString(), path);
     }
+    void imageChooserAfterLocalWallpaperEdit()
+    {
+        PeerProcess peer; QVERIFY(peer.ready());
+        Test::Fixture fixture; QVERIFY(fixture.start());
+        const auto control = [&] { return fixture.control("fallbackBackground"); };
+        const auto selected = [&] { return fixture.service->snapshot().user.value("fallbackBackground").toObject(); };
+        const auto path = fixture.root.filePath("chosen.png");
+        peer.configure({{"mode", "late"}, {"uri", QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)}});
+
+        fixture.controller->chooseFallbackBackground("desktop");
+        QVERIFY(control().value("pending").toBool());
+        fixture.controller->chooseFallbackBackground("image");
+        QTRY_COMPARE(peer.calls().count("FileChooser.OpenFile"), 1);
+        QTRY_COMPARE(selected().value("mode").toString(), QString("desktop"));
+        QTRY_VERIFY(!control().value("pending").toBool());
+        peer.call("Late");
+        QTRY_COMPARE(selected(), (QJsonObject{{"mode", "image"}, {"imagePath", path}}));
+        QVERIFY(control().value("error").toString().isEmpty());
+    }
     void savedDesktopWallpaper()
     {
         Test::Fixture fixture; QVERIFY(fixture.start());
@@ -249,15 +268,17 @@ private slots:
         fixture.cli({"config", "set", "fallbackBackground.mode", "\"desktop\""});
         QTRY_COMPARE(fixture.control("fallbackBackground").value("selected").toInt(), 1);
         fixture.controller = std::make_unique<SettingsController>(*fixture.service);
-        const auto description = [&] { return fixture.control("fallbackBackground").value("description").toString(); };
-        QTRY_VERIFY(description().isEmpty());
+        const auto control = [&] { return fixture.control("fallbackBackground"); };
+        QTRY_VERIFY(control().value("wallpaperAvailable").toBool());
+        QVERIFY(control().value("description").toString().isEmpty());
 
         fixture.cli({"config", "set", "fallbackBackground.mode", "\"solid\""});
         QTRY_COMPARE(fixture.control("fallbackBackground").value("selected").toInt(), 0);
         QVERIFY(QFile::remove(path));
         fixture.cli({"config", "set", "fallbackBackground.mode", "\"desktop\""});
         QTRY_COMPARE(fixture.control("fallbackBackground").value("selected").toInt(), 1);
-        QTRY_VERIFY(description().contains("No supported wallpaper found"));
+        QTRY_VERIFY(control().value("description").toString().contains("No supported wallpaper found"));
+        QVERIFY(!control().value("wallpaperAvailable").toBool());
     }
     void portalFeedbackSurvivesPanelChanges()
     {

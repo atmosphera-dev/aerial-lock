@@ -94,6 +94,7 @@ private:
     void imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error);
     void editReplied(quint64 id, const QVariant &result, const QString &error);
     void settleEdit();
+    void advanceEditBaselines(const Edit &edit, const EditBase &fresh);
     void sampled();
     void observeWallpaperMode();
     void dispatchEdit();

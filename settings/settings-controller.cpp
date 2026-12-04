@@ -124,9 +124,7 @@ void SettingsController::settleEdit()
     const auto confirmed = !activeEdit->revision.isEmpty() && service.snapshot().revision == activeEdit->revision;
     activeEdit.reset();
     if (confirmed || fresh.user == QJsonValue::fromVariant(edit.value)) {
-        // A newer edit of this key may have been queued behind our write.
-        // Advance its baseline only past the intent we just confirmed.
-        if (queued.contains(edit.key)) queued[edit.key].base = fresh;
+        advanceEditBaselines(edit, fresh);
         errors.remove(edit.key);
         unresolved.remove(edit.key);
     } else {
@@ -134,6 +132,14 @@ void SettingsController::settleEdit()
         unresolved[edit.key] = queued.contains(edit.key) ? queued.take(edit.key).value : edit.value;
         editOrder.removeOne(edit.key);
     }
+}
+void SettingsController::advanceEditBaselines(const Edit &edit, const EditBase &fresh)
+{
+    // A newer intent for this key may have started while our write was pending.
+    // Only confirmed local writes advance its baseline, never an external edit.
+    if (queued.contains(edit.key)) queued[edit.key].base = fresh;
+    if (edit.key == "fallbackBackground" && imageRequest && !(imageRequestBase != edit.base))
+        imageRequestBase = fresh;
 }
 QVariantMap SettingsController::controls() const
 {
@@ -200,7 +206,10 @@ QVariantMap SettingsController::fallbackBackgroundControl(const QVariantMap &des
         QVariantMap{{"label", "Image..."}, {"token", "image"}}
     };
     result["selected"] = image ? 2 : desktop ? 1 : 0;
-    result["description"] = desktop && !wallpaper.available() && !wallpaper.pending()
+    const bool wallpaperSettled = desktop && !wallpaper.pending();
+    const bool wallpaperAvailable = wallpaperSettled && wallpaper.available();
+    result["wallpaperAvailable"] = wallpaperAvailable;
+    result["description"] = wallpaperSettled && !wallpaperAvailable
         ? QString("No supported wallpaper found. Uses the background color.")
         : image && !path.isEmpty() ? QFileInfo(path).fileName() : QString();
     return result;
