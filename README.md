@@ -1,8 +1,8 @@
 # aerial-lock
 
 Wayland session-lock client: PAM authentication over a looping video
-background (local files or Apple/community packs) with a solid colour
-until the first frame, layered JSON config and i18n. Planned future work
+background (local files or Apple/community packs) with a solid color or
+optional still image until video is ready, layered JSON config and i18n. Planned future work
 is listed under [Roadmap](#roadmap).
 
 Targets `ext-session-lock-v1`. Tested on Niri and Hyprland — see
@@ -27,9 +27,8 @@ Arch) for the frosted-clock effect and avatar masking, Qt6 Core/Gui/DBus
 (`xkeyboard-config`). The guarded runner also requires Bash;
 the optional signal-unlock examples below use `pkill` (`procps-ng` on Arch).
 With an empty
-`sources` list the player is never started and the screen stays
-`backgroundColor`; with sources it shows `backgroundColor` until the first
-frame decodes. The headless `aerial` content service also requires
+`sources` list the player is never started and the screen stays on the
+configured fallback. The headless `aerial` content service also requires
 Qt6 Network, a session D-Bus provider, `libarchive` and FFmpeg libraries.
 `aerialctl` and the compatible `aerial-lock-fetch` command use that service;
 they do not require curl, Python or tar. Python remains test tooling.
@@ -396,6 +395,19 @@ live at `$XDG_CONFIG_HOME/aerial-lock/config.json` (normally `~/.config/...`).
 The companion alone writes application settings, through revisioned CLI/D-Bus
 transactions; the locker and idle daemon only read them.
 See [`docs/config.reference.md`](docs/config.reference.md) for available options.
+
+In **Lock screen > Appearance**, **When no video is ready** defaults to
+**Solid color**. Choose **Desktop wallpaper** to use Atmosphera's saved
+image for each connected display, or **Image...** to choose one local image
+for every display. Aerial never captures the desktop. If the image cannot
+be shown or no supported wallpaper is found, Aerial uses **Background color**.
+The fallback can show while video loads; a playable video always takes priority.
+
+```sh
+aerialctl config set fallbackBackground.mode '"desktop"'
+aerialctl config set fallbackBackground '{"mode":"image","imagePath":"/home/me/Pictures/Lock.png"}'
+aerialctl config set fallbackBackground.mode '"solid"'
+```
 
 If you use Space to wake the display, enable **Ignore leading spaces** under
 **Lock screen > Password** in Aerial, or run `aerialctl config set ignoreLeadingSpaces true`.

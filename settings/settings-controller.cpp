@@ -3,7 +3,9 @@
 #include <QJsonDocument>
 #include <QColor>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QQmlEngine>
+#include <QScreen>
 
 namespace Aerial::Settings {
 namespace {
@@ -42,6 +44,10 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
         return enqueueEdit("sources", array.toVariantList(), std::move(base));
     });
     connect(&systemdController, &SystemdController::changed, this, &SettingsController::changed);
+    connect(&portalClient, &PortalClient::finished, this, &SettingsController::imageChosen);
+    connect(&wallpaper, &StillImageResolver::changed, this, &SettingsController::changed);
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, &SettingsController::refreshWallpaper);
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, &SettingsController::refreshWallpaper);
     connect(&portalClient, &PortalClient::finished, this, [this](quint64 id, const QString &, bool, const QString &error) {
         const auto target = aboutRequests.key(id);
         if (target.isEmpty()) return;
@@ -137,12 +143,14 @@ QVariantMap SettingsController::controls() const
         "acquisition.automatic.connectionTypes.cellular", "acquisition.automatic.connectionTypes.bluetooth", "acquisition.automatic.connectionTypes.vpn",
         "acquisition.automatic.connectionTypes.other", "acquisition.automatic.connectionTypes.unknown", "acquisition.automatic.power.ac",
         "acquisition.automatic.power.battery", "acquisition.automatic.power.unknown", "cache.maxBytes", "cache.rotationDays",
-        "theme", "backgroundColor", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock"};
+        "theme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock"};
     for (const auto &key : keys) {
         const auto path = settingPath(key);
         const auto edit = projectEdit(key);
         const auto value = edit.value("value");
-        const bool inherited = key != "automatic" && (leaf(snapshot.user, key).isUndefined() || leaf(snapshot.user, key) != leaf(snapshot.effective, key));
+        const auto inheritedPath = key == "fallbackBackground" ? key + ".mode" : key;
+        const auto userValue = leaf(snapshot.user, inheritedPath);
+        const bool inherited = key != "automatic" && (userValue.isUndefined() || userValue != leaf(snapshot.effective, inheritedPath));
         QVariantList choices;
         if (key == "acquisition.checkIntervalSeconds") choices = {choice("Every hour", 3600), choice("Every 6 hours", 21600), choice("Every day", 86400)};
         if (key == "acquisition.automatic.allowedResolutions") choices = {choice("Up to 1080p", QVariantList{1080}), choice("Allow 4K", QVariantList{1080, 2160})};
@@ -161,7 +169,8 @@ QVariantMap SettingsController::controls() const
         for (const auto &entry : snapshot.properties.value("SettingsDiagnostics").toList()) {
             const auto diagnostic = entry.toMap();
             const auto invalid = diagnostic.value("settingPath").toString();
-            if (problem.isEmpty() && !invalid.isEmpty() && (path == invalid || path.startsWith(invalid + '.')))
+            if (problem.isEmpty() && !invalid.isEmpty() && (path == invalid || path.startsWith(invalid + '.')
+                    || (key == "fallbackBackground" && invalid.startsWith(path + '.'))))
                 problem = "Using the service default: invalid setting at " + invalid + ".";
         }
         QVariantMap descriptor{{"value", value}, {"on", on}, {"inherited", inherited}, {"pending", edit.value("pending")},
@@ -171,9 +180,70 @@ QVariantMap SettingsController::controls() const
             descriptor["color"] = color.isValid() ? color : QColor(Qt::black);
             if (service.ready() && !color.isValid()) descriptor["error"] = "The configured color is invalid. Choose a valid color; the file is left unchanged until you save.";
         }
+        if (key == "fallbackBackground") descriptor = fallbackBackgroundControl(descriptor);
         result[key] = descriptor;
     }
     return result;
+}
+QVariantMap SettingsController::fallbackBackgroundControl(const QVariantMap &descriptor) const
+{
+    auto result = descriptor;
+    const auto value = descriptor.value("value").toMap();
+    const auto mode = value.value("mode").toString();
+    const auto path = value.value("imagePath").toString();
+    const bool image = mode == "image";
+    const bool desktop = mode == "desktop";
+    result["choices"] = QVariantList{
+        QVariantMap{{"label", "Solid color"}, {"token", "solid"}},
+        QVariantMap{{"label", "Desktop wallpaper"}, {"token", "desktop"}},
+        QVariantMap{{"label", "Image..."}, {"token", "image"}}
+    };
+    result["selected"] = image ? 2 : desktop ? 1 : 0;
+    result["description"] = desktop && !wallpaper.available() && !wallpaper.pending()
+        ? QString("No supported wallpaper found. Uses the background color.")
+        : image && !path.isEmpty() ? QFileInfo(path).fileName() : QString();
+    return result;
+}
+
+void SettingsController::refreshWallpaper()
+{
+    QStringList names;
+    for (const auto *screen : QGuiApplication::screens()) names.append(screen->name());
+    wallpaper.refresh("desktop", {}, names);
+}
+
+void SettingsController::chooseFallbackBackground(const QString &mode)
+{
+    if (panel() != "settings" || (mode != "solid" && mode != "desktop" && mode != "image")) return;
+    if (imageRequest) {
+        if (mode == "image") return;
+        portalClient.cancel(imageRequest);
+    }
+    const auto base = editBase("fallbackBackground");
+    if (mode == "image") {
+        errors.remove("fallbackBackground");
+        imageRequestBase = base;
+        imageRequest = portalClient.chooseImage();
+        emit changed();
+        return;
+    }
+    if (mode == "desktop") refreshWallpaper();
+    auto value = projectEdit("fallbackBackground").value("value").toMap();
+    value["mode"] = mode;
+    enqueueEdit("fallbackBackground", value, base);
+}
+
+void SettingsController::imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error)
+{
+    if (id != imageRequest) return;
+    imageRequest = 0;
+    if (cancelled) return;
+    if (!error.isEmpty()) {
+        errors["fallbackBackground"] = error;
+        emit changed();
+        return;
+    }
+    enqueueEdit("fallbackBackground", QVariantMap{{"mode", "image"}, {"imagePath", path}}, imageRequestBase);
 }
 QString SettingsController::panel() const
 {

@@ -63,6 +63,10 @@ quint64 PortalClient::choose(bool directory)
 {
     return dispatch("org.freedesktop.portal.FileChooser", "OpenFile", {QString(), directory ? "Choose a video folder" : "Choose a video file", directory}, true);
 }
+quint64 PortalClient::chooseImage()
+{
+    return dispatch("org.freedesktop.portal.FileChooser", "OpenFile", {QString(), "Choose a lock screen image", false}, true);
+}
 quint64 PortalClient::openFolder(const QString &path)
 {
     if (!QDir::isAbsolutePath(path)) { problem = "The service did not provide an absolute folder path."; emit changed(); return 0; }

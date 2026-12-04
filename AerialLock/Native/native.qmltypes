@@ -2,6 +2,19 @@ import QtQuick.tooling 1.2
 
 Module {
     Component {
+        name: "Aerial::StillImageResolver"
+        prototype: "QObject"
+        exports: ["AerialLock.Native/StillImageResolver 1.0"]
+        Property { name: "sources"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Signal { name: "changed" }
+        Method {
+            name: "refresh"
+            Parameter { name: "mode"; type: "QString" }
+            Parameter { name: "imagePath"; type: "QString" }
+            Parameter { name: "connectors"; type: "QStringList" }
+        }
+    }
+    Component {
         name: "CompanionContentClient"
         prototype: "QObject"
         exports: ["AerialLock.Native/CompanionClient 1.0"]

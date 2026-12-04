@@ -13,6 +13,7 @@ public:
     ~PortalClient() override;
     QString error() const { return problem; }
     quint64 choose(bool directory);
+    quint64 chooseImage();
     Q_INVOKABLE quint64 openFolder(const QString &path);
     Q_INVOKABLE quint64 openLink(const QString &url);
     void cancel(quint64 id);

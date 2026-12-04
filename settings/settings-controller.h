@@ -1,5 +1,6 @@
 #pragma once
 #include "common/client/service-connection.h"
+#include "common/still-image-resolver.h"
 #include "cache-controller.h"
 #include "portal-client.h"
 #include "sources-controller.h"
@@ -63,6 +64,8 @@ public:
     Q_INVOKABLE void showTray(bool on) { emit trayChangeRequested(on); }
     Q_INVOKABLE void setColor(const QString &color);
     Q_INVOKABLE QString canonicalColor(const QString &color) const;
+    Q_INVOKABLE void chooseFallbackBackground(const QString &mode);
+    Q_INVOKABLE void refreshWallpaper();
     Q_INVOKABLE void openSettingsFolder();
     Q_INVOKABLE void openCacheFolder();
     Q_INVOKABLE void openAboutTarget(const QString &target);
@@ -87,6 +90,8 @@ private:
     bool overlaps(const Edit &edit) const;
     QString enqueueEdit(const QString &key, const QVariant &value, EditBase base);
     QVariantMap projectEdit(const QString &key) const;
+    QVariantMap fallbackBackgroundControl(const QVariantMap &descriptor) const;
+    void imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error);
     void editReplied(quint64 id, const QVariant &result, const QString &error);
     void settleEdit();
     void sampled();
@@ -99,6 +104,9 @@ private:
     ThemeCatalog themeCatalog;
     SystemdController systemdController;
     NoticesModel noticesModel;
+    StillImageResolver wallpaper;
+    quint64 imageRequest = 0;
+    EditBase imageRequestBase;
     QMap<QString, QString> errors;
     QMap<QString, Edit> queued;
     QMap<QString, QVariant> unresolved;

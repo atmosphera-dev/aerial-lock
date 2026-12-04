@@ -15,8 +15,10 @@ Item {
     property var items: []
     property bool stopped: false
     // Native media failure (core or renderer) is final for this background:
-    // the surface keeps its solid colour and authentication is unaffected.
+    // the surface keeps its fallback background; authentication is unaffected.
     property bool mediaFailed: false
+    property bool presented: false
+    property bool framePending: false
     // Injected by Lock: the locker's private runtime directory for frame
     // grabs, and whether this background's accent is the consumed one.
     property string frameDirectory: ""
@@ -74,12 +76,12 @@ Item {
     }
 
     // Media failure is final for this background, i.e. for this lock: the
-    // surface keeps its solid colour until unlock and the next lock tries
+    // surface keeps its fallback until unlock and the next lock tries
     // again. The player reports the failure itself (errorOccurred →
     // loadFailed), so this only retires the scenery. Playback is stopped too:
     // mpvqml keeps the core and the playback intent across a render failure,
     // so the hidden player would otherwise keep decoding, and a later
-    // renderer recovery could resume video behind the solid colour.
+    // renderer recovery could resume video behind the fallback.
     function mediaFailure() {
         if (mediaFailed)
             return
@@ -92,6 +94,7 @@ Item {
     // Component.onCompleted, so loading hangs off the property change,
     // not construction.
     function applySource() {
+        resetPresentation()
         if (stopped || mediaFailed || items.length === 0)
             return
         var first = true
@@ -109,6 +112,33 @@ Item {
     }
 
     onItemsChanged: applySource()
+
+    function resetPresentation() {
+        presented = false
+        framePending = false
+    }
+
+    function observeFrameProgress() {
+        if (presented || !videoPlayer.rendererReady || !videoPlayer.hasVideo || videoPlayer.position <= 0)
+            return
+        framePending = true
+        // Request a swap even on compositors that coalesce the last update.
+        const window = root.Window.window
+        if (window)
+            window.update()
+    }
+
+    function observeSwap() {
+        if (framePending && !stopped && !mediaFailed && videoPlayer.rendererReady && videoPlayer.hasVideo) {
+            framePending = false
+            presented = true
+        }
+    }
+
+    Connections {
+        target: root.Window.window
+        function onFrameSwapped() { root.observeSwap() }
+    }
 
     AccentSampler {
         id: sampler
@@ -142,11 +172,15 @@ Item {
         onErrorOccurred: function (code, message) {
             root.loadFailed(message)
         }
+        onPositionChanged: root.observeFrameProgress()
+        onHasVideoChanged: if (!hasVideo) root.resetPresentation()
+        onRendererReadyChanged: if (!rendererReady) root.resetPresentation()
         // endFile distinguishes unusable content from core/render failures and
         // ordinary EOF/stop. The selection owner, not this scenery component,
         // decides the next local candidate. Defer replacement out of mpv's event.
         onEndFile: function (reason) {
             if (reason === "error" && !root.stopped && !root.mediaFailed) {
+                root.resetPresentation()
                 const path = root.activePath
                 Qt.callLater(function () {
                     if (!root.stopped && !root.mediaFailed)

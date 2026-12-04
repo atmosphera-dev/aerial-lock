@@ -145,6 +145,24 @@ TestCase {
         clickDialogButton(dialog, T.Dialog.Cancel);
         tryVerify(() => !Harness.cache.cleanup.visible);
     }
+    function test_fallbackBackground() {
+        currentPage = "lock";
+        const key = "fallbackBackground";
+        const combo = findChild(lock, key);
+        compare(combo.displayText, "Solid color");
+        use(lock, combo, 1);
+        tryCompare(combo, "displayText", "Desktop wallpaper");
+        tryVerify(() => !Harness.controls[key].pending);
+        compare(Harness.saved(key).mode, "desktop");
+        tryCompare(findChild(lock, "fallbackBackgroundRow"), "description", "No supported wallpaper found. Uses the background color.");
+        Harness.externalEdit("fallbackBackground.mode", '"image"');
+        Harness.externalEdit("fallbackBackground.imagePath", '"/var/empty/still.png"');
+        tryCompare(combo, "displayText", "Image...");
+        tryCompare(findChild(lock, "fallbackBackgroundRow"), "description", "still.png");
+        use(lock, combo, 0);
+        tryVerify(() => !Harness.controls[key].pending);
+        compare(Harness.saved(key).mode, "solid");
+    }
     function test_themeAndCustomColor() {
         currentPage = "lock";
         edit("theme", "Enfield.qml"); edit("backgroundColor", "#000000");

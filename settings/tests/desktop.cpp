@@ -198,6 +198,33 @@ private slots:
         QVERIFY(!window.hasWindow());
         QCOMPARE(closed.size(), 0);
     }
+    void fallbackImageChooser()
+    {
+        PeerProcess peer; QVERIFY(peer.ready());
+        Test::Fixture fixture; QVERIFY(fixture.start());
+        const auto selected = [&] { return fixture.service->snapshot().user.value("fallbackBackground").toObject(); };
+        QSignalSpy finished(fixture.controller->portal(), &PortalClient::finished);
+        peer.configure({{"mode", "cancel"}});
+        fixture.controller->chooseFallbackBackground("image");
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(selected().isEmpty());
+
+        const auto path = fixture.root.filePath("photo #%.png");
+        peer.configure({{"uri", QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)}});
+        fixture.controller->chooseFallbackBackground("image");
+        QTRY_COMPARE(selected(), (QJsonObject{{"mode", "image"}, {"imagePath", path}}));
+        QCOMPARE(peer.calls().count("FileChooser.OpenFile"), 2);
+        QVERIFY(peer.calls().contains("file"));
+
+        peer.configure({{"mode", "late"}, {"uri", "file:///one.png"}});
+        fixture.controller->chooseFallbackBackground("image");
+        QTRY_COMPARE(peer.calls().count("FileChooser.OpenFile"), 3);
+        fixture.cli({"config", "set", "fallbackBackground.mode", "\"desktop\""});
+        QTRY_COMPARE(selected().value("mode").toString(), QString("desktop"));
+        peer.call("Late");
+        QTRY_VERIFY(fixture.control("fallbackBackground").value("error").toString().contains("Changed elsewhere"));
+        QCOMPARE(selected().value("imagePath").toString(), path);
+    }
     void portalFeedbackSurvivesPanelChanges()
     {
         PeerProcess peer; QVERIFY(peer.ready());

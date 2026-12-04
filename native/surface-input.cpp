@@ -5,6 +5,7 @@
 #include "auth-context.h"
 #include "power-actions.h"
 #include "local-config.h"
+#include "../common/still-image-resolver.h"
 #include "local-content.h"
 #include "companion-client.h"
 #include <QGenericPlugin>
@@ -43,6 +44,7 @@ public:
             qmlRegisterType<AuthContext>("AerialLock.Native", 1, 0, "AuthContext");
             qmlRegisterType<PowerActions>("AerialLock.Native", 1, 0, "PowerActions");
             qmlRegisterType<LocalConfig>("AerialLock.Native", 1, 0, "LocalConfig");
+            qmlRegisterType<Aerial::StillImageResolver>("AerialLock.Native", 1, 0, "StillImageResolver");
             qmlRegisterType<LocalContent>("AerialLock.Native", 1, 0, "LocalContent");
             qmlRegisterType<CompanionContentClient>("AerialLock.Native", 1, 0, "CompanionClient");
             new SurfaceInputFilter(qGuiApp);

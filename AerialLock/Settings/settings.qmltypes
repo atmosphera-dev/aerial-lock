@@ -34,6 +34,8 @@ Module {
         Method { name: "openAboutTarget"; Parameter { name: "target"; type: "QString" } }
         Method { name: "setColor"; Parameter { name: "color"; type: "QString" } }
         Method { name: "canonicalColor"; type: "QString"; Parameter { name: "color"; type: "QString" } }
+        Method { name: "chooseFallbackBackground"; Parameter { name: "mode"; type: "QString" } }
+        Method { name: "refreshWallpaper" }
         Method { name: "openSettingsFolder" }
         Method { name: "openCacheFolder" }
         Signal { name: "changed" }

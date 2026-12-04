@@ -41,7 +41,9 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 | Field              | Type    | Default          | Description                                    |
 |--------------------|---------|------------------|------------------------------------------------|
 | `language`         | string  | `"en"`           | I18n language (`en.json`, future `ru.json`)    |
-| `backgroundColor`  | string  | `"#000000"`      | Solid color when no video. CSS hex.            |
+| `backgroundColor`  | string  | `"#000000"`      | Opaque base when no video or still is ready. CSS hex (alpha ignored on the lock surface). |
+| `fallbackBackground.mode` | string | `"solid"` | `solid`, `desktop` (Atmosphera wallpaper), or `image` (a chosen file). |
+| `fallbackBackground.imagePath` | string | `""` | Absolute path to a local still raster image, used in `image` mode. |
 | `theme`            | string  | `"Macintosh.qml"`| Whole-surface theme filename (see below).      |
 | `sources`          | array   | One Apple TV descriptor | Ordered video sources (see below). An explicit array replaces the default. |
 | `preferredResolution` | number | *(absent)*    | `1080` or `2160`. Optional and **not** in the bundle defaults — absence is the signal. See "Resolution" below. |

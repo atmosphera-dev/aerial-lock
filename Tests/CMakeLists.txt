@@ -24,6 +24,11 @@ target_link_libraries(native-input-probe PRIVATE
     Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
 
 enable_testing()
+add_executable(still-image-test still-image-test.cpp "${AERIAL_LOCK_SOURCE}/common/still-image.cpp"
+    "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.h")
+set_target_properties(still-image-test PROPERTIES AUTOMOC ON)
+target_link_libraries(still-image-test PRIVATE Qt6::Gui Qt6::Test)
+add_test(NAME wallpaper COMMAND still-image-test)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/local-config.moc"
     COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/native/local-config.h" -o "${CMAKE_CURRENT_BINARY_DIR}/local-config.moc"
     DEPENDS "${AERIAL_LOCK_SOURCE}/native/local-config.h")
@@ -177,7 +182,7 @@ add_test(NAME settings-appearance COMMAND ${settings_test_wrapper} "$<TARGET_FIL
 add_dependencies(settings-model-probe settings-client-probe)
 add_test(NAME settings-pages COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-pages-probe>")
 add_test(NAME settings-portals COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-desktop-probe>"
-    portals missingPortal cancelledPortalClosesLateAlternateHandleOnce sourceSaveWaitsForTheChooser portalFeedbackSurvivesPanelChanges connectionRetryWithoutSystemd failedOpenDoesNotNotifyWindowClosed)
+    portals missingPortal cancelledPortalClosesLateAlternateHandleOnce sourceSaveWaitsForTheChooser portalFeedbackSurvivesPanelChanges connectionRetryWithoutSystemd failedOpenDoesNotNotifyWindowClosed fallbackImageChooser)
 add_test(NAME settings-systemd COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-desktop-probe>"
     systemd enablingRunningIdleDoesNotConfirmSettings missingManager disablingDoesNotRequireRuntimeProperties
     disablingCannotBeConfirmedByFailedFileRead enableStartRequiresPersistentEnablement delayedIdleSampleDoesNotConfirmSettings

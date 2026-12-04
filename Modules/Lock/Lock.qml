@@ -144,7 +144,7 @@ Scope {
 
     // Video background resolution (d36/d40): SourceCache publishes ONE
     // frozen playlist per lock after its nonblocking inventory resolves
-    // (theme topics applied, 2000 ms deadline). Solid background while it
+    // (theme topics applied, 2000 ms deadline). Still or solid while it
     // resolves; authentication never waits on it. LockBackground.qml is
     // the only MpvQml importer and only activates with a nonempty list —
     // libmpv never starts for nothing. qt6-mpvqml itself is a hard
@@ -169,6 +169,22 @@ Scope {
     SourceCache {
         id: sourceCache
         config: root.config
+    }
+
+    function refreshStillImages() {
+        const fallback = root.config.data.fallbackBackground
+        if (fallback && fallback.mode !== "solid")
+            stillImages.refresh(fallback.mode, fallback.imagePath, Quickshell.screens.map(screen => screen.name))
+    }
+
+    function stillSourceForScreen(screen) {
+        return screen ? (stillImages.sources[screen.name] || "") : ""
+    }
+
+    StillImageResolver { id: stillImages }
+    Connections {
+        target: Quickshell
+        function onScreensChanged() { root.refreshStillImages() }
     }
 
     CompanionClient { id: companion }
@@ -628,6 +644,7 @@ Scope {
             logger.i("lock-state", "lock idle -> requested reason=startup")
         root.tryResolvePanel()
         root.enterPrompting("", "initial-prompt")
+        root.refreshStillImages()
     }
 
     Connections {
@@ -646,7 +663,8 @@ Scope {
 
         WlSessionLockSurface {
             id: lockSurface
-            color: config.data.backgroundColor
+            readonly property color configuredColor: root.config.data.backgroundColor
+            color: Qt.rgba(configuredColor.r, configuredColor.g, configuredColor.b, 1)
 
             property bool complete: false
             function register() {
@@ -681,14 +699,31 @@ Scope {
                 onSubmitRequested: lockContext.auth.submit()
             }
 
-            // Video background (d32) — behind the theme (first child
-            // paints last-on-bottom). Never eager: active stays false when
+            // Scene order: solid window, still/cover, presented video, theme.
+            // The cover stays above the initializing player without hiding
+            // its render item. It also exists when the Loader is inactive.
+            Rectangle {
+                anchors.fill: parent
+                z: -1
+                color: lockSurface.color
+                Image {
+                    anchors.fill: parent
+                    clip: true
+                    source: root.stillSourceForScreen(lockSurface.screen)
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize: Qt.size(4096, 4096)
+                }
+            }
+
+            // Never eager: active stays false when
             // no source is configured, so libmpv is not started for
             // nothing. This is resource isolation, not plugin-optionality:
             // qt6-mpvqml is required.
             Loader {
                 id: bgLoader
                 anchors.fill: parent
+                z: background && background.presented ? 0 : -2
                 active: root.hasBackground
                 source: "LockBackground.qml"
                 readonly property LockBackground background: item as LockBackground
@@ -733,7 +768,7 @@ Scope {
                 }
                 onStatusChanged: {
                     if (status === Loader.Error)
-                        root.logger.w("aerial-lock", "video background unavailable — solid color")
+                        root.logger.w("aerial-lock", "video background unavailable — using fallback background")
                     lockSurface.register()
                 }
             }

@@ -3,6 +3,13 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **When no video is ready** can show a chosen image or Atmosphera's
+  wallpaper on each monitor. Solid color remains the default and last fallback.
+
 ## [0.4.1] - 2026-11-24
 
 ### Added

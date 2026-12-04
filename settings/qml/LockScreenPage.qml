@@ -23,6 +23,8 @@ PageScaffold {
         inherited: controls.backgroundColor.inherited
     })
     title: "Lock screen"
+    onVisibleChanged: if (visible) controller.refreshWallpaper()
+    Component.onCompleted: if (visible) controller.refreshWallpaper()
 
     ColumnLayout {
         Layout.fillWidth: true
@@ -71,7 +73,7 @@ PageScaffold {
         SettingRow {
             id: colorRow
             label: "Background color"
-            description: "Shown while no video is ready."
+            description: "Shown when no video or image is ready."
             error: root.controls.backgroundColor.error
             SettingsChoice {
                 objectName: "backgroundColor"
@@ -85,6 +87,19 @@ PageScaffold {
                         colorDialog.open();
                     }
                 }
+            }
+        }
+        SettingRow {
+            id: fallbackRow
+            objectName: "fallbackBackgroundRow"
+            label: "When no video is ready"
+            description: root.controls.fallbackBackground.description
+            error: root.controls.fallbackBackground.error
+            SettingsChoice {
+                objectName: "fallbackBackground"
+                Accessible.name: fallbackRow.label
+                descriptor: root.controls.fallbackBackground
+                onRequested: token => root.controller.chooseFallbackBackground(token)
             }
         }
         PreferenceRow {
