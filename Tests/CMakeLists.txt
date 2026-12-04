@@ -293,7 +293,7 @@ add_executable(companion-transfer-probe companion-transfer-probe.cpp
     "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp" "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/http-operation.cpp" "${AERIAL_LOCK_SOURCE}/companion/local-probe.cpp"
-    "${AERIAL_LOCK_SOURCE}/companion/transfer.cpp" "${CMAKE_CURRENT_BINARY_DIR}/http-operation.moc"
+    "${AERIAL_LOCK_SOURCE}/companion/transfer.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/manifest-store.cpp" "${CMAKE_CURRENT_BINARY_DIR}/manifest-store.moc"
     "${AERIAL_LOCK_SOURCE}/companion/planner-state.cpp" "${AERIAL_LOCK_SOURCE}/companion/acquisition-planner.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/transfer-queue.cpp" "${CMAKE_CURRENT_BINARY_DIR}/transfer-queue.moc"
@@ -320,14 +320,33 @@ add_test(NAME companion-owner COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_S
     "${AERIAL_LOCK_SOURCE}/companion/aerial" "${AERIAL_LOCK_SOURCE}")
 add_test(NAME companion-install COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-companion-install.py"
     "${AERIAL_LOCK_SOURCE}" "--build-settings=${aerial_settings_mode}")
+add_custom_target(companion-http-moc DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/http-operation.moc")
+add_dependencies(companion-transfer-probe companion-http-moc)
 add_executable(companion-http-probe companion-http-probe.cpp
-    "${AERIAL_LOCK_SOURCE}/companion/http-operation.cpp" "${CMAKE_CURRENT_BINARY_DIR}/http-operation.moc"
+    "${AERIAL_LOCK_SOURCE}/companion/http-operation.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
     "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp")
+add_dependencies(companion-http-probe companion-http-moc)
 target_include_directories(companion-http-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(companion-http-probe PRIVATE Qt6::Core Qt6::Network PkgConfig::ARCHIVE)
 add_test(NAME companion-http COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-companion-http.py"
     "$<TARGET_FILE:companion-http-probe>")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/december-tls-probe.moc"
+    COMMAND Qt6::moc "${CMAKE_CURRENT_SOURCE_DIR}/december-tls-probe.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/december-tls-probe.moc"
+    DEPENDS december-tls-probe.cpp)
+add_executable(december-tls-probe december-tls-probe.cpp "${CMAKE_CURRENT_BINARY_DIR}/december-tls-probe.moc"
+    "${AERIAL_LOCK_SOURCE}/companion/http-operation.cpp"
+    "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
+    "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp")
+add_dependencies(december-tls-probe companion-http-moc)
+target_include_directories(december-tls-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(december-tls-probe PRIVATE Qt6::Core Qt6::Network Qt6::Test PkgConfig::ARCHIVE)
+add_test(NAME december-tls-unit COMMAND december-tls-probe)
+add_test(NAME december-tls-driver COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/december-tls.py" --self-test)
+add_test(NAME december-tls-smoke COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/december-tls.py"
+    --binary "$<TARGET_FILE:december-tls-probe>" --output "${CMAKE_CURRENT_BINARY_DIR}/tls-smoke"
+    --rounds 10)
+set_tests_properties(december-tls-smoke PROPERTIES ENVIRONMENT "TMPDIR=${CMAKE_CURRENT_BINARY_DIR}")
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 add_executable(emergency-unit emergency-unit.c "${AERIAL_LOCK_SOURCE}/emergency/input.c" "${AERIAL_LOCK_SOURCE}/emergency/render.c")

@@ -943,6 +943,51 @@ expiry does not isolate pools on Qt before 6.12. Certificates are generated for
 each test run. Neither this fixture nor default-source acquisition changes
 system trust/DNS.
 
+### Bounded December TLS investigation
+
+Run only inside the assigned project VM, with `TMPDIR` on its disk-backed
+workspace and the default-profile `aerial.service` masked. `december-tls-probe`
+links the production `HttpOperation` and `HttpTransport`; its factory replaces
+only DNS/TCP routing with loopback, retaining hostname and chain verification.
+No external requests, system trust changes or `ignoreSslErrors` are used.
+
+The named driver checks cycle through normal downloads, scoped Apple CA retry,
+same-host redirects with renewed CA retry, custom-host CA rejection, and a real
+Digest/MD5 challenge rejected by the service's noninteractive HTTP policy.
+Each batch creates and destroys its operations/transports,
+requires the exact body/error and attempt count, verifies unchanged default
+trust, and drains deferred deletion to require zero managers and replies. Two
+concurrent Qt hash workers exercise SHA-256, MD5 and authenticator construction.
+Each probe process alternates serial and concurrent batches, including in a
+duration-bounded run. Optional repeats also cover fresh processes. The duration
+stops admission at a completed batch; the outer watchdog allows cleanup and
+bounds a stuck investigation, not acceptable response speed.
+
+After the normal guest build (`B` is its test build directory):
+
+```sh
+QT_QPA_PLATFORM=offscreen ctest --test-dir "$B" --output-on-failure -R '^december-tls-'
+QT_LOGGING_RULES='qt.network.ssl.warning=false' \
+  python3 Tests/december-tls.py --binary "$B/december-tls-probe" \
+  --output "$ROOT/results/tls-current" --seconds 1800
+```
+
+Retain every sample log and the driver exit status. `TLS_RESULT valid=1` means
+all admitted batches completed with expected outcomes and no surviving
+managers/replies. `TLS_WATCHDOG`/exit 124 means an incomplete
+sample; only earlier complete batches in its `TLS_PROGRESS` lines are counted.
+Failures or signals are not successful samples. Never infer absence of a race
+from this bounded run. Preserve a matching core plus all-thread backtraces and
+loaded build IDs before any fix; a clean libcurl control does not clear Qt.
+
+For a version comparison, build this target separately against a coherent
+archived Qt toolchain and its matching OpenSSL backend in a private guest
+prefix, without downgrading the guest desktop. Record `TLS_LANE`, ELF build IDs,
+`ldd` and actual process mappings; reject a lane if it loads the wrong Qt/TLS
+backend. Record unavailable lanes and unrelated transitive libraries explicitly.
+The original incident was Qt 6.12.0-3 / OpenSSL 3.6.5-1. Qt 6.12.1 contains
+QTBUG-148575, but a clean patched lane alone cannot show it fixes this incident.
+
 `inheritedDefaultAcquisition` uses the unmodified shipped descriptor and no user
 config, injects only loopback routing, then observes small-before-large payloads,
 probe-validated indexed objects and no config seeding. `compatibilityFrontend`
