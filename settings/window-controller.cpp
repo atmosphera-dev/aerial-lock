@@ -4,8 +4,25 @@
 #include "appearance-bridge.h"
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTimer>
 namespace Aerial::Settings {
+namespace {
+void presentWindow(QWindow &window, const QByteArray &token)
+{
+    const auto platform = QGuiApplication::platformName();
+    const bool wayland = platform.startsWith("wayland");
+    const bool alreadyShown = window.isVisible();
+    if (wayland && !token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token);
+    const auto clearToken = qScopeGuard([] { qunsetenv("XDG_ACTIVATION_TOKEN"); });
+    window.setWindowStates(window.windowStates() & ~Qt::WindowMinimized);
+    window.setVisible(true);
+    if (platform == "xcb") window.raise();
+    // Qt Wayland activates on show. For a mapped window there's no show
+    // event, so make one request. Without a token focus is only best effort.
+    if (!wayland || alreadyShown) window.requestActivate();
+}
+}
 WindowController::WindowController(SettingsController &settings, QObject *parent, QUrl source)
     : QObject(parent), settings(settings), source(std::move(source)) {}
 WindowController::~WindowController() = default;
@@ -22,7 +39,8 @@ void WindowController::open(const QVariantMap &platform, int page)
         engine = std::make_unique<QQmlApplicationEngine>();
         configureInterActive(*engine);
         new AppearanceBridge(*engine);
-        engine->setInitialProperties({{"controller", QVariant::fromValue(&settings)}});
+        // Don't let QML map the window before presentWindow can stage the token.
+        engine->setInitialProperties({{"controller", QVariant::fromValue(&settings)}, {"visible", false}});
         engine->load(source);
         // A failed load has not closed a window. In particular, the app may
         // be opening here to ask about a retained draft after the last close.
@@ -31,10 +49,7 @@ void WindowController::open(const QVariantMap &platform, int page)
     }
     auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
     if (page >= 0) window->setProperty("page", page);
-    const auto token = platform.value("activation-token").toString();
-    if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
-    window->setWindowStates(window->windowStates() & ~Qt::WindowMinimized);
-    window->setVisible(true); window->requestActivate();
+    presentWindow(*window, platform.value("activation-token").toString().toUtf8());
 }
 void WindowController::disposeWindow()
 {

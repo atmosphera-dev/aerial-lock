@@ -88,6 +88,7 @@ QDBusVariant MenuExporter::GetProperty(int id, const QString &name)
 }
 void MenuExporter::Event(int id, const QString &event, const QDBusVariant &, uint)
 {
+    emit menuEvent();
     // The root has lifecycle events but no QAction. Hosts send opened/closed
     // to item 0 when loading and displaying the menu.
     if (id == 0) return;

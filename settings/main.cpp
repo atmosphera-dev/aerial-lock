@@ -26,9 +26,19 @@ void watch(QApplication &app, const QDBusPendingCall &call, std::function<void(c
     QObject::connect(watcher, &QDBusPendingCallWatcher::finished, &app, done);
     if (watcher->isFinished()) QTimer::singleShot(0, &app, done);
 }
+QVariantMap takeLaunchPlatform()
+{
+    QVariantMap platform;
+    for (const auto &pair : {qMakePair("XDG_ACTIVATION_TOKEN", "activation-token"), qMakePair("DESKTOP_STARTUP_ID", "desktop-startup-id")})
+        if (const auto value = qEnvironmentVariable(pair.first); !value.isEmpty()) platform[pair.second] = value;
+    // Qt may read this on any later show. The launch owns it, not the process.
+    qunsetenv("XDG_ACTIVATION_TOKEN");
+    return platform;
+}
 }
 int main(int argc, char **argv)
 {
+    const auto platform = takeLaunchPlatform();
     QApplication app(argc, argv);
     app.setApplicationName("Aerial");
     QIcon icon;
@@ -54,9 +64,6 @@ int main(int argc, char **argv)
     constexpr auto name = "org.aeriallock.AerialSettings";
     const auto claimed = bus.interface()->registerService(name, QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::DontAllowReplacement);
     if (!claimed.isValid()) return 1;
-    QVariantMap platform;
-    for (const auto &pair : {qMakePair("XDG_ACTIVATION_TOKEN", "activation-token"), qMakePair("DESKTOP_STARTUP_ID", "desktop-startup-id")})
-        if (!qEnvironmentVariable(pair.first).isEmpty()) platform[pair.second] = qEnvironmentVariable(pair.first);
     if (claimed.value() != QDBusConnectionInterface::ServiceRegistered) {
         auto ownerCall = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner");
         ownerCall << QString(name);

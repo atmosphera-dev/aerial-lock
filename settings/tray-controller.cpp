@@ -58,6 +58,7 @@ TrayItem::TrayItem(QMenu &actions, const QString &watcher, QObject *parent)
       bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, connectionName)), actions(actions), menu(actions)
 {
     registerTrayTypes();
+    connect(&menu, &MenuExporter::menuEvent, this, &TrayItem::discardActivationToken);
     const bool exported = bus.registerObject("/StatusNotifierItem", this, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSignals)
         && bus.registerObject("/MenuBar", &menu, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSignals);
     QTimer::singleShot(0, this, [this, watcher, exported] {
@@ -75,18 +76,37 @@ void TrayItem::update(const QString &status, const TrayImages &images, const Tra
     if (!same(currentAttention, attention)) { currentAttention = attention; emit NewAttentionIcon(); }
     if (text != nextText || iconChanged) { text = nextText; emit NewToolTip(); }
 }
-void TrayItem::ProvideXdgActivationToken(const QString &token) { activationToken = token; }
-void TrayItem::Activate(int, int) { const auto token = std::exchange(activationToken, {}); emit openRequested(token.isEmpty() ? QVariantMap{} : QVariantMap{{"activation-token", token}}); }
+QString TrayItem::activationSender() const { return calledFromDBus() ? message().service() : QString(); }
+void TrayItem::discardActivationToken() { activationToken.clear(); tokenSender.clear(); }
+QString TrayItem::takeActivationToken()
+{
+    const auto token = tokenSender == activationSender() && !tokenExpiry.hasExpired() ? activationToken : QString();
+    discardActivationToken();
+    return token;
+}
+void TrayItem::ProvideXdgActivationToken(const QString &token)
+{
+    activationToken = token;
+    tokenSender = activationSender();
+    // A token handed over without a subsequent action must not linger.
+    tokenExpiry.setRemainingTime(10000);
+}
+void TrayItem::Activate(int, int)
+{
+    const auto token = takeActivationToken();
+    emit openRequested(token.isEmpty() ? QVariantMap{} : QVariantMap{{"activation-token", token}});
+}
 void TrayItem::SecondaryActivate(int x, int y) { Activate(x, y); }
 void TrayItem::ContextMenu(int x, int y)
 {
+    discardActivationToken();
     // Wayland needs an input-bearing transient parent for a grabbing popup;
     // a tray-only item has none. Those hosts render /MenuBar instead. Neither
     // that unsupported route nor headless platforms imply primary activation.
     const auto platform = QGuiApplication::platformName();
     if (!platform.startsWith("wayland") && platform != "offscreen" && platform != "minimal") actions.popup(QPoint(x, y));
 }
-void TrayItem::Scroll(int, const QString &) {} // No scrolling action is advertised.
+void TrayItem::Scroll(int, const QString &) { discardActivationToken(); } // No scrolling action is advertised.
 
 TrayController::TrayController(SettingsController &settings, QDBusConnection bus, QObject *parent, std::function<bool()> desktopAvailable)
     : QObject(parent), settings(settings), bus(std::move(bus)), desktopAvailable(std::move(desktopAvailable))

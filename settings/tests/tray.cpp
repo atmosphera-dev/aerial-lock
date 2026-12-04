@@ -11,6 +11,7 @@
 #include <QQuickWindow>
 #include <QTextStream>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QTextDocument>
 #include <optional>
 #include <utility>
@@ -77,12 +78,12 @@ public:
 };
 class TrayTest : public QObject {
     Q_OBJECT
-    QDBusMessage request(const QString &owner, const QString &path, const QString &interface, const QString &method, const QVariantList &arguments = {}, int *callbackCount = nullptr, std::optional<QDBusPendingCall> *observed = nullptr)
+    QDBusMessage request(const QString &owner, const QString &path, const QString &interface, const QString &method, const QVariantList &arguments = {}, int *callbackCount = nullptr, std::optional<QDBusPendingCall> *observed = nullptr, QDBusConnection sender = QDBusConnection::sessionBus())
     {
         auto m = QDBusMessage::createMethodCall(owner, path, interface, method); m.setArguments(arguments);
         struct Result { QDBusMessage message; bool done = false; };
         auto state = std::make_shared<Result>(); QObject requestLifetime;
-        const auto call = QDBusConnection::sessionBus().asyncCall(m);
+        const auto call = sender.asyncCall(m);
         if (observed) observed->emplace(call);
         Aerial::Settings::watch(&requestLifetime, call, [state, callbackCount](const QDBusMessage &reply) {
             if (callbackCount) ++*callbackCount;
@@ -145,8 +146,49 @@ private slots:
         for (const auto state : {Qt::WindowMaximized, Qt::WindowFullScreen}) {
             quick->setWindowStates(state); window.open(); QCOMPARE(quick->windowStates(), Qt::WindowStates(state));
         }
-        quick->setWindowStates(Qt::WindowMinimized); window.open(); QVERIFY(!(quick->windowStates() & Qt::WindowMinimized));
+        quick->hide(); quick->setWindowStates(Qt::WindowMinimized);
+        window.open(); QVERIFY(quick->isVisible()); QVERIFY(!(quick->windowStates() & Qt::WindowMinimized));
+        window.open({{"activation-token", "test-mapped-token"}});
+        QVERIFY(!qEnvironmentVariableIsSet("XDG_ACTIVATION_TOKEN"));
         quick->close(); QTRY_VERIFY(!window.hasWindow());
+        window.open({{"activation-token", "test-first-show-token"}});
+        QVERIFY(window.hasWindow()); QVERIFY(!qEnvironmentVariableIsSet("XDG_ACTIVATION_TOKEN"));
+    }
+    void statusNotifierTokenIsScopedToNextMatchingActivation()
+    {
+        PeerProcess peer; QVERIFY(peer.ready()); QMenu menu; menu.addAction("Open Aerial");
+        TrayItem item(menu, "org.kde.StatusNotifierWatcher"); QSignalSpy opened(&item, &TrayItem::openRequested);
+        QTRY_COMPARE(peer.registrations(), 1);
+        const auto owner = peer.item();
+        auto sni = [&](const char *method, const QVariantList &args, QDBusConnection sender = QDBusConnection::sessionBus()) {
+            return request(owner, "/StatusNotifierItem", "org.kde.StatusNotifierItem", method, args, nullptr, nullptr, sender).type();
+        };
+        const auto other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "tray-other-sender");
+        const auto disconnect = qScopeGuard([] { QDBusConnection::disconnectFromBus("tray-other-sender"); });
+        QVERIFY(other.isConnected());
+        for (const auto *method : {"Activate", "SecondaryActivate"}) {
+            QCOMPARE(sni("ProvideXdgActivationToken", {"fresh"}), QDBusMessage::ReplyMessage);
+            QCOMPARE(sni(method, {0, 0}), QDBusMessage::ReplyMessage);
+            QCOMPARE(opened.takeFirst().first().toMap().value("activation-token").toString(), "fresh");
+            QCOMPARE(sni(method, {0, 0}), QDBusMessage::ReplyMessage);
+            QVERIFY(opened.takeFirst().first().toMap().isEmpty());
+        }
+        QCOMPARE(sni("ProvideXdgActivationToken", {"wrong sender"}), QDBusMessage::ReplyMessage);
+        QCOMPARE(sni("Activate", {0, 0}, other), QDBusMessage::ReplyMessage);
+        QVERIFY(opened.takeFirst().first().toMap().isEmpty());
+        QCOMPARE(sni("Activate", {0, 0}), QDBusMessage::ReplyMessage);
+        QVERIFY(opened.takeFirst().first().toMap().isEmpty());
+        for (const auto *method : {"ContextMenu", "Scroll"}) {
+            QCOMPARE(sni("ProvideXdgActivationToken", {"not for a subsequent click"}), QDBusMessage::ReplyMessage);
+            const QVariantList args = QString(method) == "Scroll" ? QVariantList{1, "vertical"} : QVariantList{0, 0};
+            QCOMPARE(sni(method, args), QDBusMessage::ReplyMessage);
+            QCOMPARE(sni("Activate", {0, 0}), QDBusMessage::ReplyMessage);
+            QVERIFY(opened.takeFirst().first().toMap().isEmpty());
+        }
+        QCOMPARE(sni("ProvideXdgActivationToken", {"abandoned menu token"}), QDBusMessage::ReplyMessage);
+        QCOMPARE(request(owner, "/MenuBar", "com.canonical.dbusmenu", "Event", {0, "closed", QVariant::fromValue(QDBusVariant(0)), uint(0)}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(sni("Activate", {0, 0}), QDBusMessage::ReplyMessage);
+        QVERIFY(opened.takeFirst().first().toMap().isEmpty());
     }
     void statusClassification()
     {

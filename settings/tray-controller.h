@@ -2,11 +2,12 @@
 #include "menu-exporter.h"
 #include "settings-controller.h"
 #include <QDBusObjectPath>
+#include <QDeadlineTimer>
 #include <memory>
 #include <functional>
 
 namespace Aerial::Settings {
-class TrayItem : public QObject {
+class TrayItem : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.kde.StatusNotifierItem")
     Q_PROPERTY(QString Category READ category CONSTANT)
@@ -59,11 +60,15 @@ signals:
     void openRequested(const QVariantMap &platform);
     void registrationFailed();
 private:
+    QString activationSender() const;
+    QString takeActivationToken();
+    void discardActivationToken();
     QString connectionName;
     QDBusConnection bus;
     QMenu &actions;
     MenuExporter menu;
-    QString currentStatus = "Active", text, activationToken;
+    QString currentStatus = "Active", text, activationToken, tokenSender;
+    QDeadlineTimer tokenExpiry;
     TrayImages currentImages, currentAttention;
 };
 

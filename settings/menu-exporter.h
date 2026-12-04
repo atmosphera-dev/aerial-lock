@@ -29,6 +29,7 @@ public slots:
     bool AboutToShow(int id);
     Aerial::Settings::MenuIds AboutToShowGroup(const Aerial::Settings::MenuIds &ids, Aerial::Settings::MenuIds &idErrors);
 signals:
+    void menuEvent();
     void LayoutUpdated(uint revision, int parent);
     void ItemsPropertiesUpdated(const Aerial::Settings::MenuPropertiesList &updatedProps, const Aerial::Settings::MenuRemovedList &removedProps);
     void ItemActivationRequested(int id, uint timestamp);
