@@ -88,7 +88,10 @@ QPair<QString, QString> publishedClips(const ActivityEvent &event)
 
 QVariantMap activityRow(const ActivityEvent &event)
 {
-    const auto title = event.details.value("assetTitle").toString(), source = event.details.value("sourceName").toString();
+    const auto clips = event.details.value("downloadedClips").toList();
+    const auto published = event.downloaded == 1 && clips.size() == 1 ? clips.first().toMap() : QVariantMap{};
+    const auto title = published.value("title", event.details.value("assetTitle")).toString();
+    const auto source = published.value("sourceName", event.details.value("sourceName")).toString();
     const auto outcome = event.outcome();
     const bool completedDownload = event.downloaded && event.automaticNoWork();
     const bool failed = !completedDownload && (event.state == "failed" || ServiceText::isProblem(outcome));

@@ -158,6 +158,17 @@ private slots:
         QCOMPARE(row.value("outcome").toString(), ServiceText::reason("TlsError"));
         QVERIFY(!row.value("time").toString().isEmpty());
     }
+    void activityNamesPublishedClipInsteadOfLastAttempt()
+    {
+        const QVariantMap published{{"title", "First clip"}, {"sourceName", "Apple TV"}};
+        const QVariantMap job{{"Kind", "automatic"}, {"State", "failed"}, {"ErrorCode", "TlsError"},
+            {"Details", QVariantMap{{"downloaded", 1}, {"downloadedClips", QVariantList{published}},
+                {"assetTitle", "Second clip"}, {"sourceName", "Community"}}}};
+        const auto row = CacheController::projectActivity({job}).first().toMap();
+        QCOMPARE(row.value("title").toString(), "First clip");
+        QCOMPARE(row.value("source").toString(), "Apple TV");
+        QCOMPARE(row.value("outcome").toString(), ServiceText::reason("TlsError"));
+    }
     void healthyFullAndActionableStorageHaveDifferentCurrentStates()
     {
         Client::ServiceConnection::Snapshot snapshot;
