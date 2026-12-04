@@ -7,6 +7,7 @@ Module {
         isCreatable: false
         isSingleton: true
         Property { name: "referenceSources"; type: "QAbstractItemModel"; isPointer: true; isReadonly: true }
+        Property { name: "fixtureDirectory"; type: "QString"; isReadonly: true }
         Method { name: "nativeRendering"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "iconIn"; type: "QObject"; isPointer: true; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "inkPixels"; type: "int"; Parameter { name: "item"; type: "QObject"; isPointer: true } }

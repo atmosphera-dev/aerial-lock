@@ -215,7 +215,7 @@ TestCase {
         chooseIntent.clear(); mouseClick(findChild(dialog, "sourceChoosePath"));
         compare(chooseIntent.count, 1);
         Harness.sources.field("name", "Keep my draft");
-        Harness.sources.field("source", "/home/tester");
+        Harness.sources.field("source", Harness.fixtureDirectory);
         Harness.stopService();
         try {
             tryCompare(Harness, "reconnecting", true);
@@ -228,6 +228,7 @@ TestCase {
         tryCompare(Harness, "reconnecting", false);
         tryCompare(dialog, "visible", false);
         compare(Harness.saved("sources")[3].name, "Keep my draft");
+        compare(Harness.saved("sources")[3].source, Harness.fixtureDirectory);
     }
     function test_conflictingSaveKeepsDraftAndGuardsMalformedConfig() {
         Harness.sources.begin(""); tryCompare(dialog, "opened", true);

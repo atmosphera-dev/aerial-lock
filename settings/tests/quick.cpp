@@ -14,6 +14,7 @@ using namespace Aerial::Settings;
 class QuickHarness : public SettingsController {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *referenceSources READ referenceSources CONSTANT)
+    Q_PROPERTY(QString fixtureDirectory READ fixtureDirectory CONSTANT)
 public:
     Aerial::Settings::Test::Fixture &fixture;
     InterActive::Appearance &appearanceState;
@@ -23,6 +24,7 @@ public:
     QPointer<const QPointingDevice> touchDevice;
     SourceRows referenceRows{this};
     QAbstractItemModel *referenceSources() { return &referenceRows; }
+    QString fixtureDirectory() const { return fixture.root.path(); }
     QuickHarness(Aerial::Settings::Test::Fixture &fixture, InterActive::Appearance &appearanceState)
         : SettingsController(*fixture.service), fixture(fixture), appearanceState(appearanceState)
     {
