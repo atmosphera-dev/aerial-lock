@@ -15,6 +15,11 @@ Item {
     height: 800
 
     Component {
+        id: sceneryComponent
+        Rectangle { anchors.fill: parent; color: "#182028" }
+    }
+
+    Component {
         id: contextComponent
         Services.LockContext {}
     }
@@ -22,11 +27,6 @@ Item {
     Component {
         id: captionComponent
         LockModule.AuthStatusCaption { fieldFontPixelSize: 16 }
-    }
-
-    Component {
-        id: sceneryComponent
-        Rectangle { anchors.fill: parent; color: "#182028" }
     }
 
     TestCase {
@@ -72,6 +72,9 @@ Item {
 
         function test_failure_motion(data) {
             load(data.filename, data.w, 768)
+            // Hold the failure message at both measurements: the caption can
+            // legitimately change layout when the idle prompt is suppressed.
+            ctx.auth.status = ctx.labels.authFailed
             wait(100) // allow asynchronous bundled fonts and positioners to settle
             var cores = []
             collectCores(theme, cores)
@@ -321,6 +324,26 @@ Item {
             close(region("clockRow").cx, 1280 / 2, "win7 footer clock centered")
         }
 
+        function test_windows7_footer_glass() {
+            load("Windows7.qml")
+            const scenery = createTemporaryObject(sceneryComponent, root)
+            const glass = findByName(theme, "footerBar") as LockModule.FrostedSurface
+            verify(glass !== null, "the taskbar uses the shared glass surface")
+            const sample = findByName(glass, "frostedBackdropSample")
+            verify(sample !== null)
+            compare(sample.sourceItem, null)
+            theme.backdrop = scenery
+            compare(sample.sourceItem, scenery)
+            verify(sample.live)
+            compare(glass.frostBlurRadius, 24)
+            const clock = region("clockRow").obj
+            compare(clock.parent, glass.contentItem, "the clock is foreground, not part of the glass mask")
+            theme.taskbarBlurRadius = 37
+            compare(glass.frostBlurRadius, 37)
+            theme.backdrop = null
+            compare(sample.sourceItem, null)
+        }
+
         function test_windows7_narrow_stacks_footer() {
             load("Windows7.qml", 492, 768)
             var clock = region("clockRow")
@@ -413,6 +436,39 @@ Item {
                       "material card grows for a wrapped real message")
         }
 
+        function test_materialyou_status_and_placeholder() {
+            load("MaterialYou.qml")
+            const placeholder = visibleMessage("slotMessageText", "PASSWORD REQUIRED")
+            verify(placeholder.parent === region("fieldFrame").obj)
+            const caption = region("statusText").obj
+            compare(caption.opacity, 0, "idle uses only the in-field prompt")
+            compare(caption.text, "")
+
+            ctx.auth.inProgress = true
+            ctx.auth.status = ctx.labels.authenticating
+            visibleMessage("statusText", ctx.labels.authenticating)
+            verify(!placeholder.visible)
+            ctx.auth.isError = true
+            ctx.auth.inProgress = false
+            ctx.auth.status = ctx.labels.authFailed
+            visibleMessage("statusText", ctx.labels.authFailed)
+            verify(!placeholder.visible)
+            ctx.auth.status = "Token code:"
+            ctx.auth.isError = false
+            visibleMessage("statusText", "Token code:")
+            verify(!placeholder.visible)
+
+            ctx.auth.status = ctx.labels.prompt
+            verify(caption.visible && caption.opacity === 0 && caption.height > 0,
+                   "empty caption still reserves its layout slot")
+            verify(placeholder.visible)
+            theme.focusInput()
+            keyClick(Qt.Key_A)
+            tryCompare(ctx.auth.input, "text", "a")
+            verify(!placeholder.visible)
+            compare(caption.opacity, 0)
+        }
+
         // d45: the flake that retired the comparison gate was a live-date
         // text width moving the reference's centered group. Our side must
         // be structurally immune: the centered group's geometry is a pure
@@ -484,6 +540,9 @@ Item {
             var pill = region("readingPill")
             close(pill.w, 330 * s, "orbital pill width")
             close(pill.h, 90 * s, "orbital pill height")
+            close(pill.obj.radius, 45 * s, "orbital pill radius")
+            verify((pill.obj as LockModule.FrostedSurface) !== null, "reading pill uses shared glass")
+            verify(region("wheelGlass").obj.z > pill.obj.z, "wheels are above the reading glass")
             close(pill.x - container.x, 270 * s, "orbital pill at cx + 230s")
             close(pill.cy - container.y, container.h / 2, "orbital pill on the vertical axis")
 
@@ -512,17 +571,114 @@ Item {
             // Minute-25 label sits at the reading axis: (cx + nRad, cy).
             var expectX = 40 * s + (320 - 35) * s
             var expectY = 800 / 2
-            // The sharp and soft layers co-locate the label at the axis.
-            var names = ["minuteScaleSharpLabel25", "minuteScaleSoftLabel25"]
-            for (let i = 0; i < names.length; i++) {
-                const label = region(names[i]).obj
-                compare(label.text, "25")
-                close(label.font.pixelSize, 22 * s, names[i] + ": minute label font size", 0.5)
-                verify(label.visible, names[i] + ": minute label visible")
-                const center = label.mapToItem(theme, label.width / 2, label.height / 2)
-                verify(Math.abs(center.x - expectX) < 2, names[i] + ": on the reading axis (x)")
-                verify(Math.abs(center.y - expectY) < 2, names[i] + ": on the reading axis (y)")
+            const label = region("minuteScaleLabel25").obj
+            compare(label.text, "25")
+            close(label.font.pixelSize, 22 * s, "minute label font size", 0.5)
+            verify(label.visible)
+            compare(label.parent.parent, region("minuteScale").obj)
+            compare(label.style, Text.Normal)
+            const center = label.mapToItem(theme, label.width / 2, label.height / 2)
+            close(center.x, expectX, "minute label on the reading axis (x)")
+            close(center.y, expectY, "minute label on the reading axis (y)")
+        }
+
+        function test_clockwork_mark_overlap() {
+            load("Clockwork.qml")
+            const scale = region("clockContainer").obj
+            const pill = Qt.rect(100, 100, 300, 90)
+            const above = Qt.rect(200, 65, 2, 28)
+            verify(!scale.markOverlapsPill(above, 0, pill))
+            const crossing = Qt.rect(200, 96, 28, 2)
+            verify(!scale.markOverlapsPill(crossing, 0, pill))
+            verify(scale.markOverlapsPill(crossing, 90, pill), "rotation brings the mark onto the pill")
+            verify(!scale.markOverlapsPill(Qt.rect(410, 135, 10, 18), 0, pill))
+        }
+
+        function test_clockwork_wheel_crop() {
+            load("Clockwork.qml", 492, 768)
+            const container = region("clockContainer").obj
+            const wheel = region("wheelGlass").obj
+            const bounds = container.visibleWheelCrop(theme.width, theme.height, container.x,
+                theme.hourPillCenter, theme.narrowScale)
+            compare(Qt.rect(wheel.x, wheel.y, wheel.width, wheel.height), bounds)
+            const topLeft = wheel.mapToItem(theme, 0, 0)
+            const bottomRight = wheel.mapToItem(theme, wheel.width, wheel.height)
+            close(topLeft.x, 0, "crop begins at the viewport edge when the ring extends left", 1)
+            close(topLeft.y, 0, "crop begins at the viewport edge when the ring extends above", 1)
+            verify(bottomRight.x <= theme.width + 1 && bottomRight.y <= theme.height + 1)
+        }
+
+        function test_clockwork_glass_foreground() {
+            const scenery = createTemporaryObject(sceneryComponent, root)
+            load("Clockwork.qml")
+            theme.backdrop = scenery
+            ctx._clockTimer.stop()
+            // 40 is away from the reading axis but still overlaps the pill.
+            ctx.clock.now = new Date(2026, 11, 4, 9, 41, 26)
+            tryCompare(theme, "minuteAngle", -(41 * 6 + 26 / 10))
+
+            const pill = region("readingPill").obj
+            compare(findChild(pill, "frostedBackdropSample").sourceItem, scenery)
+            const wheelGlass = region("wheelGlass").obj as LockModule.FrostedLayer
+            verify(wheelGlass !== null && wheelGlass.z > pill.z)
+            compare(findChild(wheelGlass, "frostedBackdropSample").sourceItem, scenery)
+            compare(wheelGlass.frostOpacity, 0.45)
+            compare(wheelGlass.frostEdgeOpacity, 0.40)
+            compare(wheelGlass.shadowActive, wheelGlass.materialActive)
+            tryCompare(theme, "secondAngle", -26 * 6)
+            for (const name of ["minuteScale", "secondScale"]) {
+                const ring = region(name).obj
+                compare(ring.layer.enabled, wheelGlass.materialActive, name)
+                compare(ring.layer.smooth, true, name)
+                verify(ring.parent.parent.parent.parent === wheelGlass, "only one glass pass for both wheels")
             }
+
+            const label = region("minuteScaleLabel40").obj
+            const tick = region("minuteScaleTick41").obj
+            const labelLocal = Qt.point(label.x, label.y)
+            const tickLocal = Qt.point(tick.x, tick.y)
+            const initialTick = tick.mapToItem(theme, tick.width / 2, tick.height / 2)
+            const from = theme.secondAngle
+            const intermediate = []
+            const observe = () => intermediate.push(theme.secondAngle)
+            theme.secondAngleChanged.connect(observe)
+            ctx.clock.now = new Date(2026, 11, 4, 9, 41, 27)
+            tryCompare(theme, "secondAngle", -27 * 6)
+            theme.secondAngleChanged.disconnect(observe)
+            verify(intermediate.some(angle => angle < from && angle > -27 * 6), "wheel interpolates between ticks")
+            tryCompare(theme, "minuteAngle", -(41 * 6 + 27 / 10))
+            compare(Qt.point(label.x, label.y), labelLocal)
+            compare(Qt.point(tick.x, tick.y), tickLocal)
+            verify(tick.mapToItem(theme, tick.width / 2, tick.height / 2).y < initialTick.y)
+
+            // Measure the rendered label and tick inside the pill. Their
+            // interior responds to the tint, not opaque white ink or a
+            // wheel composited underneath the minutes-box glass.
+            const before = grabImage(root)
+            theme.clockGlassTint = 0.10
+            compare(wheelGlass.frostOpacity, 0.10)
+            tryVerify(() => {
+                const after = grabImage(root)
+                const dpr = root.Screen.devicePixelRatio
+                for (const mark of [label, tick]) {
+                    const center = mark.mapToItem(root, mark.width / 2, mark.height / 2)
+                    const pillCenter = root.mapToItem(pill, center)
+                    if (!pill.contains(pillCenter))
+                        return false
+                    const radius = mark === label ? 8 : 2
+                    let peaked = false
+                    for (let y = Math.floor((center.y - radius) * dpr); y < (center.y + radius) * dpr; ++y) {
+                        for (let x = Math.floor((center.x - radius) * dpr); x < (center.x + radius) * dpr; ++x) {
+                            const original = before.red(x, y)
+                            if (original > 95 && original < 215 && original - after.red(x, y) > 15)
+                                peaked = true
+                        }
+                    }
+                    if (!peaked)
+                        return false
+                }
+                return true
+            }, 1000, "glass label and tick both respond to the shared tint above the pill")
         }
 
         function test_clockwork_narrow() {
@@ -541,6 +697,75 @@ Item {
             verify(date.y > pill.y + pill.h - 1, "orbital narrow: date below the pill")
             // The auth column centers independently of the font settle.
             close(region("authColumn").cx, 492 / 2, "orbital narrow: auth centered", 2.5)
+        }
+
+        function test_clockwork_clock_glass() {
+            const scenery = createTemporaryObject(sceneryComponent, root)
+            load("Clockwork.qml")
+            theme.backdrop = scenery
+            ctx._clockTimer.stop()
+            ctx.clock.now = new Date(2026, 11, 4, 9, 41, 26)
+            const names = ["hourText", "clockWeekday"]
+            const values = ["09", "FRIDAY"]
+            absent("clockMinuteSecond")
+            for (let i = 0; i < names.length; ++i) {
+                const glyph = region(names[i]).obj as LockModule.FrostedText
+                verify(glyph !== null, names[i])
+                compare(glyph.text, values[i])
+                compare(glyph.scenery, scenery)
+                compare(glyph.frostOpacity, 0.45)
+                compare(glyph.frostEdgeOpacity, 0.40)
+                compare(glyph.adaptiveMode, "shadow")
+            }
+            theme.clockGlassTint = 0.72
+            theme.numberShadowRadius = 7
+            theme.numberShadowOffsetY = -3
+            theme.numberShadowOpacity = 0
+            for (const name of names) {
+                const glyph = region(name).obj as LockModule.FrostedText
+                compare(glyph.frostOpacity, 0.72)
+                verify(glyph.dropShadowEnabled)
+                compare(glyph.shadowRadius, 7)
+                compare(glyph.shadowOffsetY, -3)
+                compare(glyph.shadowOpacity, 0)
+            }
+            for (const name of ["clockDate", "userName"]) {
+                const label = region(name).obj
+                compare(Qt.alpha(label.color, 1), "#ffffff")
+                verify(label.color.a >= 0.85)
+                compare(label.style, Text.Normal)
+                compare(label.layer.effect !== null, true)
+            }
+        }
+
+        function test_clockwork_status_and_enter_key() {
+            load("Clockwork.qml")
+            const field = region("inputRow")
+            const caption = region("statusText").obj
+            compare(caption.opacity, 0, "Clockwork omits the separate idle password prompt")
+            compare(caption.text, "")
+            visibleMessage("waitingForKey", "WAITING FOR KEY")
+
+            ctx.auth.inProgress = true
+            ctx.auth.status = ctx.labels.authenticating
+            verify(!region("waitingForKey").obj.visible)
+            ctx.auth.inProgress = false
+            ctx.auth.status = ctx.labels.prompt
+            visibleMessage("waitingForKey", "WAITING FOR KEY")
+
+            theme.focusInput()
+            keyClick(Qt.Key_A)
+            tryCompare(ctx.auth.input, "text", "a")
+            visibleMessage("enterKeyText", "ENTER KEY")
+
+            ctx.auth.inProgress = true
+            ctx.auth.status = ctx.labels.authenticating
+            visibleMessage("statusText", ctx.labels.authenticating)
+            close(region("inputRow").y, field.y, "status does not move the input row")
+            ctx.auth.inProgress = false
+            ctx.auth.isError = true
+            ctx.auth.status = ctx.labels.authFailed
+            visibleMessage("statusText", ctx.labels.authFailed)
         }
 
         // ---- Regression: unchanged d43 surfaces ----
@@ -584,48 +809,51 @@ Item {
         }
 
         function test_shared_status_caption_data() {
-            return bundledThemes.filter(filename => filename !== "Windows7.qml" && filename !== "MaterialYou.qml").map(filename => ({tag: filename, filename}))
+            return bundledThemes.filter(filename => ["Macintosh.qml", "Enfield.qml"].includes(filename))
+                .map(filename => ({tag: filename, filename}))
         }
 
-        function test_shared_status_caption(data) {
-            load(data.filename)
-            const field = region("authField")
-            const caption = visibleMessage("statusText", ctx.labels.prompt)
-            verify(region("statusText").y >= field.bottom - 0.75, "caption follows the password field")
-            verify(caption.font.pixelSize >= 9 && caption.font.pixelSize <= 12)
-            verify(caption.font.pixelSize < field.obj.fontPixelSize)
-            compare(caption.opacity, 0.8)
-            ctx.auth.inProgress = true
-            ctx.auth.status = ctx.labels.authenticating
-            visibleMessage("statusText", ctx.labels.authenticating)
-            compare(caption.opacity, 0.8)
-            ctx.auth.inProgress = false
-            ctx.auth.isError = true
-            ctx.auth.status = ctx.labels.authFailed
-            visibleMessage("statusText", ctx.labels.authFailed)
-            compare(caption.opacity, 1)
-            compare(caption.font.weight, Font.DemiBold)
-            compare(caption.color, caption.errorColor)
+        function test_auth_state_geometry_data() {
+            const buttons = {"Windows7.qml": "submitArrow", "MaterialYou.qml": "unlockPill",
+                             "Enfield.qml": "submitArrow", "Clockwork.qml": "enterKey"}
+            const rows = []
+            for (const filename of bundledThemes) {
+                for (const wrapped of [false, true]) {
+                    rows.push({tag: filename + (wrapped ? "-wrapped" : "-default"), filename, wrapped,
+                               controls: ["authField", "statusText"].concat(buttons[filename] ?? [])})
+                }
+            }
+            return rows
         }
 
-        function test_windows7_footer_glass() {
-            load("Windows7.qml")
-            const scenery = createTemporaryObject(sceneryComponent, root)
-            const glass = findByName(theme, "footerBar") as LockModule.FrostedSurface
-            verify(glass !== null, "the taskbar uses the shared glass surface")
-            const sample = findByName(glass, "frostedBackdropSample")
-            verify(sample !== null)
-            compare(sample.sourceItem, null)
-            theme.backdrop = scenery
-            compare(sample.sourceItem, scenery)
-            verify(sample.live)
-            compare(glass.frostBlurRadius, 24)
-            const clock = region("clockRow").obj
-            compare(clock.parent, glass.contentItem, "the clock is foreground, not part of the glass mask")
-            theme.taskbarBlurRadius = 37
-            compare(glass.frostBlurRadius, 37)
-            theme.backdrop = null
-            compare(sample.sourceItem, null)
+        // Measure layout positions, not the intentional Translate shake.
+        function layoutBounds(item) {
+            let x = 0, y = 0
+            for (let node = item; node !== theme; node = node.parent) {
+                x += node.x
+                y += node.y
+            }
+            return Qt.rect(x, y, item.width, item.height)
+        }
+
+        function test_auth_state_geometry(data) {
+            if (data.wrapped) {
+                ctx.labels.authenticating = "Checking your password\nPlease wait for authentication"
+                ctx.labels.authFailed = "That password did not match\nPlease check your input and try again"
+            }
+            load(data.filename, data.wrapped ? 492 : 1280, 768)
+            const items = data.controls.map(name => region(name).obj)
+            waitForRendering(theme)
+            const expected = items.map(layoutBounds)
+            for (const state of ["checking", "wrong password", "idle"]) {
+                ctx.auth.inProgress = state === "checking"
+                ctx.auth.isError = state === "wrong password"
+                ctx.auth.status = ctx.auth.inProgress ? ctx.labels.authenticating
+                    : ctx.auth.isError ? ctx.labels.authFailed : ctx.labels.prompt
+                wait(0) // process polish; compare geometry, not animation timing
+                for (let i = 0; i < items.length; i++)
+                    compare(layoutBounds(items[i]), expected[i], data.controls[i] + " in " + state)
+            }
         }
 
         function test_caption_idle_text() {
@@ -657,37 +885,25 @@ Item {
             verify(caption.visible)
         }
 
-        function test_materialyou_status_and_placeholder() {
-            load("MaterialYou.qml")
-            const placeholder = visibleMessage("slotMessageText", "PASSWORD REQUIRED")
-            verify(placeholder.parent === region("fieldFrame").obj)
-            const caption = region("statusText").obj
-            compare(caption.opacity, 0, "idle uses only the in-field prompt")
-            compare(caption.text, "")
-
+        function test_shared_status_caption(data) {
+            load(data.filename)
+            const field = region("authField")
+            const caption = visibleMessage("statusText", ctx.labels.prompt)
+            verify(region("statusText").y >= field.bottom - 0.75, "caption follows the password field")
+            verify(caption.font.pixelSize >= 9 && caption.font.pixelSize <= 12)
+            verify(caption.font.pixelSize < field.obj.fontPixelSize)
+            compare(caption.opacity, 0.8)
             ctx.auth.inProgress = true
             ctx.auth.status = ctx.labels.authenticating
             visibleMessage("statusText", ctx.labels.authenticating)
-            verify(!placeholder.visible)
-            ctx.auth.isError = true
+            compare(caption.opacity, 0.8)
             ctx.auth.inProgress = false
+            ctx.auth.isError = true
             ctx.auth.status = ctx.labels.authFailed
             visibleMessage("statusText", ctx.labels.authFailed)
-            verify(!placeholder.visible)
-            ctx.auth.status = "Token code:"
-            ctx.auth.isError = false
-            visibleMessage("statusText", "Token code:")
-            verify(!placeholder.visible)
-
-            ctx.auth.status = ctx.labels.prompt
-            verify(caption.visible && caption.opacity === 0 && caption.height > 0,
-                   "empty caption still reserves its layout slot")
-            verify(placeholder.visible)
-            theme.focusInput()
-            keyClick(Qt.Key_A)
-            tryCompare(ctx.auth.input, "text", "a")
-            verify(!placeholder.visible)
-            compare(caption.opacity, 0)
+            compare(caption.opacity, 1)
+            compare(caption.font.weight, Font.DemiBold)
+            compare(caption.color, caption.errorColor)
         }
 
         function collectCores(item, out) {

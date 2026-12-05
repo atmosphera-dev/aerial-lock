@@ -1,5 +1,5 @@
 import QtQuick
-import Qt5Compat.GraphicalEffects
+import QtQuick.Effects
 import "../Services"
 import "../Modules/Lock" as LockModule
 
@@ -30,6 +30,12 @@ FocusScope {
     required property LockContext context
     readonly property int authWriterToken: field.writerToken
     property Item backdrop: null
+    property real numberShadowRadius: 4 // logical pixels
+    property real numberShadowOffsetY: 2
+    property real numberShadowOpacity: 0.60
+    property real clockGlassTint: 0.45
+    readonly property bool numberShadowActive: root.numberShadowOpacity > 0
+        && root.GraphicsInfo.api !== GraphicsInfo.Software
 
     focus: true
 
@@ -42,13 +48,9 @@ FocusScope {
     }
     readonly property string uiFont: outfitFont.name !== "" ? outfitFont.name : "sans-serif"
 
-    // Reference dark palette, d45-raised: the qylock grays were tuned for
-    // the reference's dark scene and washed out over bright video. The
-    // dim-vs-main hierarchy is unchanged; the gray tier is lighter and the
-    // dim texts carry a dark shadow so foam highlights don't eat them.
+    // White-based secondary ink keeps a slight hierarchy against the clock.
     readonly property color mainText: "#ffffff"
-    readonly property color dimText: "#b8b8b8"
-    readonly property color subColor: "#a0a0a0"
+    readonly property color secondaryText: "#e6ffffff"
     readonly property color pillColor: "#080808"
     readonly property color pillBorder: "#1a1a1a"
     readonly property color pillInnerLine: "#222222"
@@ -149,11 +151,38 @@ FocusScope {
         readonly property real cy: height * 0.5
         readonly property real minR: 320 * root.s
         readonly property real secR: 480 * root.s
+        readonly property rect readingBounds: Qt.rect(indicatorPill.x, indicatorPill.y,
+            indicatorPill.width, indicatorPill.height)
+        readonly property real wheelExtent: Math.ceil(secR + 16 * root.s)
+        readonly property rect wheelBounds: Qt.rect(cx - wheelExtent, cy - wheelExtent,
+            wheelExtent * 2, wheelExtent * 2)
 
-        // The reading window at the axis: a prominent frosted frame. The
-        // current values read THROUGH it — the sharp near-axis content
-        // renders above it (z: 10), matching the reference's layering.
-        Rectangle {
+        function markOverlapsPill(mark: rect, degrees: real, pill: rect): bool {
+            const radians = degrees * Math.PI / 180
+            const c = Math.abs(Math.cos(radians))
+            const s = Math.abs(Math.sin(radians))
+            const halfW = (mark.width * c + mark.height * s) / 2
+            const halfH = (mark.width * s + mark.height * c) / 2
+            const cx = mark.x + mark.width / 2
+            const cy = mark.y + mark.height / 2
+            return cx + halfW >= pill.x && cx - halfW <= pill.x + pill.width
+                && cy + halfH >= pill.y && cy - halfH <= pill.y + pill.height
+        }
+
+        function visibleWheelCrop(viewWidth: real, viewHeight: real, offset: real,
+                                  originX: real, scale: real): rect {
+            // Invert the narrow-mode transformation. Clip the stationary
+            // effect to the viewport, not the two rotating mask textures.
+            const left = Math.max(wheelBounds.x, originX + (-offset - originX) / scale)
+            const right = Math.min(wheelBounds.x + wheelBounds.width, originX + (viewWidth - offset - originX) / scale)
+            const top = Math.max(wheelBounds.y, cy - viewHeight / (2 * scale))
+            const bottom = Math.min(wheelBounds.y + wheelBounds.height, cy + viewHeight / (2 * scale))
+            return Qt.rect(Math.floor(left), Math.floor(top), Math.max(0, Math.ceil(right) - Math.floor(left)),
+                Math.max(0, Math.ceil(bottom) - Math.floor(top)))
+        }
+
+        // Glass samples only the host's scenery, not either scale layer.
+        LockModule.FrostedSurface {
             id: indicatorPill
             objectName: "readingPill"
             z: 1
@@ -162,9 +191,7 @@ FocusScope {
             width: 330 * root.s
             height: 90 * root.s
             radius: 45 * root.s
-            color: Qt.rgba(1, 1, 1, 0.055)
-            border.color: Qt.rgba(1, 1, 1, 0.16)
-            border.width: 1 * root.s
+            backdrop: root.backdrop
             Rectangle {
                 x: 170 * root.s
                 anchors.verticalCenter: parent.verticalCenter
@@ -174,81 +201,74 @@ FocusScope {
             }
         }
 
-        // Soft layer: the whole scales, blurred and dimmed — the off-axis
-        // field recedes. One offscreen render of the group per tick.
-        Item {
-            id: scalesSoft
-            anchors.fill: parent
-            layer.enabled: true
-            layer.effect: FastBlur { radius: 2.2 * root.s }
+        // One stationary material samples the live scenery through the two
+        // rotating wheel textures. Stack the whole pass above the pill when
+        // the wheel envelope reaches it; no mark is reparented mid-rotation.
+        LockModule.FrostedLayer {
+            id: wheelGlass
+            objectName: "wheelGlass"
+            readonly property rect bounds: clockContainer.visibleWheelCrop(root.width, root.height,
+                clockContainer.x, root.hourPillCenter, root.narrowScale)
+            x: bounds.x
+            y: bounds.y
+            width: bounds.width
+            height: bounds.height
+            z: clockContainer.markOverlapsPill(clockContainer.wheelBounds, 0, clockContainer.readingBounds)
+                ? 10 : 0
+            scenery: root.backdrop
+            frostPigment: root.mainText
+            frostOpacity: root.clockGlassTint
+            adaptiveMode: "shadow"
+            dropShadowEnabled: true
+            shadowRadius: Math.round(root.numberShadowRadius)
+            shadowOffsetY: Math.round(root.numberShadowOffsetY)
+            shadowOpacity: root.numberShadowOpacity
 
-            ScaleRing {
-                objectName: "minuteScaleSoft"
+            maskContent: Item {
+                id: wheelMasks
                 anchors.fill: parent
-                angle: root.minuteAngle
-                radius: clockContainer.minR
-                labelRadius: clockContainer.minR - 35 * root.s
-                majorW: 2 * root.s; majorH: 18 * root.s
-                minorW: 1 * root.s; minorH: 10 * root.s
-                labelSize: 22 * root.s
-                sharpOnly: false
-            }
-            ScaleRing {
-                anchors.fill: parent
-                angle: root.secondAngle
-                objectName: "secondScaleSoft"
-                radius: clockContainer.secR
-                labelRadius: clockContainer.secR - 30 * root.s
-                majorW: 1.5 * root.s; majorH: 13 * root.s
-                minorW: 1 * root.s; minorH: 8 * root.s
-                labelSize: 16 * root.s
-                sharpOnly: false
-            }
-        }
-
-        // Sharp layer: only near-axis content, full bright, above the pill.
-        Item {
-            id: scalesSharp
-            anchors.fill: parent
-            z: 10
-
-            ScaleRing {
-                anchors.fill: parent
-                angle: root.minuteAngle
-                objectName: "minuteScaleSharp"
-                radius: clockContainer.minR
-                labelRadius: clockContainer.minR - 35 * root.s
-                majorW: 2 * root.s; majorH: 18 * root.s
-                minorW: 1 * root.s; minorH: 10 * root.s
-                labelSize: 22 * root.s
-                sharpOnly: true
-            }
-            ScaleRing {
-                anchors.fill: parent
-                angle: root.secondAngle
-                radius: clockContainer.secR
-                labelRadius: clockContainer.secR - 30 * root.s
-                majorW: 1.5 * root.s; majorH: 13 * root.s
-                minorW: 1 * root.s; minorH: 8 * root.s
-                labelSize: 16 * root.s
-                sharpOnly: true
-                objectName: "secondScaleSharp"
+                anchors.margins: wheelGlass.renderPadding
+                readonly property point wheelCenter: Qt.point(clockContainer.cx - wheelGlass.x,
+                    clockContainer.cy - wheelGlass.y)
+                ScaleRing {
+                    objectName: "minuteScale"
+                    rotation: root.minuteAngle
+                    radius: clockContainer.minR
+                    labelRadius: clockContainer.minR - 35 * root.s
+                    majorW: 2 * root.s; majorH: 18 * root.s
+                    minorW: 1 * root.s; minorH: 10 * root.s
+                    labelSize: 22 * root.s
+                    center: wheelMasks.wheelCenter
+                    captureMask: wheelGlass.materialActive
+                    ink: captureMask ? "white" : wheelGlass.fallbackColor
+                    labelFamily: root.uiFont
+                }
+                ScaleRing {
+                    objectName: "secondScale"
+                    rotation: root.secondAngle
+                    radius: clockContainer.secR
+                    labelRadius: clockContainer.secR - 30 * root.s
+                    majorW: 1.5 * root.s; majorH: 13 * root.s
+                    minorW: 1 * root.s; minorH: 8 * root.s
+                    labelSize: 16 * root.s
+                    center: wheelMasks.wheelCenter
+                    captureMask: wheelGlass.materialActive
+                    ink: captureMask ? "white" : wheelGlass.fallbackColor
+                    labelFamily: root.uiFont
+                }
             }
         }
 
         // Hour, left of the pill.
-        Text {
+        ClockGlassText {
             id: hourText
             objectName: "hourText"
             anchors.right: indicatorPill.left
             anchors.rightMargin: 40 * root.s
             anchors.verticalCenter: parent.verticalCenter
             text: Qt.formatTime(root.context.clock.now, "HH")
-            textFormat: Text.PlainText
-            font.family: root.uiFont
-            font.pixelSize: 110 * root.s
-            font.weight: Font.Black
-            color: root.mainText
+            fontPixelSize: 110 * root.s
+            fontWeight: Font.Black
         }
 
         // Date / weekday, right of the pill (below it in narrow mode).
@@ -260,24 +280,20 @@ FocusScope {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 5 * root.s
             Item { width: 1; height: root.narrowOrbital ? 24 * root.s : 0 }
-            Text {
+            ClockShadowText {
+                objectName: "clockDate"
                 text: Qt.formatDate(root.context.clock.now, "dd MMM yyyy").toUpperCase()
                 textFormat: Text.PlainText
                 font.family: root.uiFont
                 font.pixelSize: 13 * root.s
                 font.letterSpacing: 4 * root.s
-                color: root.subColor
-                style: Text.Raised
-                styleColor: "#80000000"
+                color: root.secondaryText
             }
-            Text {
+            ClockGlassText {
+                objectName: "clockWeekday"
                 text: Qt.formatDate(root.context.clock.now, "dddd").toUpperCase()
-                textFormat: Text.PlainText
-                font.family: root.uiFont
-                font.pixelSize: 18 * root.s
-                font.letterSpacing: 8 * root.s
-                font.weight: Font.Bold
-                color: root.mainText
+                fontPixelSize: 18 * root.s
+                fontLetterSpacing: 8 * root.s
             }
         }
 
@@ -345,7 +361,7 @@ FocusScope {
                 }
             }
         }
-        Text {
+        ClockShadowText {
             id: powerMessage
             objectName: "powerMessage"
             anchors.right: parent.right
@@ -360,9 +376,7 @@ FocusScope {
             font.family: root.uiFont
             font.pixelSize: 10 * root.s
             font.letterSpacing: (actionsRow.waiting ? 3 : 2) * root.s
-            color: actionsRow.failed ? "#ff4444" : actionsRow.waiting ? "white" : root.dimText
-            style: Text.Raised
-            styleColor: "#80000000"
+            color: actionsRow.failed ? root.errorColor : actionsRow.waiting ? root.mainText : root.secondaryText
         }
     }
 
@@ -385,7 +399,7 @@ FocusScope {
             objectName: "loginName"
             width: parent.width
             height: 32 * root.s
-            Text {
+            ClockShadowText {
                 id: userNameDisp
                 objectName: "userName"
                 anchors.right: parent.right
@@ -395,9 +409,7 @@ FocusScope {
                 font.pixelSize: 18 * root.s
                 font.weight: Font.Bold
                 font.letterSpacing: 8 * root.s
-                color: root.dimText
-                style: Text.Raised
-                styleColor: "#80000000"
+                color: root.secondaryText
             }
         }
 
@@ -409,10 +421,10 @@ FocusScope {
             height: 30 * root.s
 
             Text {
+                objectName: "waitingForKey"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                visible: root.context.auth.input.text.length === 0
-                         && root.context.auth.status.length === 0
+                visible: root.context.auth.input.text.length === 0 && statusCaption.idle
                 text: "WAITING FOR KEY"
                 font.family: root.uiFont
                 font.pixelSize: 10 * root.s
@@ -429,7 +441,9 @@ FocusScope {
                 objectName: "authField"
                 anchors.fill: parent
                 context: root.context
-                textColor: root.dimText
+                textColor: root.secondaryText
+                layer.enabled: root.numberShadowActive
+                layer.effect: ClockShadow {}
                 fontFamily: root.uiFont
                 fontPixelSize: 14 * root.s
                 fontLetterSpacing: 10 * root.s
@@ -459,7 +473,7 @@ FocusScope {
             width: parent.width
             height: 40 * root.s
 
-            Text {
+            ClockShadowText {
                 id: loginBtn
                 objectName: "enterKeyText"
                 anchors.right: parent.right
@@ -470,9 +484,7 @@ FocusScope {
                 font.pixelSize: 11 * root.s
                 font.letterSpacing: 4 * root.s
                 font.weight: Font.Bold
-                color: btnMa.containsMouse && !root.context.auth.inProgress ? root.mainText : root.dimText
-                style: Text.Raised
-                styleColor: "#80000000"
+                color: btnMa.containsMouse && !root.context.auth.inProgress ? root.mainText : root.secondaryText
                 Behavior on color { ColorAnimation { duration: 200 } }
                 Behavior on anchors.rightMargin { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
                 opacity: root.context.auth.input.text.length > 0 && !root.context.auth.inProgress ? 1.0 : 0
@@ -502,17 +514,19 @@ FocusScope {
 
         // Status row: real PAM prompts/errors, right-aligned, wrapping.
         LockModule.AuthStatusCaption {
+            id: statusCaption
             width: parent.width
             minimumHeight: 15 * root.s
             verticalAlignment: Text.AlignBottom
             horizontalAlignment: Text.AlignRight
             context: root.context
+            idleText: ""
             fieldFontPixelSize: field.fontPixelSize
-            normalColor: root.dimText
+            normalColor: root.secondaryText
             errorColor: root.errorColor
-            style: Text.Raised
-            styleColor: "#80000000"
             font.family: root.uiFont
+            layer.enabled: root.numberShadowActive
+            layer.effect: ClockShadow {}
         }
     }
 
@@ -531,11 +545,10 @@ FocusScope {
         NumberAnimation { target: shakeShift; property: "x"; to: 0; duration: 50; easing.type: Easing.InOutSine }
     }
 
-    // One 60-tick numbered scale. Shared by the soft (blurred, dim) and
-    // sharp (near-axis, bright) layers so the trigonometry is written once.
+    // Cache the static wheel once at output DPR. The angle belongs to its
+    // layer transform; only resize/font changes repaint the mark delegates.
     component ScaleRing: Item {
         id: ring
-        required property real angle
         required property real radius
         required property real labelRadius
         required property real majorW
@@ -543,55 +556,50 @@ FocusScope {
         required property real minorW
         required property real minorH
         required property real labelSize
-        property bool sharpOnly: false
+        required property point center
+        required property color ink
+        required property string labelFamily
+        required property bool captureMask
+        readonly property real extent: Math.ceil(radius + majorH)
+        x: center.x - extent
+        y: center.y - extent
+        width: extent * 2
+        height: width
+        transformOrigin: Item.Center
+        layer.enabled: captureMask
+        layer.smooth: true
 
         Repeater {
             model: 60
             delegate: Item {
-                z: ring.sharpOnly ? 10 : 0
-                property real base: index * 6
-                property real relAngle: {
-                    var a = (base + ring.angle) % 360
-                    if (a > 180) a -= 360
-                    if (a < -180) a += 360
-                    return a
-                }
-                property real spotlight: Math.max(0, 1.0 - Math.abs(relAngle) / 4.0)
-                property bool isMajor: index % 5 === 0
-                property real disp: (base + ring.angle) * Math.PI / 180
-                property real tx: clockContainer.cx + ring.radius * Math.cos(disp)
-                property real ty: clockContainer.cy + ring.radius * Math.sin(disp)
-                visible: tx > -600 * root.s && tx < root.width + 600 * root.s
-                         && (!ring.sharpOnly || spotlight > 0)
+                id: tick
+                required property int index
+                readonly property bool isMajor: index % 5 === 0
+                readonly property real degrees: index * 6
+                readonly property real radians: degrees * Math.PI / 180
                 Rectangle {
-                    x: parent.tx - width / 2
-                    y: parent.ty - height / 2
-                    width: isMajor ? ring.majorW : ring.minorW
-                    height: isMajor ? ring.majorH : ring.minorH
-                    color: ring.sharpOnly
-                        ? Qt.rgba(1, 1, 1, 1.0)
-                        // d45: off-axis alphas raised — the ticks vanished
-                        // over bright video (user-directed contrast fix).
-                        : Qt.rgba(1, 1, 1, spotlight > 0 ? 0.55 : (isMajor ? 0.30 : 0.16))
-                    rotation: disp * 180 / Math.PI + 90
+                    objectName: ring.objectName + "Tick" + tick.index
+                    x: ring.extent + ring.radius * Math.cos(tick.radians) - width / 2
+                    y: ring.extent + ring.radius * Math.sin(tick.radians) - height / 2
+                    width: tick.isMajor ? ring.majorW : ring.minorW
+                    height: tick.isMajor ? ring.majorH : ring.minorH
+                    color: ring.ink
+                    rotation: tick.degrees + 90
                     antialiasing: true
                     transformOrigin: Item.Center
                 }
                 Text {
-                    visible: isMajor
-                    objectName: ring.objectName + "Label" + index
-                    property real nRad: ring.labelRadius
-                    x: clockContainer.cx + nRad * Math.cos(disp) - width / 2
-                    y: clockContainer.cy + nRad * Math.sin(disp) - height / 2
-                    text: String(index).padStart(2, '0')
+                    visible: tick.isMajor
+                    objectName: ring.objectName + "Label" + tick.index
+                    x: ring.extent + ring.labelRadius * Math.cos(tick.radians) - width / 2
+                    y: ring.extent + ring.labelRadius * Math.sin(tick.radians) - height / 2
+                    text: String(tick.index).padStart(2, '0')
                     textFormat: Text.PlainText
-                    font.family: root.uiFont
+                    font.family: ring.labelFamily
                     font.pixelSize: ring.labelSize
-                    font.weight: spotlight > 0.5 ? Font.Bold : Font.Normal
-                    color: ring.sharpOnly
-                        ? Qt.rgba(1, 1, 1, 1.0)
-                        : Qt.rgba(1, 1, 1, spotlight > 0 ? 0.3 : 0.16)
-                    rotation: disp * 180 / Math.PI
+                    color: ring.ink
+                    renderType: Text.CurveRendering
+                    rotation: tick.degrees
                     transformOrigin: Item.Center
                     antialiasing: true
                 }
@@ -599,18 +607,47 @@ FocusScope {
         }
     }
 
+    component ClockShadow: MultiEffect {
+        objectName: "clockShadow"
+        shadowEnabled: true
+        shadowColor: "black"
+        blurMax: 16
+        shadowBlur: root.numberShadowRadius / blurMax
+        shadowVerticalOffset: root.numberShadowOffsetY
+        shadowOpacity: root.numberShadowOpacity
+    }
+
+    component ClockShadowText: Text {
+        layer.enabled: root.numberShadowActive
+        layer.effect: ClockShadow {}
+    }
+
+    component ClockGlassText: LockModule.FrostedText {
+        scenery: root.backdrop
+        fontFamily: root.uiFont
+        frostPigment: root.mainText
+        frostOpacity: root.clockGlassTint
+        frostEdgeOpacity: 0.40
+        adaptiveMode: "shadow"
+        dropShadowEnabled: true
+        shadowRadius: Math.round(root.numberShadowRadius)
+        shadowOffsetY: Math.round(root.numberShadowOffsetY)
+        shadowOpacity: root.numberShadowOpacity
+        z: 2
+    }
+
     // Reference strip styling over the common intent/focus control.
     component CwAction: LockModule.PowerActionButton {
         id: actionButton
         width: actTxt.width + 20 * root.s
         height: 15 * root.s
-        Text {
+        ClockShadowText {
             id: actTxt
             anchors.right: parent.right
             anchors.rightMargin: actionButton.activeFocus || actionButton.hovered ? 15 * root.s : 0
             text: label.toUpperCase()
             textFormat: Text.PlainText
-            color: actionButton.activeFocus || actionButton.hovered ? "white" : root.dimText
+            color: actionButton.activeFocus || actionButton.hovered ? root.mainText : root.secondaryText
             font.family: root.uiFont
             font.pixelSize: 10 * root.s
             font.letterSpacing: 3 * root.s
