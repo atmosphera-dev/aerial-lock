@@ -1,4 +1,5 @@
 import QtQuick
+import QtQml.Models
 import "../Services"
 import "../Modules/Lock" as LockModule
 
@@ -18,6 +19,10 @@ FocusScope {
     required property LockContext context
     readonly property int authWriterToken: field.writerToken
     property Item backdrop: null
+    // Clock appearance is independent of the lock's session and auth state.
+    // A caller may supply a visual treatment; the locker uses these defaults.
+    property var clockAppearance: ({})
+    readonly property alias clockPixelSize: clockText.fontPixelSize
 
     focus: true
 
@@ -31,12 +36,13 @@ FocusScope {
 
     // Date above the clock, both centered on the surface's vertical axis.
     LockModule.MacintoshFrostedText {
+        id: clockText
         objectName: "macintoshClock"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Math.round(root.height * 0.10)
         scenery: root.backdrop
-        dateText: Qt.formatDate(root.context.clock.now, "dddd, MMMM d")
+        dateText: (root.clockAppearance.showDate ?? true) ? Qt.formatDate(root.context.clock.now, "dddd, MMMM d") : ""
         dateFontFamily: LockModule.MacintoshFonts.dateFamily
         dateFontPixelSize: Math.round(Math.min(root.vmin * 0.034, 36))
         lineSpacing: Math.round(root.height * 0.012)
@@ -44,6 +50,36 @@ FocusScope {
         fontPixelSize: root.defaultClockSize()
         fontFamily: LockModule.MacintoshFonts.clockFamily
         fontBold: false
+    }
+
+    Instantiator {
+        readonly property var appearanceKeys: ["fontPixelSize", "fontFamily", "fontWeight", "fontStyleName", "fontAxes", "fontFeatures",
+            "glassEnabled", "dropShadowEnabled", "shadowRadius", "shadowOffsetY", "shadowOpacity",
+            "frostPigment", "frostOpacity", "frostBlurRadius", "frostSaturationLift", "frostBrightnessLift",
+            "frostEdgePigment", "frostEdgeOpacity", "frostEdgeWidth", "tintShadeFactor", "adaptiveMode",
+            "adaptiveEdgeStrength", "adaptiveShadowStrength", "adaptiveVibrancyStrength",
+            "adaptiveEdgeShadowStrength", "adaptiveDarkenStrength", "adaptivePivot"]
+        model: appearanceKeys
+        delegate: Binding {
+            id: override
+            required property string modelData
+            readonly property var overrideValue: root.clockAppearance[override.modelData]
+            target: clockText
+            property: override.modelData
+            when: false
+
+            function updateOverride() {
+                if (overrideValue === undefined) {
+                    when = false
+                    return
+                }
+                value = overrideValue
+                when = true
+            }
+
+            onOverrideValueChanged: updateOverride()
+            Component.onCompleted: updateOverride()
+        }
     }
 
     // Bottom cluster: name, compact field, status — one centered column;
