@@ -9,6 +9,30 @@ Notable user-facing changes are recorded here, following
 
 - **When no video is ready** can show a chosen image or Atmosphera's
   wallpaper on each monitor. Solid color remains the default and last fallback.
+- One random opening video is shared by all monitors during each lock.
+- A source-only frost playground previews the shipped themes and compares
+  glass settings and 16 OFL typefaces without locking the session.
+
+### Changed
+
+- Macintosh uses a larger, bundled Bebas Neue clock with smooth frosted glass
+  edges and a shadow that adapts to the backdrop.
+- Windows 7 has a softer, more strongly blurred taskbar; Enfield has a frosted
+  password field. Clockwork uses glass for its time and wheels, with soft
+  shadows and white date and login text.
+
+### Fixed
+
+- Password feedback is a small, consistent caption, and changing standard
+  authentication states no longer moves the field. Windows 7 uses its
+  **Locked** line, and Material You and Clockwork show the idle prompt once.
+- Aerial settings stay available during service outages and preserve source
+  edits during recovery. Opening Aerial from the tray uses a fresh activation
+  token for that action.
+- Recent activity shows published clip titles and keeps supporting details
+  separate from the title and cache status.
+- Automatic downloads wait when the cache cannot fit a clip, and cleanup
+  retries after disk space recovers without dropping cache recovery state.
 
 ## [0.4.1] - 2026-11-24
 
