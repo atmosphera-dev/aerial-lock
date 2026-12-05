@@ -233,25 +233,18 @@ FocusScope {
 
         Item { width: 1; height: 22 * root.s }
 
-        // Standalone translucent password pill.
-        Item {
+        // Only the pill silhouette is frosted; the native editor stays in front.
+        LockModule.FrostedSurface {
             id: fieldPill
             objectName: "fieldPill"
             width: parent.width
             height: 48 * root.s
+            radius: height / 2
+            backdrop: root.backdrop
             anchors.horizontalCenter: parent.horizontalCenter
 
-            Rectangle {
-                anchors.fill: parent
-                radius: 24 * root.s
-                color: Qt.rgba(1, 1, 1, field.hasActiveFocus ? 0.10 : 0.06)
-                border.color: field.hasActiveFocus
-                              ? Qt.rgba(root.sakuraPink.r, root.sakuraPink.g, root.sakuraPink.b, 0.6)
-                              : Qt.rgba(1, 1, 1, 0.10)
-                border.width: 1 * root.s
-                Behavior on border.color { ColorAnimation { duration: 300 } }
-                Behavior on color { ColorAnimation { duration: 300 } }
-            }
+            // Contrast belongs to the ink, not the sampled glass material.
+            readonly property color inkOutline: "#21151c"
 
             // Leading pink indicator.
             Rectangle {
@@ -274,8 +267,10 @@ FocusScope {
                 visible: root.context.auth.input.text.length === 0
                          && root.context.auth.status.length === 0
                 text: "password"
-                color: "white"
-                opacity: 0.2
+                color: root.mistWhite
+                style: Text.Outline
+                styleColor: fieldPill.inkOutline
+                opacity: 0.8
                 font.family: root.uiFont
                 font.pixelSize: 13 * root.s
                 font.letterSpacing: 2 * root.s
@@ -299,6 +294,16 @@ FocusScope {
                 fontLetterSpacing: 8 * root.s
                 maskCharacter: "✦"
                 selectionColor: root.sakuraPink
+                selectedTextColor: fieldPill.inkOutline
+                // TextInput has no outline style. Shadow the native ink, not
+                // a duplicate masked string or the glass behind it.
+                layer.enabled: root.GraphicsInfo.api !== GraphicsInfo.Software
+                layer.effect: DropShadow {
+                    color: fieldPill.inkOutline
+                    radius: 2
+                    samples: 5
+                    spread: 0.65
+                }
                 // The pink glowing star caret: draw-only; the native editor
                 // positions it.
                 cursorDelegate: Component {
@@ -307,14 +312,16 @@ FocusScope {
                         visible: field.hasActiveFocus && !field.inputBusy
                         text: "✦"
                         color: root.sakuraPink
+                        style: Text.Outline
+                        styleColor: fieldPill.inkOutline
                         font.family: root.uiFont
                         font.pixelSize: 13 * root.s
-                        layer.enabled: true
+                        layer.enabled: root.GraphicsInfo.api !== GraphicsInfo.Software
                         layer.effect: DropShadow { color: root.sakuraPink; radius: 8; samples: 16 }
                         SequentialAnimation on opacity {
                             loops: Animation.Infinite
                             running: caret.visible
-                            NumberAnimation { to: 0.2; duration: 600; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 0.55; duration: 600; easing.type: Easing.InOutSine }
                             NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
                         }
                     }
@@ -348,6 +355,8 @@ FocusScope {
                     anchors.centerIn: parent
                     text: "›"
                     color: root.sakuraLight
+                    style: Text.Outline
+                    styleColor: fieldPill.inkOutline
                     font.family: root.uiFont
                     font.pixelSize: 20 * root.s
                     opacity: root.context.auth.input.text.length > 0 && submitBtn.enabled ? 1.0 : 0.4
