@@ -291,21 +291,16 @@ FocusScope {
 
         // Reserved status region: genuine PAM prompts/errors, wrapping and
         // growing instead of clipping instructions.
-        Text {
-            id: statusText
-            objectName: "statusText"
+        LockModule.AuthStatusCaption {
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(318 * root.s, root.width - 60 * root.s)
             height: Math.max(implicitHeight, 15 * root.s)
             verticalAlignment: Text.AlignTop
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            visible: text.length > 0
-            text: root.context.auth.status
-            textFormat: Text.PlainText
+            context: root.context
+            fieldFontPixelSize: field.fontPixelSize
             font.family: root.uiFont
-            font.pixelSize: 12 * root.s
-            color: root.context.auth.isError ? "#ffddaa" : "#dce8f0"
+            normalColor: "#dce8f0"
+            errorColor: "#ffddaa"
             style: Text.Raised
             styleColor: "#60000000"
         }

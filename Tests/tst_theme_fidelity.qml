@@ -128,10 +128,7 @@ Item {
             load(data.filename)
             ctx.auth.status = "<b>Code</b> &amp; <i>token</i>"
             wait(300)
-            // MaterialYou shows this short, pre-typing message in its named
-            // placeholder slot; wrapped/typing instructions use statusText.
-            var messageName = data.filename === "MaterialYou.qml" ? "slotMessageText" : "statusText"
-            var text = visibleMessage(messageName, ctx.auth.status)
+            var text = visibleMessage("statusText", ctx.auth.status)
             var format = text.textFormat
             var paintedWidth = text.contentWidth
             var paintedHeight = text.contentHeight
@@ -554,6 +551,31 @@ Item {
             close(clock.frostEdgeWidth, 1, "frost edge remains one logical pixel")
             insideSurface(clock, "date and clock")
             close(region("macintoshClock").cx, data.w / 2, "date and clock centered")
+        }
+
+        function test_shared_status_caption_data() {
+            return bundledThemes.map(filename => ({tag: filename, filename}))
+        }
+
+        function test_shared_status_caption(data) {
+            load(data.filename)
+            const field = region("authField")
+            const caption = visibleMessage("statusText", ctx.labels.prompt)
+            verify(region("statusText").y >= field.bottom - 0.75, "caption follows the password field")
+            verify(caption.font.pixelSize >= 9 && caption.font.pixelSize <= 12)
+            verify(caption.font.pixelSize < field.obj.fontPixelSize)
+            compare(caption.opacity, 0.8)
+            ctx.auth.inProgress = true
+            ctx.auth.status = ctx.labels.authenticating
+            visibleMessage("statusText", ctx.labels.authenticating)
+            compare(caption.opacity, 0.8)
+            ctx.auth.inProgress = false
+            ctx.auth.isError = true
+            ctx.auth.status = ctx.labels.authFailed
+            visibleMessage("statusText", ctx.labels.authFailed)
+            compare(caption.opacity, 1)
+            compare(caption.font.weight, Font.DemiBold)
+            compare(caption.color, caption.errorColor)
         }
 
         function collectCores(item, out) {

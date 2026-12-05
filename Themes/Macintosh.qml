@@ -85,19 +85,13 @@ FocusScope {
             }
         }
 
-        Text {
-            objectName: "statusText"
+        LockModule.AuthStatusCaption {
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(root.width * 0.8, 420)
-            visible: text.length > 0
-            text: root.context.auth.status
-            textFormat: Text.PlainText
-            color: root.context.auth.isError
-                ? root.context.colors.textError
-                : root.context.colors.text
-            font.pixelSize: Math.round(Math.min(root.vmin * 0.02, 18))
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
+            context: root.context
+            fieldFontPixelSize: field.fontPixelSize
+            style: Text.Raised
+            styleColor: "#b3000000"
         }
     }
 }

@@ -369,23 +369,18 @@ FocusScope {
 
         // Real PAM status/errors where the reference error row sits, with
         // enough height for wrapping.
-        Text {
-            id: statusText
-            objectName: "statusText"
+        LockModule.AuthStatusCaption {
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width
-            height: Math.max(implicitHeight, 15 * root.s)
+            minimumHeight: 15 * root.s
             verticalAlignment: Text.AlignBottom
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            visible: text.length > 0
-            text: root.context.auth.status
-            textFormat: Text.PlainText
-            color: root.context.auth.isError ? "#e08090" : root.mistWhite
-            opacity: root.context.auth.isError ? 1.0 : 0.7
+            context: root.context
+            fieldFontPixelSize: field.fontPixelSize
+            normalColor: root.mistWhite
+            errorColor: "#e08090"
             font.family: root.uiFont
-            font.pixelSize: 11 * root.s
-            font.letterSpacing: 2 * root.s
+            style: Text.Raised
+            styleColor: "#b3000000"
         }
     }
 

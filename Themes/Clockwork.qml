@@ -501,23 +501,18 @@ FocusScope {
         }
 
         // Status row: real PAM prompts/errors, right-aligned, wrapping.
-        Text {
-            id: statusText
-            objectName: "statusText"
+        LockModule.AuthStatusCaption {
             width: parent.width
-            height: Math.max(implicitHeight, 15 * root.s)
+            minimumHeight: 15 * root.s
             verticalAlignment: Text.AlignBottom
             horizontalAlignment: Text.AlignRight
-            wrapMode: Text.WordWrap
-            visible: text.length > 0
-            text: root.context.auth.status
-            textFormat: Text.PlainText
-            color: root.context.auth.isError ? root.errorColor : root.dimText
+            context: root.context
+            fieldFontPixelSize: field.fontPixelSize
+            normalColor: root.dimText
+            errorColor: root.errorColor
             style: Text.Raised
             styleColor: "#80000000"
             font.family: root.uiFont
-            font.pixelSize: 10 * root.s
-            font.letterSpacing: 2 * root.s
         }
     }
 

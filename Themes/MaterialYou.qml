@@ -63,19 +63,6 @@ FocusScope {
     readonly property color errorText: "#B83A5E"
     readonly property color userPillSurface: seeded ? tone("#F9F5FC") : "#F9F5FC"
 
-    // The real PAM prompt/error text for the field slot: shown whenever it
-    // differs from the routine password prompt (or is an error); at rest the
-    // reference's static placeholder shows instead.
-    readonly property bool hasNonRoutineStatus: context.auth.isError
-        || (context.auth.status.length > 0 && context.auth.status !== context.labels.prompt)
-    readonly property string slotMessage: {
-        var st = context.auth.status
-        if (hasNonRoutineStatus)
-            return st
-        return "PASSWORD REQUIRED"
-    }
-    readonly property bool statusNeedsWrap: slotMetrics.advanceWidth > 296 * s
-
     function focusInput() {
         if (context.power.confirmationRequired) powerArea.focusFirst()
         else field.focusField()
@@ -354,14 +341,16 @@ FocusScope {
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
                             visible: root.context.auth.input.text.length === 0
-                                     && !root.statusNeedsWrap
-                            text: root.slotMessage
+                                && !root.context.auth.inProgress && !root.context.auth.isError
+                                && (root.context.auth.status.length === 0
+                                    || root.context.auth.status === root.context.labels.prompt)
+                            text: "PASSWORD REQUIRED"
                             textFormat: Text.PlainText
                             font.family: root.uiFont
                             font.pixelSize: 11 * root.s
                             font.bold: true
                             font.letterSpacing: 1.5 * root.s
-                            color: root.context.auth.isError ? root.errorText : root.muted
+                            color: root.muted
                         }
 
                         LockModule.AuthField {
@@ -378,22 +367,13 @@ FocusScope {
                         }
                     }
 
-                    // Instructions leave the overlapping placeholder slot
-                    // while typing, and wrap here whenever they need room.
-                    Text {
-                        objectName: "statusText"
-                        visible: root.statusNeedsWrap
-                                 || (root.hasNonRoutineStatus && root.context.auth.input.text.length > 0)
+                    LockModule.AuthStatusCaption {
                         width: parent.width
-                        wrapMode: Text.WordWrap
-                        horizontalAlignment: Text.AlignHCenter
-                        text: root.slotMessage
-                        textFormat: Text.PlainText
+                        context: root.context
+                        fieldFontPixelSize: field.fontPixelSize
                         font.family: root.uiFont
-                        font.pixelSize: 11 * root.s
-                        font.bold: true
-                        font.letterSpacing: 1.5 * root.s
-                        color: root.context.auth.isError ? root.errorText : root.muted
+                        normalColor: root.inkMid
+                        errorColor: root.errorText
                     }
 
                     // Working UNLOCK fills the card's bottom row.
@@ -461,16 +441,6 @@ FocusScope {
                 }
             }
         }
-    }
-
-    // Measure for the wrap decision without rendering twice.
-    TextMetrics {
-        id: slotMetrics
-        font.family: root.uiFont
-        font.pixelSize: 11 * root.s
-        font.bold: true
-        font.letterSpacing: 1.5 * root.s
-        text: root.slotMessage
     }
 
     // Nonblocking failure feedback: card shake, returns to rest.
