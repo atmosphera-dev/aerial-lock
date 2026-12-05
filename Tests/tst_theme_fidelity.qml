@@ -584,7 +584,7 @@ Item {
         }
 
         function test_shared_status_caption_data() {
-            return bundledThemes.filter(filename => filename !== "Windows7.qml").map(filename => ({tag: filename, filename}))
+            return bundledThemes.filter(filename => filename !== "Windows7.qml" && filename !== "MaterialYou.qml").map(filename => ({tag: filename, filename}))
         }
 
         function test_shared_status_caption(data) {
@@ -655,6 +655,39 @@ Item {
             ctx.auth.status = "Token code:"
             compare(caption.text, "Token code:")
             verify(caption.visible)
+        }
+
+        function test_materialyou_status_and_placeholder() {
+            load("MaterialYou.qml")
+            const placeholder = visibleMessage("slotMessageText", "PASSWORD REQUIRED")
+            verify(placeholder.parent === region("fieldFrame").obj)
+            const caption = region("statusText").obj
+            compare(caption.opacity, 0, "idle uses only the in-field prompt")
+            compare(caption.text, "")
+
+            ctx.auth.inProgress = true
+            ctx.auth.status = ctx.labels.authenticating
+            visibleMessage("statusText", ctx.labels.authenticating)
+            verify(!placeholder.visible)
+            ctx.auth.isError = true
+            ctx.auth.inProgress = false
+            ctx.auth.status = ctx.labels.authFailed
+            visibleMessage("statusText", ctx.labels.authFailed)
+            verify(!placeholder.visible)
+            ctx.auth.status = "Token code:"
+            ctx.auth.isError = false
+            visibleMessage("statusText", "Token code:")
+            verify(!placeholder.visible)
+
+            ctx.auth.status = ctx.labels.prompt
+            verify(caption.visible && caption.opacity === 0 && caption.height > 0,
+                   "empty caption still reserves its layout slot")
+            verify(placeholder.visible)
+            theme.focusInput()
+            keyClick(Qt.Key_A)
+            tryCompare(ctx.auth.input, "text", "a")
+            verify(!placeholder.visible)
+            compare(caption.opacity, 0)
         }
 
         function collectCores(item, out) {

@@ -341,9 +341,7 @@ FocusScope {
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
                             visible: root.context.auth.input.text.length === 0
-                                && !root.context.auth.inProgress && !root.context.auth.isError
-                                && (root.context.auth.status.length === 0
-                                    || root.context.auth.status === root.context.labels.prompt)
+                                && statusCaption.idle
                             text: "PASSWORD REQUIRED"
                             textFormat: Text.PlainText
                             font.family: root.uiFont
@@ -368,8 +366,10 @@ FocusScope {
                     }
 
                     LockModule.AuthStatusCaption {
+                        id: statusCaption
                         width: parent.width
                         context: root.context
+                        idleText: ""
                         fieldFontPixelSize: field.fontPixelSize
                         font.family: root.uiFont
                         normalColor: root.inkMid
