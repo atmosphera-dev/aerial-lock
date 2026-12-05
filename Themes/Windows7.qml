@@ -23,6 +23,7 @@ FocusScope {
     required property LockContext context
     readonly property int authWriterToken: field.writerToken
     property Item backdrop: null
+    property int taskbarBlurRadius: 24 // logical pixels
 
     focus: true
 
@@ -142,16 +143,19 @@ FocusScope {
 
         Item { width: 1; height: 4 * root.s }
 
-        Text {
-            id: lockedLabel
-            objectName: "lockedLabel"
+        LockModule.AuthStatusCaption {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Locked"
+            width: Math.min(318 * root.s, root.width - 60 * root.s)
+            context: root.context
+            idleText: "Locked"
+            fieldFontPixelSize: field.fontPixelSize
             font.family: root.uiFont
             font.pixelSize: 14 * root.s
-            color: "#c8dce8"
-            style: Text.Raised
-            styleColor: "#40000000"
+            normalColor: "#c8dce8"
+            errorColor: "#ffddaa"
+            opacity: 1
+            style: Text.Outline
+            styleColor: "#a0000000"
         }
 
         Item { width: 1; height: 14 * root.s }
@@ -187,6 +191,7 @@ FocusScope {
                 // Placeholder lives outside the core, driven by the shared
                 // draft's emptiness; it never hides a real PAM status.
                 Text {
+                    objectName: "passwordPlaceholder"
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 6 * root.s
@@ -287,28 +292,10 @@ FocusScope {
             }
         }
 
-        Item { width: 1; height: 8 * root.s }
-
-        // Reserved status region: genuine PAM prompts/errors, wrapping and
-        // growing instead of clipping instructions.
-        LockModule.AuthStatusCaption {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(318 * root.s, root.width - 60 * root.s)
-            height: Math.max(implicitHeight, 15 * root.s)
-            verticalAlignment: Text.AlignTop
-            context: root.context
-            fieldFontPixelSize: field.fontPixelSize
-            font.family: root.uiFont
-            normalColor: "#dce8f0"
-            errorColor: "#ffddaa"
-            style: Text.Raised
-            styleColor: "#60000000"
-        }
-
     }
 
     // ---- Footer bar ----
-    Item {
+    LockModule.FrostedSurface {
         id: bottomBar
         objectName: "footerBar"
         anchors.bottom: parent.bottom
@@ -319,6 +306,14 @@ FocusScope {
         readonly property bool narrow: powerRow.visible && root.width / 2 - clockRow.implicitWidth / 2
                 < powerRow.normalWidth + 40 * root.s
         height: (narrow ? 30 * root.s : 0) + Math.max(52 * root.s, powerRow.height)
+
+        // Keep the original Aero colors and highlight over the ungraded blur.
+        backdrop: root.backdrop
+        frostBlurRadius: root.taskbarBlurRadius
+        tintColor: "transparent"
+        frostEdgeOpacity: 0
+        frostSaturationLift: 0
+        frostBrightnessLift: 0
 
         Rectangle {
             anchors.fill: parent
@@ -466,7 +461,7 @@ FocusScope {
             AnchorChanges {
                 target: clockRow
                 anchors.verticalCenter: undefined
-                anchors.bottom: bottomBar.bottom
+                anchors.bottom: bottomBar.contentItem.bottom
             }
         }
     }

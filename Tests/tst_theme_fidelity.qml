@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../Services" as Services
+import "../Modules/Lock" as LockModule
 
 // d44 theme fidelity: element inventory and mapped-rectangle geometry of
 // the four qylock-derived themes against the frozen inventory
@@ -16,6 +17,16 @@ Item {
     Component {
         id: contextComponent
         Services.LockContext {}
+    }
+
+    Component {
+        id: captionComponent
+        LockModule.AuthStatusCaption { fieldFontPixelSize: 16 }
+    }
+
+    Component {
+        id: sceneryComponent
+        Rectangle { anchors.fill: parent; color: "#182028" }
     }
 
     TestCase {
@@ -322,14 +333,33 @@ Item {
 
         function test_windows7_status_and_placeholder() {
             load("Windows7.qml")
-            var status = region("statusText").obj
-            verify(status.visible, "win7 status region renders the initial prompt")
-            compare(status.text, ctx.auth.status)
-            var before = status.height
+            const status = visibleMessage("statusText", "Locked")
+            const name = region("userName")
+            const field = region("fieldFrame")
+            const line = region("statusText")
+            close(line.cx, name.cx, "win7 status is centered under the name")
+            verify(line.y >= name.bottom && line.bottom <= field.y,
+                   "win7 status belongs between the name and the field")
+            verify(findByName(theme, "lockedLabel") === null, "no separate static Locked label")
+            const placeholder = visibleMessage("passwordPlaceholder", "Password")
+            verify(field.obj === placeholder.parent, "Password stays inside the field")
+
+            ctx.auth.inProgress = true
+            ctx.auth.status = ctx.labels.authenticating
+            visibleMessage("statusText", ctx.labels.authenticating)
+            ctx.auth.inProgress = false
+            ctx.auth.isError = true
+            ctx.auth.status = ctx.labels.authFailed
+            visibleMessage("statusText", ctx.labels.authFailed)
+            compare(status.color, status.errorColor)
+
+            const before = status.height
             ctx.auth.status = "D44 challenge: a long multi-line verification code prompt that must wrap rather than clip"
             ctx.auth.isError = false
             tryVerify(function () { return status.height > before }, 1000,
                       "win7 status grows for a long real message")
+            ctx.auth.status = ""
+            visibleMessage("statusText", "Locked")
         }
 
         // ---- MaterialYou ----
@@ -554,7 +584,7 @@ Item {
         }
 
         function test_shared_status_caption_data() {
-            return bundledThemes.map(filename => ({tag: filename, filename}))
+            return bundledThemes.filter(filename => filename !== "Windows7.qml").map(filename => ({tag: filename, filename}))
         }
 
         function test_shared_status_caption(data) {
@@ -576,6 +606,55 @@ Item {
             compare(caption.opacity, 1)
             compare(caption.font.weight, Font.DemiBold)
             compare(caption.color, caption.errorColor)
+        }
+
+        function test_windows7_footer_glass() {
+            load("Windows7.qml")
+            const scenery = createTemporaryObject(sceneryComponent, root)
+            const glass = findByName(theme, "footerBar") as LockModule.FrostedSurface
+            verify(glass !== null, "the taskbar uses the shared glass surface")
+            const sample = findByName(glass, "frostedBackdropSample")
+            verify(sample !== null)
+            compare(sample.sourceItem, null)
+            theme.backdrop = scenery
+            compare(sample.sourceItem, scenery)
+            verify(sample.live)
+            compare(glass.frostBlurRadius, 24)
+            const clock = region("clockRow").obj
+            compare(clock.parent, glass.contentItem, "the clock is foreground, not part of the glass mask")
+            theme.taskbarBlurRadius = 37
+            compare(glass.frostBlurRadius, 37)
+            theme.backdrop = null
+            compare(sample.sourceItem, null)
+        }
+
+        function test_caption_idle_text() {
+            const caption = captionComponent.createObject(root, {context: ctx}) as LockModule.AuthStatusCaption
+            verify(caption !== null)
+            theme = caption // cleanup destroys the consumer before its context
+            ctx.labels.prompt = "Localized default prompt"
+            ctx.auth.status = ctx.labels.prompt
+            compare(caption.text, ctx.labels.prompt)
+
+            caption.idleText = "Locked"
+            compare(caption.text, "Locked")
+            ctx.auth.status = ""
+            compare(caption.text, "Locked")
+
+            caption.idleText = ""
+            ctx.auth.status = ctx.labels.prompt
+            compare(caption.text, "")
+            verify(caption.visible && caption.opacity === 0 && caption.height > 0,
+                   "empty caption still reserves its layout slot")
+            ctx.auth.inProgress = true
+            compare(caption.text, ctx.labels.prompt)
+            ctx.auth.inProgress = false
+            ctx.auth.isError = true
+            compare(caption.text, ctx.labels.prompt)
+            ctx.auth.isError = false
+            ctx.auth.status = "Token code:"
+            compare(caption.text, "Token code:")
+            verify(caption.visible)
         }
 
         function collectCores(item, out) {
