@@ -527,6 +527,35 @@ Item {
             compare(cores.length, 1, "macintosh embeds exactly one AuthField core")
         }
 
+        function test_macintosh_bundled_clock_data() {
+            return [{tag: "1080p", w: 1920, h: 1080, size: 302},
+                    {tag: "800p", w: 1280, h: 800, size: 224},
+                    {tag: "1080p at 2x", w: 960, h: 540, size: 151},
+                    {tag: "800p at 2x", w: 640, h: 400, size: 112},
+                    {tag: "capped", w: 2560, h: 1440, size: 340}]
+        }
+
+        function test_macintosh_bundled_clock(data) {
+            load("Macintosh.qml", data.w, data.h)
+            ctx._clockTimer.stop()
+            ctx.clock.now = new Date(2026, 11, 3, 20, 58)
+            const clock = region("macintoshClock").obj
+            tryCompare(clock.resolvedFont, "family", "Bebas Neue")
+            compare(clock.resolvedFont.weight, Font.Normal)
+            verify(clock.dateFontFamily.length > 0, "date family resolved before registering the clock")
+            verify(clock.dateFontFamily !== clock.resolvedFont.family, "date does not use the clock face")
+            compare(clock.fontPixelSize, data.size)
+            compare(clock.text, "20:58")
+            const date = region("frostedDate")
+            const digits = region("frostedClock")
+            const login = region("macintoshLogin")
+            verify(date.bottom <= digits.y, "date precedes digits without overlap")
+            verify(digits.bottom + clock.renderPadding < login.y, "padded clock ends before login")
+            close(clock.frostEdgeWidth, 1, "frost edge remains one logical pixel")
+            insideSurface(clock, "date and clock")
+            close(region("macintoshClock").cx, data.w / 2, "date and clock centered")
+        }
+
         function collectCores(item, out) {
             for (let i = 0; i < item.children.length; i++) {
                 const c = item.children[i]

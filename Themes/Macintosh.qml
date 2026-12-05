@@ -25,24 +25,32 @@ FocusScope {
 
     readonly property real vmin: Math.max(1, Math.min(width, height))
 
+    function defaultClockSize(): int {
+        return Math.round(Math.min(root.vmin * 0.28, 340))
+    }
+
     // Date above the clock, both centered on the surface's vertical axis.
     LockModule.MacintoshFrostedText {
+        objectName: "macintoshClock"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Math.round(root.height * 0.10)
         scenery: root.backdrop
         dateText: Qt.formatDate(root.context.clock.now, "dddd, MMMM d")
+        dateFontFamily: LockModule.MacintoshFonts.dateFamily
         dateFontPixelSize: Math.round(Math.min(root.vmin * 0.034, 36))
         lineSpacing: Math.round(root.height * 0.012)
         text: Qt.formatTime(root.context.clock.now, "hh:mm")
-        fontPixelSize: Math.round(Math.min(root.vmin * 0.20, 240))
-        fontBold: true
+        fontPixelSize: root.defaultClockSize()
+        fontFamily: LockModule.MacintoshFonts.clockFamily
+        fontBold: false
     }
 
     // Bottom cluster: name, compact field, status — one centered column;
     // every row shares the column's centerline. (d45: no avatar — the
     // userpic read poorly; user-directed removal.)
     Column {
+        objectName: "macintoshLogin"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.round(root.height * 0.08)

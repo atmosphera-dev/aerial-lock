@@ -21,6 +21,12 @@ Fonts bundled under `fonts/<family>/` are unmodified OFL-1.1 binaries; see
 each family's `NOTICE` (source, version, sha256) and `OFL.txt` (copyright +
 full license text).
 
+## Macintosh clock — Bebas Neue
+
+- **Source:** [Google Fonts `ofl/bebasneue`](https://github.com/google/fonts/tree/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/bebasneue)
+- **License:** SIL Open Font License 1.1 (`fonts/bebasneue/OFL.txt`)
+- **SHA-256 (`BebasNeue-Regular.ttf`):** `08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73`
+
 ## MaterialYou.qml — MIT notice
 
 The upstream `themes/material-you/metadata.desktop` declares

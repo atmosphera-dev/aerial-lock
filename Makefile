@@ -428,6 +428,7 @@ install: all
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/FrostedText.qml Modules/Lock/MacintoshFrostedText.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/FrostedLayer.qml Modules/Lock/FrostedSurface.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/MacintoshFonts.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 $(FROST_SHADERS) "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionMaterial.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
@@ -441,6 +442,8 @@ install: all
 	install -m 644 Themes/previews/Macintosh.png Themes/previews/Windows7.png Themes/previews/MaterialYou.png Themes/previews/Enfield.png Themes/previews/Clockwork.png "$(DESTDIR)$(DATADIR)/Themes/previews/"
 	# d44 font bundles + attribution/notices (OFL 1.1; see Themes/ATTRIBUTION.md)
 	install -m 644 Themes/ATTRIBUTION.md "$(DESTDIR)$(DATADIR)/Themes/"
+	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts/bebasneue"
+	install -m 644 Themes/fonts/bebasneue/BebasNeue-Regular.ttf Themes/fonts/bebasneue/OFL.txt Themes/fonts/bebasneue/NOTICE "$(DESTDIR)$(DATADIR)/Themes/fonts/bebasneue/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts/google-sans"
 	install -m 644 "Themes/fonts/google-sans/GoogleSans-VariableFont_GRAD,opsz,wght.ttf" "$(DESTDIR)$(DATADIR)/Themes/fonts/google-sans/"
 	install -m 644 Themes/fonts/google-sans/OFL.txt "$(DESTDIR)$(DATADIR)/Themes/fonts/google-sans/"

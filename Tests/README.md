@@ -237,6 +237,11 @@ construction and teardown warnings occur outside test functions and can escape
 to a nullable context while it is unavailable instead of relying on the implicit
 parent target or assigning `target` later in `init()`.
 
+`tst_frosted_glyph_curves.qml` compares the rendered 1 px glass rim on large
+Bebas Neue `09` glyphs (clock and date) with the same effect fed by native
+antialiased outlines. Run it with `QT_QPA_PLATFORM=wayland` on the guest's
+real 1x and 2x outputs to exercise the shader path; the software renderer skips it.
+
 Locate component internals by a unique, component-scoped `objectName` (using
 QtTest's `findChild` or a name-only traversal when counting instances). Assert
 visibility, geometry, text and interface properties only after selecting the
