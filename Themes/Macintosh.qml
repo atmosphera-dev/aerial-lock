@@ -11,8 +11,7 @@ import "../Modules/Lock" as LockModule
 //
 // The digits are translucent: blurred scenery inside crisp glyph
 // silhouettes (FrostedText over the surface-local backdrop); outside
-// scenery stays sharp. With no backdrop, digits fall back to readable
-// tinted text.
+// scenery stays sharp. With no backdrop, the same tint coats the glyphs.
 FocusScope {
     id: root
 
@@ -27,30 +26,17 @@ FocusScope {
     readonly property real vmin: Math.max(1, Math.min(width, height))
 
     // Date above the clock, both centered on the surface's vertical axis.
-    LockModule.FrostedText {
-        id: dateText
+    LockModule.MacintoshFrostedText {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Math.round(root.height * 0.10)
         scenery: root.backdrop
-        text: Qt.formatDate(root.context.clock.now, "dddd, MMMM d")
-        fontPixelSize: Math.round(Math.min(root.vmin * 0.034, 36))
-        fontBold: false
-        blurRadius: 12
-        padding: 12
-    }
-
-    LockModule.FrostedText {
-        id: clockText
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: dateText.bottom
-        anchors.topMargin: Math.round(root.height * 0.012)
-        scenery: root.backdrop
+        dateText: Qt.formatDate(root.context.clock.now, "dddd, MMMM d")
+        dateFontPixelSize: Math.round(Math.min(root.vmin * 0.034, 36))
+        lineSpacing: Math.round(root.height * 0.012)
         text: Qt.formatTime(root.context.clock.now, "hh:mm")
         fontPixelSize: Math.round(Math.min(root.vmin * 0.20, 240))
         fontBold: true
-        blurRadius: 24
-        padding: 28
     }
 
     // Bottom cluster: name, compact field, status — one centered column;

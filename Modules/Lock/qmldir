@@ -8,7 +8,10 @@ AuthField AuthField.qml
 AuthEditor AuthEditor.qml
 AuthInputSink AuthInputSink.qml
 Avatar Avatar.qml
+internal FrostedLayer FrostedLayer.qml
 FrostedText FrostedText.qml
+FrostedSurface FrostedSurface.qml
+MacintoshFrostedText MacintoshFrostedText.qml
 PowerActionControls PowerActionControls.qml
 PowerActionButton PowerActionButton.qml
 PowerActionMaterial PowerActionMaterial.qml

@@ -158,8 +158,21 @@ Shared building blocks you can import from `root:/Modules/Lock`:
 - **`FrostedText`** — translucent digits: blurred backdrop inside crisp
   glyph silhouettes. Inputs: `scenery` (an Item, e.g. your `backdrop`),
   `text`, `fontPixelSize`, `fontFamily`, `fontBold`, `padding`,
-  `blurRadius`, `tintColor`, `fallbackColor`. Null scenery renders plain
-  readable text.
+  `blurRadius`, `tintColor`, `fallbackColor`. Optionally supply `dateText`,
+  `dateFontPixelSize` and `lineSpacing` to share one crop with a date above the
+  clock. The defaults are 8 px of blur, a 25% white tint, and a one-logical-pixel
+  inner edge at 40% white; padding defaults to the blur radius. Null scenery
+  keeps the tint and edge without blurring. The software renderer draws the
+  tint without shaders or an edge. `fallbackColor` defaults to `tintColor`;
+  `tintShadeFactor` can shade the default pigment without changing its opacity
+  (1 is neutral). `adaptiveMode` defaults to `"off"` and has no effect on the
+  solid fallback. The other modes and their strength inputs (0 to 1) are
+  `"edge"` (`adaptiveEdgeStrength`), `"shadow"` (`adaptiveShadowStrength`),
+  `"vibrancy"` (`adaptiveVibrancyStrength`), `"edge-shadow"`
+  (`adaptiveEdgeShadowStrength`), and `"darken-fill"` (`adaptiveDarkenStrength`,
+  for comparison with the original adaptive pigment shading). The shared
+  `adaptivePivot` sets the midpoint of the smooth transition (0 to 1, default
+  0.55) in the blurred backdrop's display luma, sampled locally by the shader.
 
 ## The context contract
 

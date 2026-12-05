@@ -1,149 +1,68 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import Qt5Compat.GraphicalEffects
 
-// FrostedText (d40) — macOS-style translucent digits: the backdrop sampled
-// behind the text, blurred, and painted ONLY inside the glyph silhouettes,
-// plus a translucent pale tint within the same glyphs. Outside scenery
-// stays sharp — this item paints nothing beyond the glyphs.
-//
-// Pipeline (VM-proven on live MpvQml video, d40 gate 2):
-//   ShaderEffectSource samples the padded backdrop region (live) →
-//   FastBlur → OpacityMask with a hidden padded Text as the alpha mask.
-// QtQuick.Effects MultiEffect was the planned primitive but renders
-// nothing in the nested GL substrate whenever maskEnabled is set (or when
-// blurring a user-supplied ShaderEffectSource texture), on llvmpipe AND
-// VirGL — Qt6 6.11.2. The Qt5Compat stack is the approved fallback
-// (qylock's stack; still Qt-native, no custom shaders).
-//
-// Rules kept: the scenery item is the surface-local backdrop ONLY (never
-// the lock surface — feedback loop); the glyph silhouette is never
-// blurred (mask after blur); one sample per text run, no per-digit
-// players or blurs. Null/failed scenery → plain readable tinted text.
-Item {
+// The shared layer samples one crop for the whole native-scale glyph block.
+FrostedLayer {
     id: root
 
-    property Item scenery: null
     property string text: ""
     property int fontPixelSize: 96
     property string fontFamily: ""
     property bool fontBold: true
-    property int padding: 24
-    property int blurRadius: 24
-    property color tintColor: Qt.rgba(1, 1, 1, 0.30)
-    property color fallbackColor: Qt.rgba(1, 1, 1, 0.87)
+    property int fontWeight: fontBold ? Font.Bold : Font.Normal
+    property real fontLetterSpacing: 0
+    property string fontStyleName: ""
+    property var fontAxes: ({})
+    property var fontFeatures: ({})
+    readonly property alias resolvedFont: clockFontInfo
+    property string dateText: ""
+    property string dateFontFamily: ""
+    property int dateFontPixelSize: 24
+    property int lineSpacing: 0
 
-    readonly property bool sceneryActive: root.scenery !== null
+    implicitWidth: glyphs.implicitWidth
+    implicitHeight: glyphs.implicitHeight
 
-    // The item is sized to the TEXT (digits), so host-side centering is
-    // the text's own centerline; the padded blur/mask extend `padding`px
-    // past the text in every direction for the blur kernel. Sizing to the
-    // padded box instead would shift the visible text left by `padding`
-    // (found via the d40 c12 centerline checks).
-    implicitWidth: digits.width
-    implicitHeight: digits.height
+    maskContent: [
+        Column {
+            id: glyphs
+            anchors.centerIn: parent
+            spacing: root.lineSpacing
 
-    readonly property int paddedWidth: digits.width + 2 * root.padding
-    readonly property int paddedHeight: digits.height + 2 * root.padding
+            component GlyphRun: Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                color: root.materialActive ? "white" : root.fallbackColor
+                textFormat: Text.PlainText
+                // Rasterize the glyph curves into the mask at output scale.
+                // Enlarging Qt's default distance-field glyphs facets the rim.
+                renderType: Text.CurveRendering
+            }
 
-    // The padded backdrop region this item covers, in scenery coords.
-    // mapToItem isn't reactive, so the rect is recomputed on every
-    // relevant geometry change.
-    function updateSampleRect() {
-        if (!root.scenery) {
-            sample.sourceRect = Qt.rect(0, 0, 0, 0)
-            return
+            GlyphRun {
+                objectName: "frostedDate"
+                visible: text.length > 0
+                text: root.dateText
+                font.family: root.dateFontFamily
+                font.pixelSize: root.dateFontPixelSize
+            }
+
+            GlyphRun {
+                id: clockGlyph
+                objectName: "frostedClock"
+                text: root.text
+                font.family: root.fontFamily
+                font.pixelSize: root.fontPixelSize
+                font.weight: root.fontWeight
+                font.letterSpacing: root.fontLetterSpacing
+                font.styleName: root.fontStyleName
+                font.variableAxes: root.fontAxes
+                font.features: root.fontFeatures
+            }
+
+            FontInfo {
+                id: clockFontInfo
+                font: clockGlyph.font
+            }
         }
-        var p = root.mapToItem(root.scenery, 0, 0)
-        sample.sourceRect = Qt.rect(p.x - root.padding, p.y - root.padding,
-                                    root.paddedWidth, root.paddedHeight)
-    }
-    onXChanged: updateSampleRect()
-    onYChanged: updateSampleRect()
-    onPaddedWidthChanged: updateSampleRect()
-    onPaddedHeightChanged: updateSampleRect()
-    onSceneryChanged: updateSampleRect()
-    Component.onCompleted: updateSampleRect()
-    Connections {
-        target: root.scenery
-        ignoreUnknownSignals: true
-        function onXChanged() { root.updateSampleRect() }
-        function onYChanged() { root.updateSampleRect() }
-        function onWidthChanged() { root.updateSampleRect() }
-        function onHeightChanged() { root.updateSampleRect() }
-    }
-
-    // Mask: the padded glyph run. Hidden; OpacityMask re-grabs it when
-    // the text changes (cached: false), so the running clock stays crisp.
-    Item {
-        id: maskItem
-        visible: false
-        width: root.paddedWidth
-        height: root.paddedHeight
-        Text {
-            id: digits
-            x: root.padding
-            y: root.padding
-            text: root.text
-            textFormat: Text.PlainText
-            color: "white"
-            font.pixelSize: root.fontPixelSize
-            font.family: root.fontFamily
-            font.bold: root.fontBold
-        }
-    }
-
-    ShaderEffectSource {
-        id: sample
-        sourceItem: root.scenery
-        live: true
-        visible: false
-    }
-
-    FastBlur {
-        id: blurred
-        x: -root.padding
-        y: -root.padding
-        width: root.paddedWidth
-        height: root.paddedHeight
-        source: sample
-        radius: root.blurRadius
-        visible: false
-    }
-
-    OpacityMask {
-        x: -root.padding
-        y: -root.padding
-        width: root.paddedWidth
-        height: root.paddedHeight
-        source: blurred
-        maskSource: maskItem
-        cached: false
-        visible: root.sceneryActive
-    }
-
-    // Translucent pale tint within the same glyphs (over the blur).
-    Text {
-        x: 0
-        y: 0
-        text: root.text
-        textFormat: Text.PlainText
-        color: root.tintColor
-        font.pixelSize: root.fontPixelSize
-        font.family: root.fontFamily
-        font.bold: root.fontBold
-        visible: root.sceneryActive
-    }
-
-    // Null/failed scenery: readable tinted text, no effect pipeline.
-    Text {
-        x: 0
-        y: 0
-        text: root.text
-        textFormat: Text.PlainText
-        color: root.fallbackColor
-        font.pixelSize: root.fontPixelSize
-        font.family: root.fontFamily
-        font.bold: root.fontBold
-        visible: !root.sceneryActive
-    }
+    ]
 }

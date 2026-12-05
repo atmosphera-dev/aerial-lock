@@ -43,7 +43,7 @@ Building requires a C/C++ compiler, Make, CMake, Ninja, pkg-config, Qt6
 Core/Gui/DBus/Quick development files, PAM headers, wayland-client and
 wayland-protocols (including `wayland-scanner`). On Arch these are provided by
 `base-devel`, `cmake`, `ninja`, `qt6-base`,
-`qt6-declarative`, `pam`, `wayland`,
+`qt6-declarative`, `qt6-shadertools` (for the clock shaders), `pam`, `wayland`,
 `wayland-protocols`, `libxkbcommon`, `libarchive` and `ffmpeg`; Git is needed
 to build from a clone. Arch's `qdbusxml2cpp` is supplied by `qt6-base`.
 The full build also needs `qt6-svg` and `qt6-shadertools` >= 6.12.0.

@@ -66,10 +66,15 @@ STILL_IMAGE_SOURCES := common/still-image.cpp common/still-image.h common/still-
 INPUT_OBJS := $(OBJDIR)/surface-input.o $(OBJDIR)/auth-context.o $(OBJDIR)/auth-client.o $(OBJDIR)/power-actions.o $(OBJDIR)/local-config.o $(OBJDIR)/local-content.o $(OBJDIR)/companion-hint.o $(OBJDIR)/owned-directory.o $(OBJDIR)/content-snapshot.o $(OBJDIR)/still-image.o $(OBJDIR)/still-image-resolver.o $(OBJDIR)/moc-still-image-resolver.o $(CONFIG_OBJS)
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
+QSB ?= /usr/lib/qt6/bin/qsb
+FROST_SHADERS := Modules/Lock/frost-blur.frag.qsb Modules/Lock/frost-text.frag.qsb
 
 .PHONY: all install uninstall dev clean pam-limits build-flags force-native-config
 
-all: pam-limits build-flags recovery/aerial-unlock supervisor/aerial-lock-supervisor idle/aerial-idle native/aerial-lock-auth emergency/aerial-lock-emergency $(GUARD_PLUGIN) $(INPUT_PLUGIN) companion/aerial companion/aerial-media-probe cli/aerialctl $(SETTINGS_TARGET)
+all: pam-limits build-flags recovery/aerial-unlock supervisor/aerial-lock-supervisor idle/aerial-idle native/aerial-lock-auth emergency/aerial-lock-emergency $(GUARD_PLUGIN) $(INPUT_PLUGIN) companion/aerial companion/aerial-media-probe cli/aerialctl $(FROST_SHADERS) $(SETTINGS_TARGET)
+
+Modules/Lock/%.frag.qsb: Modules/Lock/%.frag
+	"$(QSB)" --glsl '100 es,120,150' -o $@ $<
 
 # Let the compiler own the complete transitive header graph. Private flags do
 # not leak into shared code-generation/config prerequisites or link commands.
@@ -421,7 +426,9 @@ install: all
 	install -m 644 Modules/Lock/AuthField.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
-	install -m 644 Modules/Lock/FrostedText.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/FrostedText.qml Modules/Lock/MacintoshFrostedText.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/FrostedLayer.qml Modules/Lock/FrostedSurface.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 $(FROST_SHADERS) "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionMaterial.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes"
@@ -543,6 +550,7 @@ uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/share/licenses/aerial-lock/LICENSE" "$(DESTDIR)$(PREFIX)/share/licenses/aerial-lock/third-party-notices.md"
 
 clean:
+	rm -f $(FROST_SHADERS)
 	$(if $(wildcard $(SETTINGS_BUILD)/build.ninja),cmake --build "$(SETTINGS_BUILD)" --target clean, :)
 	rm -f settings/aerial-settings
 	rm -f settings/interactive $(OBJDIR)/settings-config $(OBJDIR)/settings-config.tmp
