@@ -87,6 +87,11 @@ hourly checks and weekly incremental replacement. Every choice is configurable.
 The cache cap is not a monthly traffic allowance: filling and later rotation
 consume network traffic.
 
+Automatic and manual video downloads are limited to 5 MiB/s by default. On the
+Downloads page, choose 2, 5, 10, or 25 MiB/s, or Unlimited. The same setting is
+available through `aerialctl`; `0` removes the speed limit. The systemd user
+service also has a CPU quota of 25% of one core.
+
 To start now, choose either:
 
 ```sh
@@ -119,6 +124,7 @@ aerialctl config set sources '[]'                         # no video sources
 aerialctl config set acquisition.automatic.allowMetered true
 aerialctl config set acquisition.automatic.power.battery false
 aerialctl config set acquisition.automatic.allowedResolutions '[1080,2160]'
+aerialctl config set acquisition.downloadSpeedLimit 10    # MiB/s; 0 = Unlimited
 aerialctl config set cache.maxBytes 10000000000
 ```
 

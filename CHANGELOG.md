@@ -9,6 +9,10 @@ Notable user-facing changes are recorded here, following
 
 - When no video is ready, the default is desktop wallpaper, falling back to
   the background color if no supported wallpaper is found. Explicit choices stay unchanged.
+- Automatic and manual video downloads default to 5 MiB/s. Change the limit in
+  Downloads or with `aerialctl config set acquisition.downloadSpeedLimit`;
+  `0` means Unlimited. Download progress is published less frequently, and the
+  systemd service has a CPU quota of 25% of one core.
 
 ### Fixed
 
