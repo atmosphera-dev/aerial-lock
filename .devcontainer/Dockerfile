@@ -20,9 +20,11 @@ RUN pacman -Syu --noconfirm --needed \
     && pacman -Scc --noconfirm \
     && rm -rf /home/builder/.cache
 
-COPY build-wtype.sh /usr/local/lib/aerial-ci/build-wtype.sh
+COPY build-glassqml.sh build-wtype.sh /usr/local/lib/aerial-ci/
 # Headless Sway needs no scheduler privilege. Arch's file capability otherwise
 # makes exec fail under the container's default capability bounding set.
-RUN setcap -r /usr/bin/sway && bash /usr/local/lib/aerial-ci/build-wtype.sh
+RUN setcap -r /usr/bin/sway \
+    && bash /usr/local/lib/aerial-ci/build-glassqml.sh \
+    && bash /usr/local/lib/aerial-ci/build-wtype.sh
 
 WORKDIR /workspace

@@ -74,14 +74,30 @@ systemctl daemon-reload
 systemctl restart qemu-guest-agent
 if ! id builder >/dev/null 2>&1; then useradd --create-home builder; fi
 install -d -o builder -g builder /home/builder/aerial-ci/tmp
-package=qt6-mpvqml
-install -d -o builder -g builder "/home/builder/aerial-ci/$package"
-install -o builder -g builder "aur/$package/PKGBUILD" "/home/builder/aerial-ci/$package/PKGBUILD"
-pushd "/home/builder/aerial-ci/$package"
-runuser -u builder -- env TMPDIR=/home/builder/aerial-ci/tmp MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 \
-    makepkg --noconfirm --cleanbuild
-popd
-pacman -U --noconfirm "/home/builder/aerial-ci/$package/$package"-[0-9]*-x86_64.pkg.tar.zst
+build_aur_package() {
+    local package=$1
+    install -d -o builder -g builder "/home/builder/aerial-ci/$package"
+    install -o builder -g builder "aur/$package/PKGBUILD" "/home/builder/aerial-ci/$package/PKGBUILD"
+    pushd "/home/builder/aerial-ci/$package"
+    runuser -u builder -- env TMPDIR=/home/builder/aerial-ci/tmp MAKEFLAGS=-j2 CMAKE_BUILD_PARALLEL_LEVEL=2 \
+        makepkg --noconfirm --cleanbuild
+    if [[ "$package" == qt6-glassqml ]]; then
+        local sha256 revision
+        read -r sha256 revision < <(python3 -c '
+import json
+p = json.load(open("/var/lib/aerial-ci/provision/image.lock.json"))["aur"]["qt6-glassqml"]
+print(p["source_sha256"], p["source_commit"])
+')
+        printf '%s  %s\n' "$sha256" "$package-0.1.0.tar.gz" | sha256sum --check
+        gzip -dc "$package-0.1.0.tar.gz" > "$TMPDIR/glassqml-source.tar"
+        test "$(git get-tar-commit-id < "$TMPDIR/glassqml-source.tar")" = "$revision"
+        rm -f "$TMPDIR/glassqml-source.tar"
+    fi
+    popd
+    pacman -U --noconfirm "/home/builder/aerial-ci/$package/$package"-[0-9]*-x86_64.pkg.tar.zst
+}
+build_aur_package qt6-mpvqml
+build_aur_package qt6-glassqml
 mkdir -p "$root/wtype"
 cd "$root/wtype"
 curl --fail --location --retry 3 --max-time 120 \

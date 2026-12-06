@@ -17,6 +17,7 @@
     "qt6-svg",
     "qt6-wayland",
     "qt6-tools",
+    "qt6-shadertools",
     "quickshell",
     "mpv",
     "ffmpeg",
@@ -36,6 +37,12 @@
       "version": "0.2.0-1",
       "recipe_sha256": "ba0996759474208ff77c83241ba60c764e253268bd2f921c33825cb9ace12f04",
       "source_sha256": "f172fa15a999cba29b00e2cc091b653c5224369caad4f7902df306d0641f809c"
+    },
+    "qt6-glassqml": {
+      "version": "0.1.0-1",
+      "recipe_sha256": "f7b6b39d764715dc3eb0f80027deaa144e004a4a001fdf0dfe7f363ca25e562e",
+      "source_sha256": "aa3066540f3f614ff95c12d47daf2adb6a6292865d0a254317da4cf4ac958f42",
+      "source_commit": "b41f91801c2d5988e535eeefe2b06b74000d223a"
     }
   },
   "wtype": {
