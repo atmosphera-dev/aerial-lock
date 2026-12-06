@@ -99,10 +99,12 @@ D-Bus activation is a backup when the locker or CLI needs the service. The
 service does not require aerial-idle, a tray, Wayland or a graphical session.
 See [setup](docs/setup.md) for masks and systemd-less use.
 
-Until a clip completes, locks show solid colour. The locker never downloads or
-waits for the service: it freezes local content for each lock episode, including
-respawns. New clips play from the next lock. Password authentication and emergency
-recovery remain independent of content acquisition.
+Until a clip is ready, locks use the [configured still background](#configuration).
+That defaults to desktop wallpaper, or the background color when no supported
+image is available. The locker never downloads or waits for the service: it
+freezes local content for each lock episode, including respawns. New clips play
+from the next lock. Password authentication and emergency recovery remain
+independent of content acquisition.
 
 Existing explicit `sources` arrays, including `[]`, replace the inherited source
 unchanged. A valid partial config with no `sources` or legacy video keys inherits
@@ -146,7 +148,7 @@ the service writes every setting and does every download, so closing the window
 - **Sources can be switched off.** A switched-off source keeps its entry, cache
   and partial downloads, is not downloaded or refreshed, and is skipped from the
   next lock on; a lock that is already showing keeps its videos. With every
-  source off, or none, locks show solid colour.
+  source off, or none, locks use the [configured still background](#configuration).
 - **Service problems.** If `aerial` is unavailable, use Try again, or Start
   service when a user manager is available. A masked service must first be
   unmasked manually. If the settings file needs repair, the window offers Open
