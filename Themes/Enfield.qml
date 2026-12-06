@@ -1,4 +1,5 @@
 import QtQuick
+import GlassQml
 import Qt5Compat.GraphicalEffects
 import "../Services"
 import "../Modules/Lock" as LockModule
@@ -234,13 +235,14 @@ FocusScope {
         Item { width: 1; height: 22 * root.s }
 
         // Only the pill silhouette is frosted; the native editor stays in front.
-        LockModule.FrostedSurface {
+        GlassSurface {
             id: fieldPill
             objectName: "fieldPill"
             width: parent.width
             height: 48 * root.s
             radius: height / 2
             backdrop: root.backdrop
+            Glass.adaptiveMode: Glass.Off
             anchors.horizontalCenter: parent.horizontalCenter
 
             // Contrast belongs to the ink, not the sampled glass material.
