@@ -89,6 +89,7 @@ private:
     void save(std::function<void()> continuation);
     void retryPersistence();
     void invalidate();
+    void settingsChanged();
     void publishState(const QString &phase, const QString &reason = {});
     QList<Representation> selected() const;
     int readyCount() const;
@@ -113,6 +114,7 @@ private:
     QStringList pending, topics;
     QString active, phase = "idle", reason, policyReason;
     QJsonObject current;
+    QJsonObject lastSettings;
     QList<QJsonObject> sources;
     QList<QJsonObject> observationSources;
     QList<Representation> catalogue;
@@ -127,5 +129,6 @@ private:
     QString observationError;
     bool observationCheckPending = false, observationAttempted = false, useCachedManifest = false;
     bool running = false, scheduled = false, invalidated = false;
+    bool lastAcquisitionAllowed;
 };
 }

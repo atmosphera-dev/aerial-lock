@@ -19,6 +19,7 @@ public:
              std::function<qint64()> checkpointClock = {}, QString publisherJob = {});
     ~Transfer();
     void start();
+    void setDownloadSpeedLimit(double mebibytesPerSecond);
     void cancel(const QString &reason = "Cancelled");
     QString error() const { return failure; }
     quint64 requiredDiskBytes() const { return diskNeeded; }
@@ -46,6 +47,7 @@ private:
     // Monotonic milliseconds, independent of persisted completion timestamps.
     std::function<qint64()> checkpointClock;
     QPointer<HttpOperation> http;
+    double downloadSpeedLimit = 0;
     QPointer<LocalProbe> worker;
     HttpResult lastResponse;
     QString failure;

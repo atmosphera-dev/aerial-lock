@@ -22,7 +22,8 @@
       },
       "power": { "ac": true, "battery": true, "unknown": true }
     },
-    "checkIntervalSeconds": 3600
+    "checkIntervalSeconds": 3600,
+    "downloadSpeedLimit": 5
   },
   "cache": {
     "maxBytes": 10000000000,

@@ -52,7 +52,8 @@
           "ac": {"type": "boolean"}, "battery": {"type": "boolean"}, "unknown": {"type": "boolean"}
         }}
       }},
-      "checkIntervalSeconds": {"type": "integer", "minimum": 1}
+      "checkIntervalSeconds": {"type": "integer", "minimum": 1},
+      "downloadSpeedLimit": {"type": "integer", "minimum": 0}
     }},
     "cache": {"type": "object", "properties": {
       "maxBytes": {"type": "integer", "minimum": 0},

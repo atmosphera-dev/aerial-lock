@@ -1510,6 +1510,116 @@ private slots:
         QCOMPARE(queue.job(queued).value("state"), "succeeded");
         QCOMPARE(cache.entries().size(), 2);
     }
+    void downloadBudgetRefillAndLiveChange()
+    {
+        DownloadBudget budget;
+        constexpr auto chunk = DownloadBudget::ChunkBytes;
+        budget.setLimit(5, 100);
+        QCOMPARE(budget.delayFor(2 * chunk, 100), 0);
+        budget.consume(2 * chunk);
+        QCOMPARE(budget.delayFor(chunk, 100), 13);
+        QCOMPARE(budget.delayFor(chunk, 112), 1);
+        QCOMPARE(budget.delayFor(chunk, 113), 0);
+        budget.consume(chunk);
+        // The half tick of extra credit carries to the following read.
+        QCOMPARE(budget.delayFor(chunk, 113), 12);
+        budget.setLimit(2, 113);
+        QCOMPARE(budget.delayFor(chunk, 113), 30);
+        QCOMPARE(budget.delayFor(2 * chunk, 1000), 0);
+        budget.consume(2 * chunk);
+        QCOMPARE(budget.delayFor(1, 1000), 1);
+        budget.setLimit(0, 1000);
+        QCOMPARE(budget.delayFor(2 * chunk, 1000), 0);
+        budget.consume(2 * chunk);
+        budget.setLimit(10, 1000);
+        QCOMPARE(budget.delayFor(2 * chunk, 1000), 0);
+    }
+
+    void speedReloadReevaluatesAcquisitionPermission()
+    {
+        QTemporaryDir directory;
+        const auto paths = queueConfig(directory.path(), {}, false);
+        const auto write = [&](const QByteArray &json) {
+            return OwnedDirectory(QFileInfo(paths.config).absolutePath()).replace("config.json", json);
+        };
+        QVERIFY(write(R"({"sources":null,"acquisition":{"automatic":{"enabled":false},"downloadSpeedLimit":2}})"));
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        queue.start();
+        QCOMPARE(queue.deferReason(), "InvalidConfig");
+        QVERIFY(write(R"({"sources":[],"acquisition":{"automatic":{"enabled":false},"downloadSpeedLimit":5}})"));
+        QSignalSpy reevaluated(&queue, &TransferQueue::changed);
+        config.reload();
+        QVERIFY(config.document().acquisitionAllowed());
+        QVERIFY(!reevaluated.isEmpty());
+        QTRY_COMPARE(queue.deferReason(), "Paused");
+    }
+
+    void liveSpeedDrainsBufferedReply()
+    {
+        constexpr auto chunk = DownloadBudget::ChunkBytes;
+        QTemporaryDir root;
+        CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        QByteArray body = media;
+        char freeSize[4]; qToBigEndian(quint32(6 * chunk - body.size()), freeSize);
+        body.append(freeSize, sizeof freeSize).append("free").resize(6 * chunk, '\0');
+        QPointer<ScriptedReply> reply;
+        HttpTransport network([&](QObject *parent) { return new ScriptedNetwork(reply, body, parent); });
+        auto clip = rep(QUrl("http://127.0.0.1/clip")); clip.bytes = body.size();
+        qint64 now = 100;
+        Transfer transfer(cache, network, clip, probe, {}, [] { return 123; }, nullptr, [&] { return now; });
+        QSignalSpy done(&transfer, &Transfer::finished);
+        transfer.setDownloadSpeedLimit(2);
+        transfer.start();
+        QVERIFY(reply);
+        const auto firstReply = reply;
+        reply->offer(3 * chunk);
+        QTRY_COMPARE(transfer.received(), 2 * chunk);
+        QCOMPARE(reply->bytesAvailable(), chunk);
+        transfer.setDownloadSpeedLimit(0);
+        QTRY_COMPARE(transfer.received(), 3 * chunk);
+        QCOMPARE(reply, firstReply);
+        transfer.setDownloadSpeedLimit(2);
+        reply->offer(body.size(), true);
+        QTRY_COMPARE(transfer.received(), 5 * chunk);
+        QCOMPARE(done.size(), 0);
+        QCOMPARE(reply, firstReply);
+        now += 100;
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(transfer.received(), body.size());
+        QVERIFY2(transfer.error().isEmpty(), qPrintable(transfer.error()));
+        QVERIFY(cache.contains(clip.key));
+    }
+
+    void changingSpeedKeepsTheActiveReply()
+    {
+        QTemporaryDir directory;
+        HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        server.modes["/one.mp4"] = "controlled";
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; }); queue.start();
+        const auto job = queue.acquire({}, 1);
+        QTRY_VERIFY(server.controlled);
+        const auto socket = server.controlled;
+        const auto first = media.size() / 2;
+        QCOMPARE(socket->write(media.left(first)), first);
+        QTRY_COMPARE(queue.job(job).value("received").toInteger(), first);
+        QVERIFY(config.update(config.document().revision, {{"acquisition", QJsonObject{{"downloadSpeedLimit", 0}}}}).ok());
+        QVERIFY(socket && socket->state() == QAbstractSocket::ConnectedState);
+        QCOMPARE(socket->write(media.mid(first)), media.size() - first);
+        socket->disconnectFromHost();
+        QTRY_VERIFY(ended(queue, job));
+        QCOMPARE(queue.job(job).value("state"), "succeeded");
+        QCOMPARE(queue.job(job).value("received").toInteger(), media.size());
+        QCOMPARE(std::count_if(server.requests.cbegin(), server.requests.cend(), [](const auto &request) {
+            return request.startsWith("GET /one.mp4 ");
+        }), 1);
+    }
+
     void progressPublicationCadence()
     {
         ProgressPublication publication;
@@ -1945,6 +2055,16 @@ private slots:
         const QString spaces = QStringLiteral("ignoreLeadingSpaces");
         QCOMPARE(getConfig(true).value(spaces), QJsonValue(false));
         QVERIFY(!getConfig(false).contains(spaces));
+        const QString speed = "downloadSpeedLimit", speedPath = "acquisition." + speed;
+        QCOMPARE(getConfig(true).value("acquisition").toObject().value(speed), QJsonValue(5));
+        QCOMPARE(cli(environment, {"config", "set", speedPath, "0"}).code, 0);
+        QCOMPARE(getConfig(false).value("acquisition").toObject().value(speed), QJsonValue(0));
+        QCOMPARE(getConfig(true).value("acquisition").toObject().value(speed), QJsonValue(0));
+        QCOMPARE(cli(environment, {"config", "set", speedPath, "-1"}).code, 1);
+        QCOMPARE(cli(environment, {"config", "set", speedPath, "0.5"}).code, 1);
+        QCOMPARE(cli(environment, {"config", "reset", speedPath}).code, 0);
+        QVERIFY(!getConfig(false).value("acquisition").toObject().contains(speed));
+        QCOMPARE(getConfig(true).value("acquisition").toObject().value(speed), QJsonValue(5));
         QCOMPARE(cli(environment, {"config", "set", spaces, "true"}).code, 0);
         QCOMPARE(getConfig(false).value(spaces), QJsonValue(true));
         QCOMPARE(getConfig(true).value(spaces), QJsonValue(true));

@@ -1,10 +1,13 @@
 #pragma once
 
+#include "download-budget.h"
+#include <QElapsedTimer>
 #include <QMap>
 #include <QNetworkAccessManager>
 #include <QPointer>
 #include <QTimer>
 #include <functional>
+#include <optional>
 
 namespace Aerial {
 // A fresh manager per wire attempt owns the connection pool and its trust.
@@ -38,6 +41,8 @@ struct HttpRequest {
     // inactivity still terminates stalled transfers regardless of validators.
     int totalTimeoutMs = 5 * 60 * 1000;
     int inactivityTimeoutMs = 30000;
+    // Engaged only for media bodies; 0 retains the unpaced drain.
+    std::optional<double> downloadSpeedLimit;
 };
 
 // One bounded asynchronous HTTP transaction, including manually checked
@@ -48,10 +53,12 @@ public:
     using HeaderConsumer = std::function<QString(const HttpResult &)>;
     using ChunkConsumer = std::function<QString(const QByteArray &)>;
     HttpOperation(HttpTransport &transport, HttpRequest request, const QByteArray &appleRoot,
-                  HeaderConsumer headers, ChunkConsumer chunk, QObject *parent = nullptr);
+                  HeaderConsumer headers, ChunkConsumer chunk, QObject *parent = nullptr,
+                  std::function<qint64()> monotonicClock = {});
     ~HttpOperation();
     void start();
     void cancel(const QString &reason = "Cancelled");
+    void setDownloadSpeedLimit(double mebibytesPerSecond);
     HttpResult result() const { return response; }
 signals:
     void finished();
@@ -73,6 +80,11 @@ private:
     QPointer<QNetworkReply> reply;
     QPointer<QNetworkAccessManager> attempt;
     QTimer deadline;
+    QTimer pacingTimer;
+    QElapsedTimer pacingClock;
+    std::function<qint64()> monotonicClock;
+    qint64 pacingNow() const;
+    DownloadBudget budget;
     HttpResult response;
     QUrl current;
     int redirects = 0;

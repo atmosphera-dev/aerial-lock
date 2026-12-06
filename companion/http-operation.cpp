@@ -16,18 +16,31 @@ QEvent::Type drainEventType()
 }
 }
 HttpOperation::HttpOperation(HttpTransport &transport, HttpRequest request, const QByteArray &appleRoot,
-                             HeaderConsumer headers, ChunkConsumer chunk, QObject *parent)
+                             HeaderConsumer headers, ChunkConsumer chunk, QObject *parent,
+                             std::function<qint64()> monotonicClock)
     : QObject(parent), transport(transport), original(std::move(request)), appleRoot(appleRoot),
-      onHeaders(std::move(headers)), onChunk(std::move(chunk)), current(original.url)
+      onHeaders(std::move(headers)), onChunk(std::move(chunk)), monotonicClock(std::move(monotonicClock)), current(original.url)
 {
     if (original.validatorUrl.isEmpty()) original.validatorUrl = original.url;
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] { cancel("Timeout"); });
+    if (original.downloadSpeedLimit) {
+        pacingClock.start();
+        budget.setLimit(*original.downloadSpeedLimit, pacingNow());
+        pacingTimer.setSingleShot(true);
+        pacingTimer.setTimerType(Qt::PreciseTimer);
+        connect(&pacingTimer, &QTimer::timeout, this, &HttpOperation::scheduleDrain);
+    }
 }
 
 HttpOperation::~HttpOperation()
 {
     if (reply) { disconnect(reply, nullptr, this, nullptr); reply->abort(); reply->deleteLater(); }
+}
+
+qint64 HttpOperation::pacingNow() const
+{
+    return monotonicClock ? monotonicClock() : pacingClock.elapsed();
 }
 
 void HttpOperation::start()
@@ -51,6 +64,10 @@ void HttpOperation::request(bool appleTrust)
     query.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     query.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
     query.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+    // Qt's HTTP/2 worker acknowledges DATA without waiting for the application
+    // to drain the reply. HTTP/1.1 propagates the reply buffer cap to the socket.
+    // Use it for media even at 0 so changing the rate in flight needs no restart.
+    if (original.downloadSpeedLimit) query.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     query.setRawHeader("Accept-Encoding", "identity");
     query.setRawHeader("User-Agent", "aerial-lock-companion/1");
     query.setTransferTimeout(original.inactivityTimeoutMs);
@@ -73,7 +90,7 @@ void HttpOperation::request(bool appleTrust)
     if (attempt) attempt->deleteLater();
     attempt = transport.create(this);
     reply = original.head ? attempt->head(query) : attempt->get(query);
-    reply->setReadBufferSize(65536);
+    reply->setReadBufferSize(DownloadBudget::ChunkBytes);
     connect(reply, &QNetworkReply::metaDataChanged, this, &HttpOperation::metadata);
     connect(reply, &QNetworkReply::readyRead, this, &HttpOperation::scheduleDrain);
     connect(reply, &QNetworkReply::finished, this, &HttpOperation::scheduleDrain);
@@ -128,8 +145,14 @@ void HttpOperation::drain()
     if (deliveredHeaders && !original.head && response.status < 400) {
         int chunks = 0;
         for (; chunks < 4 && reply->bytesAvailable() > 0; ++chunks) {
-            const auto bytes = reply->read(64 * 1024);
+            const auto count = std::min(DownloadBudget::ChunkBytes, reply->bytesAvailable());
+            if (original.downloadSpeedLimit) {
+                const auto delay = budget.delayFor(count, pacingNow());
+                if (delay > 0) { pacingTimer.start(delay); return; }
+            }
+            const auto bytes = reply->read(count);
             if (bytes.isEmpty()) break;
+            budget.consume(bytes.size());
             if (!onChunk) continue;
             const auto error = onChunk(bytes);
             if (!error.isEmpty()) cancel(error);
@@ -142,16 +165,26 @@ void HttpOperation::drain()
 
 void HttpOperation::scheduleDrain()
 {
-    if (terminal || drainQueued) return;
+    if (terminal || drainQueued || pacingTimer.isActive()) return;
     drainQueued = true;
     QCoreApplication::postEvent(this, new QEvent(drainEventType()), Qt::LowEventPriority);
 }
 
 void HttpOperation::clearDrain()
 {
+    pacingTimer.stop();
     if (!drainQueued) return;
     QCoreApplication::removePostedEvents(this, drainEventType());
     drainQueued = false;
+}
+
+void HttpOperation::setDownloadSpeedLimit(double mebibytesPerSecond)
+{
+    if (terminal || !original.downloadSpeedLimit || *original.downloadSpeedLimit == mebibytesPerSecond) return;
+    original.downloadSpeedLimit = mebibytesPerSecond;
+    budget.setLimit(mebibytesPerSecond, pacingNow());
+    pacingTimer.stop();
+    if (reply) scheduleDrain();
 }
 
 bool HttpOperation::event(QEvent *event)

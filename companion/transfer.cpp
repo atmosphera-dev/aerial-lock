@@ -102,13 +102,14 @@ void Transfer::hashPartial()
 void Transfer::request()
 {
     HttpRequest query; query.url = rep.url; query.totalTimeoutMs = 0; query.validatorUrl = effectiveUrl;
+    query.downloadSpeedLimit = downloadSpeedLimit;
     if (resumeOffset > 0) {
         query.headers["Range"] = "bytes=" + QByteArray::number(resumeOffset) + '-';
         query.headers["If-Range"] = validator;
     }
     http = new HttpOperation(transport, query, appleRoot,
         [this](const HttpResult &response) { return headers(response); },
-        [this](const QByteArray &bytes) { return chunk(bytes); }, this);
+        [this](const QByteArray &bytes) { return chunk(bytes); }, this, checkpointClock);
     connect(http, &HttpOperation::finished, this, [this] {
         lastResponse = http->result();
         const auto result = lastResponse;
@@ -127,6 +128,12 @@ void Transfer::request()
         probe();
     });
     http->start();
+}
+
+void Transfer::setDownloadSpeedLimit(double mebibytesPerSecond)
+{
+    downloadSpeedLimit = mebibytesPerSecond;
+    if (http) http->setDownloadSpeedLimit(downloadSpeedLimit);
 }
 
 QString Transfer::headers(const HttpResult &response)

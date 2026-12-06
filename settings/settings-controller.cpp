@@ -145,7 +145,7 @@ QVariantMap SettingsController::controls() const
 {
     const auto &snapshot = service.snapshot();
     QVariantMap result;
-    const QStringList keys{"automatic", "acquisition.checkIntervalSeconds", "acquisition.automatic.allowedResolutions",
+    const QStringList keys{"automatic", "acquisition.checkIntervalSeconds", "acquisition.downloadSpeedLimit", "acquisition.automatic.allowedResolutions",
         "acquisition.automatic.allowMetered", "acquisition.automatic.connectionTypes.ethernet", "acquisition.automatic.connectionTypes.wifi",
         "acquisition.automatic.connectionTypes.cellular", "acquisition.automatic.connectionTypes.bluetooth", "acquisition.automatic.connectionTypes.vpn",
         "acquisition.automatic.connectionTypes.other", "acquisition.automatic.connectionTypes.unknown", "acquisition.automatic.power.ac",
@@ -160,6 +160,8 @@ QVariantMap SettingsController::controls() const
         const bool inherited = key != "automatic" && (userValue.isUndefined() || userValue != leaf(snapshot.effective, inheritedPath));
         QVariantList choices;
         if (key == "acquisition.checkIntervalSeconds") choices = {choice("Every hour", 3600), choice("Every 6 hours", 21600), choice("Every day", 86400)};
+        if (key == "acquisition.downloadSpeedLimit") choices = {choice("2 MiB/s", 2), choice("5 MiB/s (default)", 5),
+            choice("10 MiB/s", 10), choice("25 MiB/s", 25), choice("Unlimited", 0)};
         if (key == "acquisition.automatic.allowedResolutions") choices = {choice("Up to 1080p", QVariantList{1080}), choice("Allow 4K", QVariantList{1080, 2160})};
         if (key == "cache.maxBytes") for (qint64 gb : {2, 5, 10, 20, 50}) choices << choice(QString::number(gb) + " GB", gb * 1000000000LL);
         if (key == "cache.rotationDays") choices = {choice("Every day", 1), choice("Every week", 7), choice("Every month", 30), choice("Never", 0)};

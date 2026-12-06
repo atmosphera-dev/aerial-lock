@@ -108,6 +108,12 @@ TestCase {
         saved(interval, 7200); saved(quality, [2160]);
         use(downloads, choice, 2); saved(interval, 21600);
         use(downloads, qualityChoice, 1); saved(quality, [1080]);
+        const speed = "acquisition.downloadSpeedLimit";
+        const speedChoice = findChild(downloads, speed);
+        compare(speedChoice.currentValue, "5");
+        use(downloads, speedChoice, 4); saved(speed, 0);
+        edit(speed, 25); compare(speedChoice.currentValue, "25");
+        edit(speed, 5); compare(speedChoice.currentValue, "5");
         scroll(downloads, 0.65);
         const mobile = findChild(downloads, cellular), unknown = findChild(downloads, power);
         compare(mobile.text, "Mobile broadband");

@@ -70,18 +70,33 @@ bool capacityReason(const QString &reason)
 {
     return reason == "CacheFull" || reason == "CacheTooSmall" || reason == "PlaybackProtected" || reason == "DiskPressure";
 }
+
+constexpr auto speedKey = "downloadSpeedLimit";
+double downloadSpeedLimit(const QJsonObject &settings)
+{
+    return settings.value("acquisition").toObject().value(speedKey).toDouble();
+}
+
+QJsonObject withoutSpeedLimit(QJsonObject settings)
+{
+    auto acquisition = settings.value("acquisition").toObject();
+    acquisition.remove(speedKey);
+    settings["acquisition"] = acquisition;
+    return settings;
+}
 }
 
 TransferQueue::TransferQueue(ConfigRepository &config, CacheStore &cache, PlannerState &state,
     HttpTransport &transport, QString probe, QByteArray appleRoot, std::function<qint64()> clock, QObject *parent)
     : QObject(parent), config(config), cache(cache), state(state), transport(transport),
-      probe(std::move(probe)), appleRoot(std::move(appleRoot)), clock(std::move(clock))
+      probe(std::move(probe)), appleRoot(std::move(appleRoot)), clock(std::move(clock)), lastSettings(config.document().effective),
+      lastAcquisitionAllowed(config.document().acquisitionAllowed())
 {
     timer.setSingleShot(true);
     connect(&timer, &QTimer::timeout, this, &TransferQueue::evaluate);
     persistenceTimer.setSingleShot(true);
     connect(&persistenceTimer, &QTimer::timeout, this, &TransferQueue::pump);
-    connect(&config, &ConfigRepository::changed, this, [this] { invalidate(); });
+    connect(&config, &ConfigRepository::changed, this, &TransferQueue::settingsChanged);
     connect(&cache, &CacheStore::usageValidityChanged, this, &TransferQueue::evaluate);
     connect(&cache, &CacheStore::maintenanceRequested, this, &TransferQueue::schedule);
 }
@@ -328,6 +343,21 @@ void TransferQueue::setPolicyReason(const QString &value)
     if (policyReason == value) return;
     policyReason = value;
     if (!active.isEmpty() && current.value("kind") != "automatic") { evaluate(); return; }
+    invalidate();
+}
+
+void TransferQueue::settingsChanged()
+{
+    const auto &document = config.document();
+    const auto nextSettings = document.effective;
+    const auto previous = std::exchange(lastSettings, nextSettings);
+    const bool allowed = document.acquisitionAllowed();
+    const bool permissionUnchanged = std::exchange(lastAcquisitionAllowed, allowed) == allowed;
+    const auto speed = downloadSpeedLimit(nextSettings);
+    if (permissionUnchanged && speed != downloadSpeedLimit(previous) && withoutSpeedLimit(nextSettings) == withoutSpeedLimit(previous)) {
+        if (transfer) transfer->setDownloadSpeedLimit(speed);
+        return;
+    }
     invalidate();
 }
 
@@ -782,6 +812,7 @@ void TransferQueue::startTransfer(const Representation &rep)
 {
     publishState("downloading");
     transfer = new Transfer(cache, transport, rep, probe, appleRoot, clock, this, {}, active);
+    transfer->setDownloadSpeedLimit(downloadSpeedLimit(lastSettings));
     connect(transfer, &Transfer::progress, this, [this] {
         current["received"] = transfer->received(); current["totalKnown"] = transfer->total() >= 0;
         current["total"] = std::max<qint64>(0, transfer->total());

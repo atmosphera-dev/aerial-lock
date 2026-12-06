@@ -43,6 +43,19 @@ PageScaffold {
             onToggled: value => root.controller.edit(key, value)
             onChosen: token => root.controller.choose(key, token)
         }
+        SettingRow {
+            id: speedLimit
+            readonly property string key: "acquisition.downloadSpeedLimit"
+            label: "Download speed limit"
+            description: "Applies to automatic downloads and Fetch now."
+            error: root.controls[key].error
+            SettingsChoice {
+                objectName: speedLimit.key
+                descriptor: root.controls[speedLimit.key]
+                Accessible.name: speedLimit.label
+                onRequested: token => root.controller.choose(speedLimit.key, token)
+            }
+        }
     }
     SettingsSection {
         Layout.fillWidth: true
