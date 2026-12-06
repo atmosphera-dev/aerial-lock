@@ -8,6 +8,9 @@ ExecStart="@BINDIR@/aerial"
 Restart=on-failure
 RestartSec=5
 UMask=0077
+CPUQuota=25%
+Nice=10
+IOSchedulingClass=idle
 
 [Install]
 WantedBy=default.target

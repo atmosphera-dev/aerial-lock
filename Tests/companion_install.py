@@ -43,7 +43,7 @@ def check_layout(stage, prefix, libexec, bindir=None, settings=True, interactive
     assert section(unit, "Service") == {
         "Type": "dbus", "BusName": "org.aeriallock.Aerial1",
         "ExecStart": '"' + str(bindir / "aerial") + '"', "Restart": "on-failure",
-        "RestartSec": "5", "UMask": "0077"}
+        "RestartSec": "5", "UMask": "0077", "CPUQuota": "25%", "Nice": "10", "IOSchedulingClass": "idle"}
     assert section(unit, "Install") == {"WantedBy": "default.target"}
     assert "After=" not in unit.read_text() and "Requires=" not in unit.read_text()
     link = systemd / "default.target.wants/aerial.service"
