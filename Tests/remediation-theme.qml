@@ -1,4 +1,5 @@
 import QtQuick
+import GlassQml
 import "../Services"
 import "../Modules/Lock" as LockModule
 
@@ -14,12 +15,13 @@ FocusScope {
     function focusInput() { field.focusField() }
     Component.onCompleted: console.log("REMEDIATION_THEME_CREATED")
     Component.onDestruction: console.log("REMEDIATION_THEME_DESTROYED")
-    LockModule.FrostedText {
+    GlassText {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        scenery: root.backdrop
+        backdrop: root.backdrop
         text: "12:34"
-        fontPixelSize: 64
+        font.pixelSize: 64
+        Glass.adaptiveMode: Glass.Off
     }
     LockModule.AuthField {
         id: field
