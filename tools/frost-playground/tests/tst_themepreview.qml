@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtTest
+import GlassQml
 import ".." as Playground
 import "../Values.js" as Values
 
@@ -48,23 +49,24 @@ Item {
 
         function test_clockAppearanceReachesMacintosh() {
             preview.themeIndex = 0
-            const clock = findChild(preview, "macintoshClock")
+            const clock = findChild(preview, "macintoshClockGlass") as GlassMask
+            const date = findChild(clock, "macintoshDate")
             verify(clock !== null)
-            verify(clock.glassEnabled)
+            verify(clock.Glass.frosted)
             preview.clockAppearance = { glassEnabled: false, frostOpacity: 0.6, showDate: false }
-            compare(clock.glassEnabled, false)
-            compare(clock.frostOpacity, 0.6)
-            compare(clock.dateText, "")
+            compare(clock.Glass.frosted, false)
+            compare(clock.Glass.tintOpacity, 0.6)
+            compare(date.text, "")
             preview.clockAppearance = { glassEnabled: false, frostOpacity: 0.6, shadowRadius: 8 }
             wait(1) // allow any replaced delegates to be destroyed
-            compare(clock.frostOpacity, 0.6)
-            compare(clock.shadowRadius, 8)
+            compare(clock.Glass.tintOpacity, 0.6)
+            compare(clock.Glass.shadowRadius, 8)
             preview.clockAppearance = { frostOpacity: 0.9 }
-            tryCompare(clock, "frostOpacity", 0.9)
+            compare(clock.Glass.tintOpacity, 0.9)
             preview.clockAppearance = ({})
-            tryCompare(clock, "glassEnabled", true)
-            tryCompare(clock, "frostOpacity", 0.25)
-            verify(clock.dateText.length > 0)
+            verify(clock.Glass.frosted)
+            compare(clock.Glass.tintOpacity, 0.25)
+            verify(date.text.length > 0)
         }
 
         function test_taskbarBlurTracksWindows7() {
@@ -91,11 +93,12 @@ Item {
             preview.themeIndex = 0
             preview.clockAppearance = ({})
             tryCompare(preview, "clockPixelSize", 179)
-            const clock = findChild(preview, "macintoshClock")
+            const digits = findChild(preview, "macintoshDigits")
             preview.clockAppearance = {fontPixelSize: 420}
             tryCompare(preview, "clockPixelSize", 420)
-            compare(clock.fontPixelSize, preview.clockPixelSize)
-            verify(Values.serialize(clock, "Test backdrop", "", false).includes("fontPixelSize: 420\n"))
+            compare(digits.font.pixelSize, preview.clockPixelSize)
+            verify(Values.serialize({fontPixelSize: preview.clockPixelSize, dateText: ""}, "Test backdrop", "", false)
+                .includes("fontPixelSize: 420\n"))
             preview.clockAppearance = ({})
             tryCompare(preview, "clockPixelSize", 179)
         }

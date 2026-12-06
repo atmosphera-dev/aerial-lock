@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import GlassQml
 import "../Services" as Services
 import "../Modules/Lock" as LockModule
 
@@ -791,21 +792,22 @@ Item {
             load("Macintosh.qml", data.w, data.h)
             ctx._clockTimer.stop()
             ctx.clock.now = new Date(2026, 11, 3, 20, 58)
-            const clock = region("macintoshClock").obj
-            tryCompare(clock.resolvedFont, "family", "Bebas Neue")
-            compare(clock.resolvedFont.weight, Font.Normal)
-            verify(clock.dateFontFamily.length > 0, "date family resolved before registering the clock")
-            verify(clock.dateFontFamily !== clock.resolvedFont.family, "date does not use the clock face")
-            compare(clock.fontPixelSize, data.size)
-            compare(clock.text, "20:58")
-            const date = region("frostedDate")
-            const digits = region("frostedClock")
+            const clock = region("macintoshClockGlass").obj as GlassMask
+            const fontInfo = findChild(clock, "macintoshClockFont")
+            tryCompare(fontInfo, "family", "Bebas Neue")
+            compare(fontInfo.weight, Font.Normal)
+            const date = region("macintoshDate")
+            const digits = region("macintoshDigits")
+            verify(date.obj.font.family.length > 0, "date family resolved before registering the clock")
+            verify(date.obj.font.family !== fontInfo.family, "date does not use the clock face")
+            compare(digits.obj.font.pixelSize, data.size)
+            compare(digits.obj.text, "20:58")
             const login = region("macintoshLogin")
             verify(date.bottom <= digits.y, "date precedes digits without overlap")
-            verify(digits.bottom + clock.renderPadding < login.y, "padded clock ends before login")
-            close(clock.frostEdgeWidth, 1, "frost edge remains one logical pixel")
+            verify(digits.bottom + clock.Glass.shadowRadius + 1 < login.y, "padded clock ends before login")
+            close(clock.Glass.edgeWidth, 1, "frost edge remains one logical pixel")
             insideSurface(clock, "date and clock")
-            close(region("macintoshClock").cx, data.w / 2, "date and clock centered")
+            close(region("macintoshClockGlass").cx, data.w / 2, "date and clock centered")
         }
 
         function test_shared_status_caption_data() {

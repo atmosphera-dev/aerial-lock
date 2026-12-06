@@ -1,5 +1,5 @@
 import QtQuick
-import QtQml.Models
+import GlassQml
 import "../Services"
 import "../Modules/Lock" as LockModule
 
@@ -11,7 +11,7 @@ import "../Modules/Lock" as LockModule
 // available surface.
 //
 // The digits are translucent: blurred scenery inside crisp glyph
-// silhouettes (FrostedText over the surface-local backdrop); outside
+// silhouettes (a GlassMask over the surface-local backdrop); outside
 // scenery stays sharp. With no backdrop, the same tint coats the glyphs.
 FocusScope {
     id: root
@@ -22,7 +22,7 @@ FocusScope {
     // Clock appearance is independent of the lock's session and auth state.
     // A caller may supply a visual treatment; the locker uses these defaults.
     property var clockAppearance: ({})
-    readonly property alias clockPixelSize: clockText.fontPixelSize
+    readonly property alias clockPixelSize: digits.font.pixelSize
 
     focus: true
 
@@ -34,51 +34,83 @@ FocusScope {
         return Math.round(Math.min(root.vmin * 0.28, 340))
     }
 
+    function clockAdaptiveMode(mode: string): int {
+        switch (mode) {
+        case "off": return Glass.Off
+        case "edge": return Glass.Edge
+        case "shadow": return Glass.Shadow
+        case "vibrancy": return Glass.Vibrancy
+        case "edge-shadow": return Glass.EdgeShadow
+        case "darken-fill": return Glass.DarkenFill
+        default: return Glass.Off
+        }
+    }
+
     // Date above the clock, both centered on the surface's vertical axis.
-    LockModule.MacintoshFrostedText {
-        id: clockText
-        objectName: "macintoshClock"
+    GlassMask {
+        id: clockGlass
+        objectName: "macintoshClockGlass"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Math.round(root.height * 0.10)
-        scenery: root.backdrop
-        dateText: (root.clockAppearance.showDate ?? true) ? Qt.formatDate(root.context.clock.now, "dddd, MMMM d") : ""
-        dateFontFamily: LockModule.MacintoshFonts.dateFamily
-        dateFontPixelSize: Math.round(Math.min(root.vmin * 0.034, 36))
-        lineSpacing: Math.round(root.height * 0.012)
-        text: Qt.formatTime(root.context.clock.now, "hh:mm")
-        fontPixelSize: root.defaultClockSize()
-        fontFamily: LockModule.MacintoshFonts.clockFamily
-        fontBold: false
-    }
+        backdrop: root.backdrop
+        Glass.frosted: root.clockAppearance.glassEnabled
+        Glass.dropShadow: root.clockAppearance.dropShadowEnabled
+        Glass.shadowRadius: root.clockAppearance.shadowRadius
+        Glass.shadowOffsetY: root.clockAppearance.shadowOffsetY
+        Glass.shadowOpacity: root.clockAppearance.shadowOpacity
+        Glass.tintColor: root.clockAppearance.frostPigment
+        Glass.tintOpacity: root.clockAppearance.frostOpacity
+        Glass.tintShade: root.clockAppearance.tintShadeFactor
+        Glass.blurRadius: root.clockAppearance.frostBlurRadius
+        Glass.saturationLift: root.clockAppearance.frostSaturationLift
+        Glass.brightnessLift: root.clockAppearance.frostBrightnessLift
+        Glass.edgeColor: root.clockAppearance.frostEdgePigment ?? root.clockAppearance.frostPigment
+        Glass.edgeOpacity: root.clockAppearance.frostEdgeOpacity
+        Glass.edgeWidth: root.clockAppearance.frostEdgeWidth
+        Glass.adaptiveMode: root.clockAdaptiveMode(root.clockAppearance.adaptiveMode ?? "shadow")
+        Glass.adaptiveEdgeStrength: root.clockAppearance.adaptiveEdgeStrength
+        Glass.adaptiveShadowStrength: root.clockAppearance.adaptiveShadowStrength
+        Glass.adaptiveVibrancyStrength: root.clockAppearance.adaptiveVibrancyStrength
+        Glass.adaptiveEdgeShadowStrength: root.clockAppearance.adaptiveEdgeShadowStrength
+        Glass.adaptiveDarkenStrength: root.clockAppearance.adaptiveDarkenStrength
+        Glass.adaptivePivot: root.clockAppearance.adaptivePivot
 
-    Instantiator {
-        readonly property var appearanceKeys: ["fontPixelSize", "fontFamily", "fontWeight", "fontStyleName", "fontAxes", "fontFeatures",
-            "glassEnabled", "dropShadowEnabled", "shadowRadius", "shadowOffsetY", "shadowOpacity",
-            "frostPigment", "frostOpacity", "frostBlurRadius", "frostSaturationLift", "frostBrightnessLift",
-            "frostEdgePigment", "frostEdgeOpacity", "frostEdgeWidth", "tintShadeFactor", "adaptiveMode",
-            "adaptiveEdgeStrength", "adaptiveShadowStrength", "adaptiveVibrancyStrength",
-            "adaptiveEdgeShadowStrength", "adaptiveDarkenStrength", "adaptivePivot"]
-        model: appearanceKeys
-        delegate: Binding {
-            id: override
-            required property string modelData
-            readonly property var overrideValue: root.clockAppearance[override.modelData]
-            target: clockText
-            property: override.modelData
-            when: false
+        Column {
+            spacing: Math.round(root.height * 0.012)
 
-            function updateOverride() {
-                if (overrideValue === undefined) {
-                    when = false
-                    return
-                }
-                value = overrideValue
-                when = true
+            Text {
+                objectName: "macintoshDate"
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: text.length > 0
+                text: (root.clockAppearance.showDate ?? true) ? Qt.formatDate(root.context.clock.now, "dddd, MMMM d") : ""
+                textFormat: Text.PlainText
+                renderType: Text.CurveRendering
+                color: clockGlass.contentColor
+                font.family: LockModule.MacintoshFonts.dateFamily
+                font.pixelSize: Math.round(Math.min(root.vmin * 0.034, 36))
             }
 
-            onOverrideValueChanged: updateOverride()
-            Component.onCompleted: updateOverride()
+            Text {
+                id: digits
+                objectName: "macintoshDigits"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Qt.formatTime(root.context.clock.now, "hh:mm")
+                textFormat: Text.PlainText
+                renderType: Text.CurveRendering
+                color: clockGlass.contentColor
+                font.family: root.clockAppearance.fontFamily ?? LockModule.MacintoshFonts.clockFamily
+                font.pixelSize: root.clockAppearance.fontPixelSize ?? root.defaultClockSize()
+                font.weight: root.clockAppearance.fontWeight ?? Font.Normal
+                font.styleName: root.clockAppearance.fontStyleName ?? ""
+                font.variableAxes: root.clockAppearance.fontAxes ?? ({})
+                font.features: root.clockAppearance.fontFeatures ?? ({})
+            }
+
+            FontInfo {
+                objectName: "macintoshClockFont"
+                font: digits.font
+            }
         }
     }
 
