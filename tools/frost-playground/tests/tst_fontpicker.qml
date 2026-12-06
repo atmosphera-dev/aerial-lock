@@ -1,9 +1,9 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtTest
+import GlassQml
 import ".." as Playground
 import "../Fonts.js" as Fonts
-import "../Lock" as Lock
 
 Item {
     id: fixture
@@ -28,20 +28,20 @@ Item {
         height: 160
         color: "black"
 
-        Lock.FrostedText {
+        GlassText {
             id: clock
             anchors.centerIn: parent
             text: "10:26"
-            fontPixelSize: 100
-            fontFamily: picker.family
-            fontWeight: picker.weight
-            fontStyleName: picker.styleName
-            fontAxes: picker.axes
-            fontFeatures: featureControl.features
-            frostOpacity: 1
-            glassEnabled: false
-            dropShadowEnabled: false
+            font.pixelSize: 100
+            font.family: picker.family
+            font.weight: picker.weight
+            font.styleName: picker.styleName
+            font.variableAxes: picker.axes
+            font.features: featureControl.features
+            Glass.tintOpacity: 1
+            Glass.frosted: false
         }
+        FontInfo { id: resolvedFont; font: clock.font }
     }
 
     TestCase {
@@ -52,8 +52,8 @@ Item {
             tryCompare(picker.catalog, "readyCount", Fonts.sourcePaths().length)
             compare(picker.text, "Bebas Neue")
             compare(picker.weight, Font.Normal)
-            compare(clock.resolvedFont.family, "Bebas Neue")
-            compare(clock.resolvedFont.weight, Font.Normal)
+            compare(resolvedFont.family, "Bebas Neue")
+            compare(resolvedFont.weight, Font.Normal)
         }
 
         function test_keyboardRendersEveryBundledFamily() {
@@ -61,7 +61,7 @@ Item {
             mouseClick(picker)
             tryCompare(picker, "browsing", true)
             waitForRendering(specimen)
-            compare(clock.resolvedFont.family, "Bebas Neue")
+            compare(resolvedFont.family, "Bebas Neue")
             const defaultFrame = grabImage(specimen)
             const slider = findChild(picker, "clockWeightSlider")
             verify(slider !== null)
@@ -73,7 +73,7 @@ Item {
                 fuzzyCompare(slider.value, entry.weights.indexOf(picker.weight) / Math.max(1, entry.weights.length - 1), 0.001)
                 compare(picker.browsing, true)
                 waitForRendering(specimen)
-                compare(clock.resolvedFont.family, entry.family)
+                compare(resolvedFont.family, entry.family)
                 tryVerify(() => !grabImage(specimen).equals(defaultFrame), 1000,
                     entry.label + " rendered as Bebas Neue")
             }
@@ -97,21 +97,21 @@ Item {
                 keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Escape)
             tryCompare(picker, "browsing", false)
-            compare(clock.resolvedFont.family, "Inter Variable")
-            verify(clock.resolvedFont.weight >= 600)
+            compare(resolvedFont.family, "Inter Variable")
+            verify(resolvedFont.weight >= 600)
             const field = findChild(featureControl, "featureField")
             field.text = "zero=0"
-            compare(clock.fontFeatures, { zero: 0 })
+            compare(clock.font.features, { zero: 0 })
             waitForRendering(specimen)
             const plain = grabImage(specimen)
             field.text = "zero=1"
-            compare(clock.fontFeatures, { zero: 1 })
+            compare(clock.font.features, { zero: 1 })
             waitForRendering(specimen)
             verify(!grabImage(specimen).equals(plain), "Inter zero feature should change the glyph")
             field.text = "zero="
-            compare(clock.fontFeatures, { zero: 1 })
+            compare(clock.font.features, { zero: 1 })
             field.text = ""
-            compare(clock.fontFeatures, {})
+            compare(clock.font.features, {})
         }
 
         function test_weightSnapsAndChangesRenderedInk() {

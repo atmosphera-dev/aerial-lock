@@ -6,14 +6,16 @@ From the checkout root, run:
 bash tools/frost-playground/run
 ```
 
-Requires Quickshell, Qt 6 Shader Tools (`qsb`), and Make. For video, install
-Qt Multimedia and its playback backend (`qt6-multimedia` and
-`qt6-multimedia-ffmpeg` on Arch). The launcher rebuilds the two product
-shaders before starting the preview; it does not build or start the lock
-screen. The theme preview also uses Qt 5 Compatibility Graphical Effects
-(`qt6-5compat` on Arch). Set `QSB=/path/to/qsb` when launching if Qt Shader
-Tools is installed outside `/usr/lib/qt6/bin`. Close and relaunch the playground
-after editing a shader.
+Requires Quickshell, `qt6-glassqml >= 0.1.0`, and Qt 5 Compatibility Graphical
+Effects (`qt6-5compat` on Arch). Install Qt Multimedia and its playback backend
+(`qt6-multimedia` and `qt6-multimedia-ffmpeg` on Arch) for the video preview.
+The launcher does not build or start the lock screen. To use a local glassqml
+build made with the same Qt version as Quickshell, point `QML_IMPORT_PATH` at
+the directory containing `GlassQml/`, not at `GlassQml/` itself:
+
+```sh
+QML_IMPORT_PATH=/absolute/path/to/glassqml/build-dev bash tools/frost-playground/run
+```
 
 The left pane renders the bundled lock theme selected under **Lock theme**.
 Switch **Password status** between idle, authenticating, and wrong password.

@@ -3,8 +3,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import GlassQml
 import Quickshell
-import "Lock" as Lock
 import "Backdrops.js" as Backdrops
 import "Fonts.js" as Fonts
 import "Values.js" as Values
@@ -29,7 +29,69 @@ ShellRoot {
             window.adjustments = settings
         }
 
-        Lock.MacintoshFrostedText { id: product; visible: false }
+        ClockInspector { id: product }
+
+        // The visible render belongs to ThemePreview. This hidden specimen
+        // resolves font metadata and exposes the existing inspector/clipboard
+        // keys while taking the material defaults from GlassQml.
+        component ClockInspector: GlassText {
+            id: specimen
+            visible: false
+            property var appearance: ({})
+            readonly property string dateText: (appearance.showDate ?? true) ? "on" : ""
+            readonly property int fontPixelSize: font.pixelSize
+            readonly property string fontFamily: font.family
+            readonly property int fontWeight: font.weight
+            readonly property string fontStyleName: font.styleName
+            readonly property var fontAxes: font.variableAxes
+            readonly property var fontFeatures: font.features
+            readonly property alias resolvedFont: resolved
+
+            readonly property bool glassEnabled: specimen.Glass.frosted
+            readonly property bool dropShadowEnabled: specimen.Glass.dropShadow
+            readonly property int shadowRadius: specimen.Glass.shadowRadius
+            readonly property int shadowOffsetY: specimen.Glass.shadowOffsetY
+            readonly property real shadowOpacity: specimen.Glass.shadowOpacity
+            readonly property color frostPigment: specimen.Glass.tintColor
+            readonly property real frostOpacity: specimen.Glass.tintOpacity
+            readonly property int frostBlurRadius: specimen.Glass.blurRadius
+            readonly property real frostSaturationLift: specimen.Glass.saturationLift
+            readonly property real frostBrightnessLift: specimen.Glass.brightnessLift
+            readonly property color frostEdgePigment: specimen.Glass.edgeColor
+            readonly property real frostEdgeOpacity: specimen.Glass.edgeOpacity
+            readonly property real frostEdgeWidth: specimen.Glass.edgeWidth
+            readonly property real tintShadeFactor: specimen.Glass.tintShade
+            readonly property string adaptiveMode: appearance.adaptiveMode ?? "shadow"
+            readonly property real adaptiveEdgeStrength: specimen.Glass.adaptiveEdgeStrength
+            readonly property real adaptiveShadowStrength: specimen.Glass.adaptiveShadowStrength
+            readonly property real adaptiveVibrancyStrength: specimen.Glass.adaptiveVibrancyStrength
+            readonly property real adaptiveEdgeShadowStrength: specimen.Glass.adaptiveEdgeShadowStrength
+            readonly property real adaptiveDarkenStrength: specimen.Glass.adaptiveDarkenStrength
+            readonly property real adaptivePivot: specimen.Glass.adaptivePivot
+
+            Glass.frosted: appearance.glassEnabled
+            Glass.dropShadow: appearance.dropShadowEnabled
+            Glass.shadowRadius: appearance.shadowRadius
+            Glass.shadowOffsetY: appearance.shadowOffsetY
+            Glass.shadowOpacity: appearance.shadowOpacity
+            Glass.tintColor: appearance.frostPigment
+            Glass.tintOpacity: appearance.frostOpacity
+            Glass.blurRadius: appearance.frostBlurRadius
+            Glass.saturationLift: appearance.frostSaturationLift
+            Glass.brightnessLift: appearance.frostBrightnessLift
+            Glass.edgeColor: appearance.frostEdgePigment ?? appearance.frostPigment
+            Glass.edgeOpacity: appearance.frostEdgeOpacity
+            Glass.edgeWidth: appearance.frostEdgeWidth
+            Glass.tintShade: appearance.tintShadeFactor
+            Glass.adaptiveEdgeStrength: appearance.adaptiveEdgeStrength
+            Glass.adaptiveShadowStrength: appearance.adaptiveShadowStrength
+            Glass.adaptiveVibrancyStrength: appearance.adaptiveVibrancyStrength
+            Glass.adaptiveEdgeShadowStrength: appearance.adaptiveEdgeShadowStrength
+            Glass.adaptiveDarkenStrength: appearance.adaptiveDarkenStrength
+            Glass.adaptivePivot: appearance.adaptivePivot
+
+            FontInfo { id: resolved; font: specimen.font }
+        }
 
         BackdropLibrary { id: library }
 
@@ -156,38 +218,15 @@ ShellRoot {
 
                 // Inspector values use the shared defaults; the theme owns
                 // layout and draws the only visible clock.
-                Lock.FrostedText {
+                ClockInspector {
                     id: clock
-                    visible: false
-                    dateText: (window.adjustments.showDate ?? true) ? "on" : ""
-                    fontPixelSize: themePreview.clockPixelSize
-                    fontFamily: fontPicker.family
-                    fontWeight: fontPicker.weight
-                    fontStyleName: fontPicker.styleName
-                    fontAxes: fontPicker.axes
-                    fontFeatures: featureControls.features
-
-                    glassEnabled: window.adjustments.glassEnabled ?? product.glassEnabled
-                    dropShadowEnabled: window.adjustments.dropShadowEnabled ?? product.dropShadowEnabled
-                    shadowRadius: window.adjustments.shadowRadius ?? product.shadowRadius
-                    shadowOffsetY: window.adjustments.shadowOffsetY ?? product.shadowOffsetY
-                    shadowOpacity: window.adjustments.shadowOpacity ?? product.shadowOpacity
-                    frostPigment: window.adjustments.frostPigment ?? product.frostPigment
-                    frostOpacity: window.adjustments.frostOpacity ?? product.frostOpacity
-                    frostBlurRadius: window.adjustments.frostBlurRadius ?? product.frostBlurRadius
-                    frostSaturationLift: window.adjustments.frostSaturationLift ?? product.frostSaturationLift
-                    frostBrightnessLift: window.adjustments.frostBrightnessLift ?? product.frostBrightnessLift
-                    frostEdgePigment: window.adjustments.frostEdgePigment ?? clock.frostPigment
-                    frostEdgeOpacity: window.adjustments.frostEdgeOpacity ?? product.frostEdgeOpacity
-                    frostEdgeWidth: window.adjustments.frostEdgeWidth ?? product.frostEdgeWidth
-                    tintShadeFactor: window.adjustments.tintShadeFactor ?? product.tintShadeFactor
-                    adaptiveMode: window.adjustments.adaptiveMode ?? product.adaptiveMode
-                    adaptiveEdgeStrength: window.adjustments.adaptiveEdgeStrength ?? product.adaptiveEdgeStrength
-                    adaptiveShadowStrength: window.adjustments.adaptiveShadowStrength ?? product.adaptiveShadowStrength
-                    adaptiveVibrancyStrength: window.adjustments.adaptiveVibrancyStrength ?? product.adaptiveVibrancyStrength
-                    adaptiveEdgeShadowStrength: window.adjustments.adaptiveEdgeShadowStrength ?? product.adaptiveEdgeShadowStrength
-                    adaptiveDarkenStrength: window.adjustments.adaptiveDarkenStrength ?? product.adaptiveDarkenStrength
-                    adaptivePivot: window.adjustments.adaptivePivot ?? product.adaptivePivot
+                    appearance: window.adjustments
+                    font.pixelSize: themePreview.clockPixelSize
+                    font.family: fontPicker.family
+                    font.weight: fontPicker.weight
+                    font.styleName: fontPicker.styleName
+                    font.variableAxes: fontPicker.axes
+                    font.features: featureControls.features
                 }
 
                 Label {

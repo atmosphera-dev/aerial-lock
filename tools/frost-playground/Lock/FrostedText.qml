@@ -1,1 +1,0 @@
-../../../Modules/Lock/FrostedText.qml

@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
-# The local Lock module links to these files. Rebuild before the new process
-# loads them, even if an older shader has a newer timestamp than its source.
-make -B Modules/Lock/frost-{blur,text}.frag.qsb
 exec qs -p tools/frost-playground "$@"
