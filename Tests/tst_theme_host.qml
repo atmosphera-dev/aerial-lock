@@ -22,6 +22,7 @@ Item {
             visible: false
             config: null
             logger: Services.Logger
+            promptGraceClock: Timer { interval: 60000 }
         }
     }
 
@@ -33,6 +34,77 @@ Item {
     Component {
         id: sceneryComponent
         Item {}
+    }
+
+    Component {
+        id: manualClockComponent
+        Timer { interval: 60000 }
+    }
+
+    TestCase {
+        name: "ThemeHostFirstFrame"
+        when: windowShown
+
+        function test_prompt_presentation_data() {
+            return [{tag: "ready"}, {tag: "expired"}, {tag: "error"}]
+        }
+
+        function test_prompt_presentation(data) {
+            failOnWarning(/.*/)
+            const ctx = contextComponent.createObject(root) as Services.LockContext
+            const clock = manualClockComponent.createObject(root) as Timer
+            const host = hostComponent.createObject(root, {context: ctx, visible: true}) as LockModule.ThemeHost
+            try {
+                const status = findChild(host, "statusText")
+                verify(status)
+                verify(!status.visible, "the first frame must not show the built-in prompt")
+                host.promptGraceClock = clock
+                const shown = createTemporaryObject(spyComponent, root,
+                    {target: status, signalName: "visibleChanged"})
+                const ready = createTemporaryObject(spyComponent, root,
+                    {target: host, signalName: "ready"})
+                const lifecycle = findChild(host, "themeLifecycle")
+                const loader = findChild(host, "themeCandidateLoader")
+
+                verify(!clock.running, "the clock waits for compositor confirmation")
+                lifecycle.phase = "candidate" // bypass filesystem I/O, not Loader/handoff
+                host.allowLoading = true
+                verify(clock.running)
+                verify(!status.visible)
+                switch (data.tag) {
+                case "ready":
+                    loader.setSource(Qt.resolvedUrl("fixtures/HandoffAuthTheme.qml"), {context: ctx})
+                    tryCompare(host, "settled", true)
+                    verify(loader.visible)
+                    compare(ctx.auth.input.activeWriter, loader.item.authWriterToken)
+                    verify(!clock.running)
+                    clock.triggered() // stale timeout cannot replace the winner
+                    compare(shown.count, 0)
+                    break
+                case "expired":
+                    ignoreWarning(/ThemeHost: theme .* failed: loading deadline reached - using built-in panel/)
+                    clock.triggered()
+                    verify(status.visible)
+                    verify(!loader.active)
+                    compare(shown.count, 1)
+                    break
+                case "error":
+                    ignoreWarning(/ThemeHost: theme .* failed: test load error - using built-in panel/)
+                    host.failSelected("test load error")
+                    verify(status.visible, "known failure must not wait for the clock")
+                    verify(!clock.running)
+                    compare(shown.count, 1)
+                    break
+                }
+                compare(ready.count, 1)
+            } finally {
+                host.destroy()
+                wait(0)
+                ctx.destroy()
+                clock.destroy()
+                wait(0)
+            }
+        }
     }
 
     TestCase {
@@ -70,7 +142,7 @@ Item {
     }
 
     TestCase {
-        name: "ThemeHostClaimGrace"
+        name: "ThemeHostHandoff"
         when: windowShown
 
         property var ctx: null
@@ -148,12 +220,11 @@ Item {
             compare(candidate.backdrop, first)
         }
 
-        function test_long_composition_waits_then_promotes() {
+        function test_composition_release_then_claim_promotes() {
             model.setActivity(writer, true, false)
             loadCandidate()
             compare(model.handoffState, "releasing")
-            wait(1700)
-            verify(!host.settled, "composition must not consume the claim grace")
+            verify(!host.settled, "a candidate does not promote while composition is active")
             compare(fallbackSpy.count, 0)
             compare(readySpy.count, 0)
             compare(model.activeWriter, writer)
@@ -169,24 +240,20 @@ Item {
             compare(model.cursorPosition, 3)
             compare(model.anchorPosition, 1)
             compare(readySpy.count, 1)
-            // Promotion must also stop the grace that was just armed.
-            wait(1200)
-            compare(fallbackSpy.count, 0)
-            verify(!host.usingFallback)
+            verify(!host.promptGraceClock.running)
         }
 
         function test_deferred_release_without_claim_times_out() {
             model.setActivity(writer, true, false)
             loadCandidate()
-            wait(1700)
             verify(!host.settled)
             model.setActivity(writer, false, false)
             expectClaimFailure()
             verify(model.releaseWriter(writer))
             compare(model.handoffState, "awaitingClaim")
-            wait(500)
-            verify(!host.settled, "release starts a fresh grace period")
-            tryCompare(host, "settled", true, 1500)
+            verify(!host.settled, "release without a claim does not settle presentation")
+            host.promptGraceClock.triggered()
+            verify(host.settled)
             verify(host.usingFallback)
             compare(fallbackSpy.count, 1)
             compare(readySpy.count, 1)
@@ -201,9 +268,9 @@ Item {
             expectClaimFailure()
             loadCandidate()
             compare(model.handoffState, "awaitingClaim")
-            wait(500)
             verify(!host.settled)
-            tryCompare(host, "settled", true, 1500)
+            host.promptGraceClock.triggered()
+            verify(host.settled)
             verify(host.usingFallback)
             compare(fallbackSpy.count, 1)
             tryCompare(candidateLoader, "item", null)
@@ -225,8 +292,8 @@ Item {
         function test_deadline_releases_candidate_during_handoff() {
             model.setActivity(writer, true, false)
             loadCandidate()
-            ignoreWarning(/ThemeHost: theme .* failed: loading deadline reached - using built-in panel/)
-            host.failSelected("loading deadline reached")
+            expectClaimFailure()
+            host.promptGraceClock.triggered()
             verify(host.settled)
             verify(host.usingFallback)
             compare(model.handoffState, "")
@@ -240,7 +307,7 @@ Item {
             var unrelated = model.registerWriter()
             model.requestHandoff(unrelated)
             compare(model.handoffState, "awaitingClaim")
-            wait(1300)
+            verify(!host.promptGraceClock.running)
             verify(!host.settled)
             compare(fallbackSpy.count, 0)
             model.abortHandoff()

@@ -397,6 +397,9 @@ The companion alone writes application settings, through revisioned CLI/D-Bus
 transactions; the locker and idle daemon only read them.
 See [`docs/config.reference.md`](docs/config.reference.md) for available options.
 
+Locking shows an opaque background first, then your theme as soon as it is
+ready. If it fails to load or needs more time, the built-in prompt takes over.
+
 In **Lock screen > Appearance**, **When no video is ready** defaults to
 **Solid color**. Choose **Desktop wallpaper** to use Atmosphera's saved
 image for each connected display, or **Image...** to choose one local image

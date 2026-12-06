@@ -688,10 +688,11 @@ Scope {
             // A window can receive its first key before Qt's activation-time
             // focus resolution. Construct its editor with the surface, directly
             // in the window's focus scope, rather than behind a Loader scope.
-            // The panel surface leaves input exclusively to its theme's field.
+            // Keep editing on this sink until a visible editor can take over.
             AuthInputSink {
                 id: surfaceInput
-                panelAttached: root.selectedSurface !== null && root.selectedSurface.surface === lockSurface
+                panelAttached: themeHost.settled && root.selectedSurface !== null
+                               && root.selectedSurface.surface === lockSurface
                 input: lockContext.auth.input
                 inputBusy: lockContext.auth.inProgress || lockContext.power.interactionActive
                 responseVisible: lockContext.auth.responseVisible

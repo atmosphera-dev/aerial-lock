@@ -22,14 +22,12 @@ is read **once per lock**: no live theme replacement, and editing files
 mid-lock can never reload away a partially entered response (the shell's
 `watchFiles` is off).
 
-The trusted panel is available immediately. Theme files are probed and
-loaded asynchronously only after the compositor confirms lock coverage.
-If loading fails or exceeds two seconds, the panel remains for that lock.
-When a theme becomes ready while you are already typing into the panel, it
-**takes over the shared draft**: the exact text and selection are handed
-off to the theme's field (deferred only until an in-progress IME
-composition finishes naturally) — a late theme never loses partially
-entered input and never restarts PAM.
+The lock first shows its opaque background. After the compositor confirms
+coverage, the theme has 10 seconds to load and prepare its editor. A known failure
+or an expired grace period shows the built-in panel for the rest of that lock.
+The editor that appears takes over the shared draft from the surface's invisible
+input sink without restarting PAM. The sink keeps in-progress IME composition
+until it finishes naturally.
 Hidden candidates must not force focus or perform other global actions.
 
 Bundled themes:

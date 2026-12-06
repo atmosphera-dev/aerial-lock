@@ -3,6 +3,13 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Locking shows the background first, without flashing the built-in prompt
+  before a ready theme. A slow or failed theme still gets the built-in prompt.
+
 ## [0.4.2] - 2026-12-05
 
 ### Added

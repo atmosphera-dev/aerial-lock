@@ -15,6 +15,7 @@ Item {
             height: 480
             config: null
             logger: Services.Logger
+            promptGraceClock: Timer { interval: 60000 }
         }
     }
     TestCase {
@@ -36,10 +37,13 @@ Item {
             failOnWarning(/.*/)
             context = contextComponent.createObject(root)
             host = hostComponent.createObject(root, {context: context})
+            // The surface editor retains input before ThemeHost presents UI.
+            surfaces.item = sinkComponent.createObject(root, {input: context.auth.input})
             accepted = []
         }
         function cleanup() {
             host.destroy()
+            surfaces.item.destroy()
             wait(0)
             context.destroy()
             wait(0)
@@ -52,14 +56,18 @@ Item {
             loader.setSource(Qt.resolvedUrl("fixtures/" + filename), {context: context})
             return loader
         }
+        function startWithoutFileProbe() {
+            findChild(host, "themeLifecycle").phase = "candidate"
+            host.allowLoading = true
+        }
         function test_failed_candidate_always_leaves_a_submittable_fallback_data() {
             return [{tag: "rejected-claim"}, {tag: "promoted-teardown"},
                     {tag: "pending-pin"}, {tag: "claim-timeout"}]
         }
         function test_failed_candidate_always_leaves_a_submittable_fallback(data) {
             const fallback = findChild(host, "authField")
-            fallback.focusField()
-            tryCompare(fallback, "hasActiveFocus", true)
+            surfaces.item.focusField()
+            tryCompare(surfaces.item, "hasActiveFocus", true)
             keyClick(Qt.Key_A)
             keyClick(Qt.Key_B)
             compare(context.auth.input.text, "ab")
@@ -68,7 +76,8 @@ Item {
                 load("RejectingHandoffTheme.qml")
             } else if (data.tag === "promoted-teardown") {
                 const loader = load("HandoffAuthTheme.qml")
-                tryCompare(host, "usingFallback", false)
+                tryCompare(host, "settled", true)
+                verify(!host.usingFallback)
                 ignoreWarning(/ThemeHost: theme .* failed: theme vanished after promotion - using built-in panel/)
                 loader.active = false
             } else {
@@ -78,6 +87,8 @@ Item {
                 tryCompare(context.auth.input, "handoffState", "awaitingClaim")
                 if (data.tag === "pending-pin")
                     host.fallbackPinned = true
+                else
+                    host.promptGraceClock.triggered()
             }
             tryCompare(host, "settled", true)
             tryCompare(host, "usingFallback", true)
@@ -95,10 +106,9 @@ Item {
         function test_elective_handoff_cannot_block_active_writer_submission_data() {
             return [{tag: "outgoing", sink: false}, {tag: "surface-sink", sink: true}]
         }
-        function test_failed_async_load_preserves_active_fallback_composition() {
-            const fallback = findChild(host, "authField")
-            fallback.focusField()
-            tryCompare(fallback, "hasActiveFocus", true)
+        function test_failed_async_load_preserves_active_surface_composition() {
+            surfaces.item.focusField()
+            tryCompare(surfaces.item, "hasActiveFocus", true)
             keyClick(Qt.Key_A)
             const model = context.auth.input
             const writer = model.activeWriter
@@ -112,11 +122,14 @@ Item {
             compare(accepted.length, 0, "live composition cannot become a submitted committed prefix")
             compare(model.text, "a")
             model.setActivity(writer, false, false)
-            keyClick(Qt.Key_Return)
+            context.auth.submit()
             compare(accepted.length, 1)
             compare(accepted[0], "a")
         }
         function test_elective_handoff_cannot_block_active_writer_submission(data) {
+            startWithoutFileProbe()
+            ignoreWarning(/ThemeHost: theme .* failed: loading deadline reached - using built-in panel/)
+            host.promptGraceClock.triggered()
             const model = context.auth.input
             const candidate = model.registerWriter()
             const writer = data.sink ? model.registerWriter(false) : model.activeWriter
@@ -134,4 +147,6 @@ Item {
             compare(accepted[0], "synthetic")
         }
     }
+    QtObject { id: surfaces; property var item: null }
+    Component { id: sinkComponent; LockModule.AuthInputSink { windowActive: true } }
 }

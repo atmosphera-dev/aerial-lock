@@ -3,15 +3,9 @@ import Quickshell
 import Quickshell.Io
 import "../../Services"
 
-// The trusted panel never waits for theme I/O. A candidate is quarantined
-// until ready; failure or the loading deadline pins the fallback for the
-// lock. d43: interaction no longer pins — a ready candidate takes over the
-// SHARED draft via the context's writer handoff (flush the outgoing editor,
-// invalidate stale publications, hydrate the incoming editor, then transfer
-// focus/authority), so a promoted theme loses no characters and PAM is
-// never restarted. The handoff defers while native composition or an edit
-// gesture cannot safely transfer; the existing editor stays alive and
-// focused until then (the native session is never force-committed).
+// Keep the opaque surface's background alone while preparing a candidate.
+// A ready candidate takes over the shared draft via the writer handoff;
+// a known failure or the prompt grace pins the built-in panel for the episode.
 Item {
     id: root
 
@@ -26,19 +20,19 @@ Item {
     signal fallbackRequested()
 
     readonly property string activeThemePath: internal.selectedPath
-    readonly property bool usingFallback: !internal.useTheme
-    readonly property bool settled: internal.settled
+    readonly property bool usingFallback: internal.presentation === "fallback"
+    readonly property bool settled: internal.presentation !== "background"
     readonly property var preferredTopics: internal.topics
     // Declarative focus is subject to the same authority boundary as the
     // focus callback. Displaying a mirror must not focus its native editor.
-    readonly property bool editorActive: context.auth.input.activeWriter >= 0
+    readonly property bool editorActive: settled && context.auth.input.activeWriter >= 0
             && context.auth.input.activeWriter === context.auth.input.themeWriter
     // A custom theme may implement its own conforming writer rather than
     // AuthField. Surface activation selects that theme writer as well.
     property bool windowActive: Window.active
     onWindowActiveChanged: {
         root.context.auth.input.setWindowActive(root.context.auth.input.themeWriter, windowActive)
-        if (windowActive && root.visible && root.enabled) {
+        if (windowActive && root.visible && root.enabled && root.settled) {
             root.context.auth.input.transferFocus(root.context.auth.input.themeWriter)
             Qt.callLater(root.focusInput)
         }
@@ -62,8 +56,8 @@ Item {
         id: internal
         objectName: "themeLifecycle"
         property bool complete: false
-        property bool settled: false
-        property bool useTheme: false
+        property string presentation: "background"
+        readonly property bool useTheme: presentation === "theme"
         property string phase: "waiting"
         property string name: ""
         property string selectedPath: ""
@@ -83,17 +77,15 @@ Item {
     }
 
     function settle(useTheme, topics) {
-        if (internal.settled && (useTheme || !internal.useTheme))
+        if (root.settled && (useTheme || root.usingFallback))
             return
-        deadline.stop()
-        handoffClaimGrace.stop()
+        promptGraceClock.stop()
         if (!useTheme) {
             internal.handoffPending = false
             context.auth.input.restoreThemeWriter(fallbackPanel.authWriterToken)
         }
-        internal.useTheme = useTheme
         internal.topics = topics
-        internal.settled = true
+        internal.presentation = useTheme ? "theme" : "fallback"
         if (!useTheme)
             root.fallbackRequested()
         root.logger.d("ThemeHost", "loaded " + (useTheme ? "theme " + internal.selectedPath : "fallback panel")
@@ -106,12 +98,11 @@ Item {
         if (!internal.handoffPending)
             return
         internal.handoffPending = false
-        handoffClaimGrace.stop()
         context.auth.input.abortHandoff()
     }
 
     function failSelected(reason) {
-        if (internal.settled && !internal.useTheme)
+        if (root.usingFallback)
             return
         cancelPendingHandoff()
         root.logger.w("ThemeHost", "theme " + internal.selectedPath + " failed: " + reason
@@ -121,12 +112,11 @@ Item {
 
     // The candidate's editor claimed the shared draft: promote.
     function promote(writer, serial) {
-        if (internal.settled || !internal.handoffPending
+        if (root.settled || !internal.handoffPending
                 || writer !== internal.nominatedWriter || serial !== internal.handoffGeneration
                 || root.context.auth.input.themeWriter !== writer)
             return
         internal.handoffPending = false
-        handoffClaimGrace.stop()
         const item = candidate.themeItem
         if (!item || root.readWriter(item) !== writer) {
             failSelected("theme vanished during handoff")
@@ -137,12 +127,15 @@ Item {
     }
 
     function begin() {
-        if (!internal.complete || !allowLoading || internal.settled || internal.phase !== "waiting")
+        if (!internal.complete || !allowLoading || root.settled)
             return
         if (fallbackPinned) {
             settle(false, [])
             return
         }
+        promptGraceClock.start()
+        if (internal.phase !== "waiting")
+            return
         internal.name = config.data.theme
         internal.selectedPath = String(internal.name)
         if (!validThemeFilename(internal.name)) {
@@ -151,12 +144,11 @@ Item {
         }
         internal.phase = "user"
         internal.selectedPath = config.configDir + "/themes/" + internal.name
-        deadline.start()
         userProbe.path = internal.selectedPath
     }
 
     function loadCandidate() {
-        if (internal.settled || !allowLoading)
+        if (root.settled || !allowLoading)
             return
         internal.phase = "candidate"
         // Bundled imports must share Quickshell's root URL/type identity.
@@ -199,7 +191,7 @@ Item {
         blockLoading: false
         printErrors: false
         onLoaded: {
-            if (internal.settled || internal.phase !== "user")
+            if (root.settled || internal.phase !== "user")
                 return
             if (text().length === 0)
                 root.failSelected("empty user override")
@@ -207,7 +199,7 @@ Item {
                 root.loadCandidate()
         }
         onLoadFailed: function (error) {
-            if (internal.settled || internal.phase !== "user")
+            if (root.settled || internal.phase !== "user")
                 return
             if (error !== FileViewError.FileNotFound) {
                 root.failSelected("user override: " + FileViewError.toString(error))
@@ -224,7 +216,7 @@ Item {
         blockLoading: false
         printErrors: false
         onLoaded: {
-            if (internal.settled || internal.phase !== "bundled")
+            if (root.settled || internal.phase !== "bundled")
                 return
             if (text().length === 0)
                 root.failSelected("empty bundled theme")
@@ -232,25 +224,24 @@ Item {
                 root.loadCandidate()
         }
         onLoadFailed: function (error) {
-            if (!internal.settled && internal.phase === "bundled")
+            if (!root.settled && internal.phase === "bundled")
                 root.failSelected("bundled theme: " + FileViewError.toString(error))
         }
     }
 
-    Timer {
-        id: deadline
-        interval: 2000
-        onTriggered: root.failSelected("loading deadline reached")
+    // User decision 2026-12-05. This is not a lock deadline.
+    readonly property int promptGraceMs: 10000
+    property Timer promptGraceClock: Timer { interval: root.promptGraceMs }
+    Connections {
+        target: root.promptGraceClock
+        function onTriggered() { root.expirePromptGrace() }
     }
 
-    // Preparation succeeded but no editor claimed the shared draft (a theme
-    // without the input core or a conforming custom input). Bounded: the
-    // claim normally lands in the same event turn as the release. This is
-    // NOT the loading deadline, which stopped at preparation success.
-    Timer {
-        id: handoffClaimGrace
-        interval: 1000
-        onTriggered: root.failSelected("theme editor did not claim the shared draft")
+    function expirePromptGrace() {
+        if (!root.allowLoading || root.settled)
+            return
+        failSelected(internal.handoffPending ? "theme editor did not claim the shared draft"
+                                             : "loading deadline reached")
     }
 
     Connections {
@@ -263,10 +254,6 @@ Item {
                     && root.context.auth.input.activeWriter === root.context.auth.input.themeWriter)
                 Qt.callLater(root.focusInput)
         }
-        function onHandoffStateChanged() {
-            if (internal.handoffPending && context.auth.input.handoffState === "awaitingClaim")
-                handoffClaimGrace.restart()
-        }
         function onHandoffCompleted(writer, handoffGeneration) {
             root.promote(writer, handoffGeneration)
         }
@@ -276,7 +263,7 @@ Item {
         id: fallbackPanel
         anchors.fill: parent
         context: root.context
-        visible: !internal.useTheme
+        visible: root.usingFallback
         enabled: visible
         focus: visible && root.editorActive
     }
@@ -288,18 +275,18 @@ Item {
         asynchronous: true
         // Settlement owns candidate lifetime, including an incubation that
         // has not completed yet. A pinned fallback retains no hidden theme.
-        active: !internal.settled || internal.useTheme
+        active: !root.usingFallback
         visible: internal.useTheme
         enabled: visible
         focus: internal.useTheme && root.editorActive
         readonly property Item themeItem: item as Item
         property bool prepared: false
         onItemChanged: {
-            if (internal.settled && internal.useTheme && item === null)
+            if (internal.useTheme && item === null)
                 root.failSelected("theme vanished after promotion")
         }
         onLoaded: {
-            if (internal.settled || !root.allowLoading || root.fallbackPinned)
+            if (root.settled || !root.allowLoading || root.fallbackPinned)
                 return
             if (!themeItem) {
                 root.failSelected("root is not a visual Item")
@@ -315,10 +302,8 @@ Item {
                     root.failSelected("theme has no authWriterToken")
                     return
                 }
-                // Preparation succeeded: the loading deadline stops here.
-                // Waiting for the user to finish an in-flight composition
-                // during the handoff is not a loading timeout.
-                deadline.stop()
+                // Preparation alone does not settle presentation: the nominated
+                // editor must claim the shared draft before the grace expires.
                 internal.handoffPending = true
                 internal.nominatedWriter = writer
                 internal.handoffGeneration = root.context.auth.input.handoffGeneration + 1
@@ -331,7 +316,7 @@ Item {
         onStatusChanged: {
             if (status !== Loader.Ready)
                 prepared = false
-            if (status === Loader.Error && !internal.settled)
+            if (status === Loader.Error && !root.settled)
                 root.failSelected("load error")
         }
     }
@@ -348,6 +333,8 @@ Item {
     }
 
     function focusInput() {
+        if (!root.settled)
+            return
         if (root.context.power.interactionActive) {
             if (root.visible && root.enabled && root.windowActive && internal.useTheme && candidate.themeItem)
                 root.focusTheme(candidate.themeItem)
@@ -389,7 +376,7 @@ Item {
 
     onAllowLoadingChanged: begin()
     onFallbackPinnedChanged: {
-        if (fallbackPinned && !internal.settled) {
+        if (fallbackPinned && allowLoading && !root.settled) {
             cancelPendingHandoff()
             settle(false, [])
         }

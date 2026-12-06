@@ -233,18 +233,20 @@ Item {
             compare(model.themeWriter, fallback._token)
             host.visible = true
             host.windowActive = true
-            host.focusInput()
             var incoming = fallback
+            const lifecycle = findChild(host, "themeLifecycle")
+            lifecycle.phase = "candidate"
+            host.allowLoading = true
             if (data.theme) {
-                const lifecycle = findChild(host, "themeLifecycle")
                 const loader = findChild(host, "themeCandidateLoader")
-                lifecycle.phase = "candidate"
-                host.allowLoading = true
                 loader.setSource(Qt.resolvedUrl("../Themes/Macintosh.qml"), {context: context})
                 tryCompare(host, "settled", true)
                 incoming = findChild(loader.item, "authField")
                 verify(incoming !== null)
                 compare(model.themeWriter, incoming._token)
+            } else {
+                ignoreWarning(/ThemeHost: theme .* failed: loading deadline reached - using built-in panel/)
+                host.promptGraceClock.triggered()
             }
             wait(0)
             compare(model.activeWriter, writer)
@@ -252,7 +254,7 @@ Item {
             verify(surfaces.sink.hasActiveFocus)
             model.setActivity(writer, false, false)
             tryCompare(model, "activeWriter", incoming._token)
-            verify(incoming.hasActiveFocus)
+            tryCompare(incoming, "hasActiveFocus", true)
         }
         function test_sink_preserves_panel_initial_space_profile() {
             activate(surfaces.panel)
