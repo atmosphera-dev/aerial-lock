@@ -122,7 +122,7 @@ FocusScope {
   above when updating an older custom theme. Do not search child Items for it.
 - **`backdrop`** (optional): declare it and the host binds the
   surface-local scenery item (the video background) into it — for
-  FrostedText-style sampling. It may be `null` (no video); handle that.
+  sampling by glassqml. It may be `null` (no video); handle that.
   It is scenery only — there is no player API. It is never the lock
   surface itself (sampling that would be a feedback loop).
 - **`preferredTopics`** (optional): an array of strings. Wrong types warn
@@ -155,24 +155,18 @@ Shared building blocks you can import from `root:/Modules/Lock`:
   negative (the default) keeps the circle; a value in px rounds the image,
   initials and person fallback identically (used by Windows7's square
   crop).
-- **`FrostedText`** — translucent digits: blurred backdrop inside crisp
-  glyph silhouettes. Inputs: `scenery` (an Item, e.g. your `backdrop`),
-  `text`, `fontPixelSize`, `fontFamily`, `fontBold`, `padding`,
-  `blurRadius`, `tintColor`, `fallbackColor`. Optionally supply `dateText`,
-  `dateFontPixelSize` and `lineSpacing` to share one crop with a date above the
-  clock. The defaults are 8 px of blur, a 25% white tint, and a one-logical-pixel
-  inner edge at 40% white; padding defaults to the blur radius. Null scenery
-  keeps the tint and edge without blurring. The software renderer draws the
-  tint without shaders or an edge. `fallbackColor` defaults to `tintColor`;
-  `tintShadeFactor` can shade the default pigment without changing its opacity
-  (1 is neutral). `adaptiveMode` defaults to `"off"` and has no effect on the
-  solid fallback. The other modes and their strength inputs (0 to 1) are
-  `"edge"` (`adaptiveEdgeStrength`), `"shadow"` (`adaptiveShadowStrength`),
-  `"vibrancy"` (`adaptiveVibrancyStrength`), `"edge-shadow"`
-  (`adaptiveEdgeShadowStrength`), and `"darken-fill"` (`adaptiveDarkenStrength`,
-  for comparison with the original adaptive pigment shading). The shared
-  `adaptivePivot` sets the midpoint of the smooth transition (0 to 1, default
-  0.55) in the blurred backdrop's display luma, sampled locally by the shader.
+### Glass
+
+`import GlassQml` to draw a translucent `GlassText`, a custom `GlassMask`,
+or a rounded `GlassSurface`. Bind its `backdrop` to the theme's `backdrop`;
+without scenery it draws a tint instead. Set material values with `Glass.*`
+attached properties. The defaults are 8 px of blur, 25% white tint, a
+one-logical-pixel inner edge at 40% white, and an adaptive shadow. Use
+`Glass.adaptiveMode: Glass.Off` for an unadapted material. Macintosh uses a
+single `GlassMask` for both text runs to share the blur and halo. Set
+`Text.CurveRendering` and bind each run's color to the mask's `contentColor`
+for an antialiased outline and the correct software fallback. See the
+[GlassQml API](https://github.com/alexindigo/glassqml/blob/v0.1.0/docs/API.md).
 
 ## The context contract
 

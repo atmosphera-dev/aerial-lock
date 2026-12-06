@@ -1,7 +1,8 @@
 # Testing aerial-lock
 
 Build and test in a disposable VM with the runtime/build dependencies from the
-README, including installed **qt6-mpvqml ≥ 0.2.0**. Use a disk-backed workspace
+README, including installed **qt6-mpvqml >= 0.2.0** and
+**qt6-glassqml >= 0.1.0**. Use a disk-backed workspace
 and temporary directory. The commands below run inside that guest from the
 repository root:
 
@@ -237,10 +238,10 @@ construction and teardown warnings occur outside test functions and can escape
 to a nullable context while it is unavailable instead of relying on the implicit
 parent target or assigning `target` later in `init()`.
 
-`tst_frosted_glyph_curves.qml` compares the rendered 1 px glass rim on large
-Bebas Neue `09` glyphs (clock and date) with the same effect fed by native
-antialiased outlines. Run it with `QT_QPA_PLATFORM=wayland` on the guest's
-real 1x and 2x outputs to exercise the shader path; the software renderer skips it.
+`tst_macintosh_glass.qml` checks the clock material and backdrop contract.
+`tst_theme_fidelity.qml` checks the bundled font, clock geometry, and themed
+glass consumers. The rendered glyph-rim, shader and mask tests live in
+[glassqml's native suite](https://github.com/alexindigo/glassqml/tree/v0.1.0/tests/qml/native).
 
 Locate component internals by a unique, component-scoped `objectName` (using
 QtTest's `findChild` or a name-only traversal when counting instances). Assert

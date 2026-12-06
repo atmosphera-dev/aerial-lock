@@ -21,8 +21,9 @@ sudo make install
 Runtime requirements: [Quickshell 0.3.x](https://github.com/outfoxxed/quickshell)
 (not tied to a specific fork),
 [qt6-mpvqml ≥ 0.2.0](https://github.com/alexindigo/mpvqml), which plays the video
-background, and Qt6's `Qt5Compat.GraphicalEffects` module (`qt6-5compat` on
-Arch) for the frosted-clock effect and avatar masking, Qt6 Core/Gui/DBus
+background, [qt6-glassqml >= 0.1.0](https://github.com/alexindigo/glassqml)
+for the frosted theme elements, and Qt6's `Qt5Compat.GraphicalEffects` module
+(`qt6-5compat` on Arch) for avatar masking and theme effects, Qt6 Core/Gui/DBus
 (`qt6-base`), PAM, `wayland`, `libxkbcommon` and keyboard/Compose data
 (`xkeyboard-config`). The guarded runner also requires Bash;
 the optional signal-unlock examples below use `pkill` (`procps-ng` on Arch).
