@@ -68,6 +68,20 @@ def write_json(path, value):
     pending.replace(path)
 
 
+def package_version_summary():
+    # Version diagnostics must not replace the recorded outcome of the group.
+    packages = ['niri', 'quickshell', 'qt6-base', 'qt6-mpvqml', 'qt6-glassqml']
+    try:
+        output = subprocess.check_output(['pacman', '-Q', *packages],
+                                         text=True, stderr=subprocess.PIPE, timeout=10)
+    except subprocess.CalledProcessError as error:
+        return dict(versions=(error.stdout or '').splitlines(),
+                    versions_error=(error.stderr or str(error)).strip())
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return dict(versions=[], versions_error=str(error))
+    return dict(versions=output.splitlines())
+
+
 def start_outer(driver, root, env, config, session_identity):
     runtime = Path(env['XDG_RUNTIME_DIR'])
     compositor = driver.ObservedProcess(['sway', '-c', str(config)], env, root / 'results/outer-compositor.log')
@@ -283,9 +297,7 @@ def run_group(request_path):
             compositor.process.terminate()
             compositor.finish(10)
         summary['elapsed_seconds'] = time.monotonic() - start
-        summary['versions'] = subprocess.check_output(
-            ['pacman', '-Q', 'niri', 'quickshell', 'qt6-base', 'qt6-mpvqml', 'qt6-glassqml'],
-            text=True).splitlines()
+        summary.update(package_version_summary())
         if password and password in json.dumps(summary):
             summary.update(status='FAIL', reason='credential leak; public export forbidden', export_forbidden=True)
         if password:

@@ -903,7 +903,7 @@ class ReviewRegressions(unittest.TestCase):
 
 class ShadowBackupRegression(unittest.TestCase):
     def test_partial_or_unsecured_backup_is_never_restored(self):
-        for phase in ('early', 'copy', 'permissions', 'after-backup'):
+        for phase in ('early', 'copy', 'permissions', 'after-backup', 'missing-glassqml'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory) / 'guest'
                 source = root / 'src/aerial-lock'
@@ -917,7 +917,7 @@ class ShadowBackupRegression(unittest.TestCase):
                     return driver.ObservedProcess.return_value
                 driver.ObservedProcess.side_effect = compositor
                 def run(argv, **_):
-                    if phase == 'early' and argv[0] == 'make':
+                    if phase in ('early', 'missing-glassqml') and argv[0] == 'make':
                         raise RuntimeError('early build failure')
                     if argv[:3] == ['sudo', '-n', 'cp']:
                         if argv[-1] == str(backup):
@@ -940,6 +940,9 @@ class ShadowBackupRegression(unittest.TestCase):
                         return ''
                     if argv[0] == 'swaymsg':
                         return '[{"active":true,"name":"HEADLESS-1"}]'
+                    if argv[0] == 'pacman' and phase == 'missing-glassqml':
+                        raise subprocess.CalledProcessError(1, argv, output='niri pinned-version\n',
+                            stderr="error: package 'qt6-glassqml' was not found\n")
                     return 'niri pinned-version\n'
                 request = root / 'request.json'
                 request.write_text(json.dumps(dict(root=str(root), source_files={}, uuid='owned',
@@ -957,6 +960,12 @@ class ShadowBackupRegression(unittest.TestCase):
                     self.assertEqual(guest.run_group(request), 1)
                 self.assertEqual(len(restored), int(phase == 'after-backup'), (root / 'results/summary.json').read_text())
                 self.assertFalse(backup.exists())
+                if phase == 'missing-glassqml':
+                    summary = json.loads((root / 'results/summary.json').read_text())
+                    self.assertEqual(summary['status'], 'FAIL')
+                    self.assertEqual(summary['reason'], 'early build failure')
+                    self.assertEqual(summary['versions'], ['niri pinned-version'])
+                    self.assertIn('qt6-glassqml', summary['versions_error'])
 
 
 class ImagePublication(unittest.TestCase):
