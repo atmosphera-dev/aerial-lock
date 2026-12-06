@@ -328,21 +328,20 @@ Item {
         function test_windows7_footer_glass() {
             load("Windows7.qml")
             const scenery = createTemporaryObject(sceneryComponent, root)
-            const glass = findByName(theme, "footerBar") as LockModule.FrostedSurface
+            const glass = findByName(theme, "footerBar") as GlassSurface
             verify(glass !== null, "the taskbar uses the shared glass surface")
-            const sample = findByName(glass, "frostedBackdropSample")
-            verify(sample !== null)
-            compare(sample.sourceItem, null)
+            compare(glass.backdropStatus, Glass.NoBackdrop)
             theme.backdrop = scenery
-            compare(sample.sourceItem, scenery)
-            verify(sample.live)
-            compare(glass.frostBlurRadius, 24)
+            compare(glass.backdrop, scenery)
+            tryCompare(glass, "backdropStatus", Glass.Ready)
+            verify(glass.backdropLive)
+            compare(glass.Glass.blurRadius, 24)
             const clock = region("clockRow").obj
             compare(clock.parent, glass.contentItem, "the clock is foreground, not part of the glass mask")
             theme.taskbarBlurRadius = 37
-            compare(glass.frostBlurRadius, 37)
+            compare(glass.Glass.blurRadius, 37)
             theme.backdrop = null
-            compare(sample.sourceItem, null)
+            tryCompare(glass, "backdropStatus", Glass.NoBackdrop)
         }
 
         function test_windows7_narrow_stacks_footer() {

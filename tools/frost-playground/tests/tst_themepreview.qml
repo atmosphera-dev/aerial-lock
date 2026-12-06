@@ -71,16 +71,16 @@ Item {
 
         function test_taskbarBlurTracksWindows7() {
             preview.themeIndex = 1
-            const bar = findChild(preview, "footerBar")
+            const bar = findChild(preview, "footerBar") as GlassSurface
             verify(bar !== null)
             compare(preview.taskbarBlurRadius, 24)
-            compare(bar.frostBlurRadius, 24)
+            compare(bar.Glass.blurRadius, 24)
             preview.taskbarBlurOverride = 0
             compare(preview.taskbarBlurRadius, 0)
-            compare(bar.frostBlurRadius, 0)
+            compare(bar.Glass.blurRadius, 0)
             preview.taskbarBlurOverride = 40
             compare(preview.taskbarBlurRadius, 40)
-            compare(bar.frostBlurRadius, 40)
+            compare(bar.Glass.blurRadius, 40)
             preview.themeIndex = 0
             verify(!preview.hasTaskbarControls)
             preview.themeIndex = 1

@@ -1,4 +1,5 @@
 import QtQuick
+import GlassQml
 import Qt5Compat.GraphicalEffects
 import "../Services"
 import "../Modules/Lock" as LockModule
@@ -295,7 +296,7 @@ FocusScope {
     }
 
     // ---- Footer bar ----
-    LockModule.FrostedSurface {
+    GlassSurface {
         id: bottomBar
         objectName: "footerBar"
         anchors.bottom: parent.bottom
@@ -309,11 +310,12 @@ FocusScope {
 
         // Keep the original Aero colors and highlight over the ungraded blur.
         backdrop: root.backdrop
-        frostBlurRadius: root.taskbarBlurRadius
-        tintColor: "transparent"
-        frostEdgeOpacity: 0
-        frostSaturationLift: 0
-        frostBrightnessLift: 0
+        Glass.blurRadius: root.taskbarBlurRadius
+        Glass.tintOpacity: 0
+        Glass.edgeOpacity: 0
+        Glass.saturationLift: 0
+        Glass.brightnessLift: 0
+        Glass.adaptiveMode: Glass.Off
 
         Rectangle {
             anchors.fill: parent
