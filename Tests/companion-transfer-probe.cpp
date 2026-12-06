@@ -1474,7 +1474,7 @@ private slots:
         PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
         TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; }); queue.start();
         QString id;
-        bool failing = false, triggered = false;
+        bool failing = false, triggered = false, recovering = false;
         SyncFault fault([&](int fd) {
             const auto path = QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd));
             return failing && path.startsWith(paths.state + '/');
@@ -1483,13 +1483,20 @@ private slots:
             if (stage == "completion" && !triggered) { failing = true; triggered = true; }
         });
         connect(&queue, &TransferQueue::jobChanged, &queue, [&](const QString &changed) {
-            if (stage.startsWith("finalization") && !triggered && changed == id && queue.job(id).value("state") == "downloading"
+            if (changed != id) return;
+            const auto record = queue.job(id);
+            if (record.value("state") == "recovering") {
+                QCOMPARE(record.value("errorCode"), "StorageError");
+                recovering = true;
+            }
+            if (stage.startsWith("finalization") && !triggered && record.value("state") == "downloading"
                 && cache.entries().size() == 1) { failing = true; triggered = true; }
         });
         id = queue.acquire({}, 1); QVERIFY(!id.isEmpty());
         const auto queued = queue.acquire({}, 2); QVERIFY(!queued.isEmpty());
         if (stage == "planning") failing = true;
         QTRY_COMPARE_WITH_TIMEOUT(queue.deferReason(), "StorageError", 10000);
+        QVERIFY(recovering);
         QVERIFY(!ended(queue, id));
         QTest::qWait(100); QVERIFY(!ended(queue, queued));
         if (stage == "finalization-invalidated")
@@ -1501,6 +1508,23 @@ private slots:
         QCOMPARE(queue.job(queued).value("state"), "succeeded");
         QCOMPARE(cache.entries().size(), 2);
     }
+    void progressPublicationCadence()
+    {
+        ProgressPublication publication;
+        QCOMPARE(publication.stage("job", 100), 200);
+        QCOMPARE(publication.stage("job", 199), 101);
+        QVERIFY(publication.takeDue(299).isEmpty());
+        QCOMPARE(publication.takeDue(300), "job");
+        QVERIFY(publication.takeDue(300).isEmpty());
+        QCOMPARE(publication.stage("job", 301), 200);
+        publication.supersede("other");
+        QCOMPARE(publication.stage("job", 400), 101);
+        publication.supersede("job"); // Publish terminal state immediately instead.
+        QVERIFY(publication.takeDue(501).isEmpty());
+        QCOMPARE(publication.stage("next", 502), 200);
+        QCOMPARE(publication.takeDue(702), "next");
+    }
+
     void queueCancelBetweenTransfers()
     {
         QTemporaryDir directory; HttpFixture server; server.media = media;
@@ -2646,7 +2670,7 @@ private slots:
         TransferQueue queue(config, cache, state, network, probe, {}, [&] { return now; });
         QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
         bool failed = false, received = false;
-        connect(&queue, &TransferQueue::jobChanged, this, [&](const QString &id) {
+        connect(&queue, &TransferQueue::jobProgress, this, [&](const QString &id) {
             received |= queue.job(id).value("received").toInteger() == server.media.size();
         });
         SyncFault fault([&](int fd) {

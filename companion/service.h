@@ -1,9 +1,12 @@
 #pragma once
 #include "config-repository.h"
+#include "progress-publication.h"
 #include "../common/dbus-types.h"
 #include <QDBusConnection>
 #include <QDBusContext>
+#include <QElapsedTimer>
 #include <QSet>
+#include <QTimer>
 
 namespace Aerial {
 class CacheStore;
@@ -77,7 +80,9 @@ private:
     void notify();
     void queueNotification();
     void queueChanged();
-    void syncJobs();
+    void stageProgress(const QString &id);
+    void publishProgress();
+    void syncJobs(bool refreshExisting = false);
     void syncJob(const QString &id, const QJsonObject &record);
     CacheUsage usageSnapshot() const;
     void refreshInventory();
@@ -92,6 +97,9 @@ private:
     TransferQueue *queue = nullptr;
     PolicyMonitor *policy = nullptr;
     QMap<QString, JobObject *> objects;
+    ProgressPublication progress;
+    QElapsedTimer progressClock;
+    QTimer progressTimer;
     QVariantMap lastProperties;
     QHash<QString, uint> readyBySource;
     QSet<QString> configuredKeys;

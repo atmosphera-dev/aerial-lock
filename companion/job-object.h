@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QVariantMap>
+#include <functional>
 
 namespace Aerial {
 // A wire projection of a durable queue record, never an independent job owner.
@@ -21,25 +22,26 @@ class JobObject : public QObject {
     Q_PROPERTY(bool Cancellable READ cancellable)
     Q_PROPERTY(QVariantMap Details READ details)
 public:
-    JobObject(QString path, QDBusConnection bus, QObject *parent);
+    JobObject(QString path, QDBusConnection bus, std::function<QJsonObject()> latest, QObject *parent);
     void update(const QJsonObject &record);
     QString state() const { return record.value("state").toString(); }
     QString kind() const { return record.value("kind").toString(); }
     QString sourceId() const { return record.value("sourceId").toString(); }
     QString assetId() const { return record.value("assetId").toString(); }
     QString assetKey() const { return record.value("assetKey").toString(); }
-    qulonglong received() const { return record.value("received").toInteger(); }
-    qulonglong total() const { return record.value("total").toInteger(); }
-    bool totalKnown() const { return record.value("totalKnown").toBool(); }
+    qulonglong received() const { return latest().value("received").toInteger(); }
+    qulonglong total() const { return latest().value("total").toInteger(); }
+    bool totalKnown() const { return latest().value("totalKnown").toBool(); }
     uint ready() const { return record.value("ready").toInt(); }
     QString errorCode() const { return record.value("errorCode").toString(); }
     bool cancellable() const { return !record.contains("finishedAt"); }
-    QVariantMap details() const { return record.toVariantMap(); }
+    QVariantMap details() const { return latest().toVariantMap(); }
 signals:
     void Finished(const QString &result, const QString &errorCode);
 private:
     QString path;
     QDBusConnection bus;
+    std::function<QJsonObject()> latest;
     QJsonObject record;
 };
 }

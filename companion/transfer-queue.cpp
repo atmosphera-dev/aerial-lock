@@ -459,6 +459,8 @@ void TransferQueue::retryPersistence()
             finish("StorageError");
             return;
         }
+        // The durable record still exists, but job() now projects recovery.
+        emit jobChanged(active);
         publishState("error", "StorageError");
         persistenceTimer.start(1000);
         return;
@@ -785,7 +787,7 @@ void TransferQueue::startTransfer(const Representation &rep)
         current["total"] = std::max<qint64>(0, transfer->total());
         // Progress is observable in memory; only terminal/decision transitions
         // need durable job writes. The transfer persists its resumable bytes.
-        emit jobChanged(active); emit changed();
+        emit jobProgress(active);
     });
     connect(transfer, &Transfer::finished, this, [this, rep] {
         auto failure = transfer->error();

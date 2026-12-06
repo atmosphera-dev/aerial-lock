@@ -35,6 +35,7 @@ signals:
     void changed();
     void jobAdded(const QString &id);
     void jobChanged(const QString &id);
+    void jobProgress(const QString &id);
     void contentChanged();
 private:
     struct ManagedCapBlocker {

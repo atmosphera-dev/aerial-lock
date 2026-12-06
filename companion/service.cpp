@@ -28,6 +28,10 @@ CompanionService::CompanionService(ConfigRepository &repository, QDBusConnection
 {
     registerBusTypes();
     new Aerial1Adaptor(this);
+    progressClock.start();
+    progressTimer.setSingleShot(true);
+    progressTimer.setTimerType(Qt::PreciseTimer);
+    connect(&progressTimer, &QTimer::timeout, this, &CompanionService::publishProgress);
     connect(&config, &ConfigRepository::diagnosticsChanged, this, &CompanionService::notify);
     connect(&config, &ConfigRepository::changed, this, [this](const QString &revision, const QStringList &paths) {
         refreshInventory();
@@ -55,16 +59,22 @@ QString CompanionService::version() const
 
 void CompanionService::bind(PlannerState *planner, CacheStore *store, TransferQueue *transfers, PolicyMonitor *monitor)
 {
-    if (queue && queue != transfers) disconnect(queue, nullptr, this, nullptr);
+    if (queue != transfers) {
+        if (queue) disconnect(queue, nullptr, this, nullptr);
+        progressTimer.stop();
+        progress = {};
+    }
     if (queue != transfers && transfers) {
         connect(transfers, &TransferQueue::changed, this, &CompanionService::queueChanged);
         connect(transfers, &TransferQueue::jobAdded, this, [this](const QString &id) {
             syncJobs(); emit JobAdded(jobPath(id));
         });
         connect(transfers, &TransferQueue::jobChanged, this, [this](const QString &id) {
+            if (progress.supersede(id)) progressTimer.stop();
             syncJob(id, queue->job(id));
             queueNotification();
         });
+        connect(transfers, &TransferQueue::jobProgress, this, &CompanionService::stageProgress);
         connect(transfers, &TransferQueue::contentChanged, this, &CompanionService::publishContentChange);
     }
     if (cache != store) {
@@ -77,7 +87,7 @@ void CompanionService::bind(PlannerState *planner, CacheStore *store, TransferQu
     }
     state = planner; cache = store; queue = transfers; policy = monitor;
     refreshInventory();
-    syncJobs(); notify();
+    syncJobs(true); notify();
 }
 
 void CompanionService::publishContentChange()
@@ -176,6 +186,19 @@ void CompanionService::queueChanged()
     queueNotification();
 }
 
+void CompanionService::stageProgress(const QString &id)
+{
+    if (!progressTimer.isActive()) progressTimer.start(progress.stage(id, progressClock.elapsed()));
+}
+
+void CompanionService::publishProgress()
+{
+    const auto id = progress.takeDue(progressClock.elapsed());
+    if (id.isEmpty()) return;
+    syncJob(id, queue->job(id));
+    notify();
+}
+
 QDBusObjectPath CompanionService::jobPath(const QString &id)
 {
     return QDBusObjectPath(id.isEmpty() ? "/" : "/org/aeriallock/Aerial1/jobs/j" + id);
@@ -185,14 +208,15 @@ QDBusObjectPath CompanionService::acceptedJob(const QString &id)
     if (id.isEmpty()) error({{}, "StorageError", {"job could not be persisted"}});
     return jobPath(id);
 }
-void CompanionService::syncJobs()
+void CompanionService::syncJobs(bool refreshExisting)
 {
     const auto jobs = queue ? queue->jobs() : state ? state->jobs() : QJsonObject{};
     for (auto it = objects.begin(); it != objects.end();) {
         if (jobs.contains(it.key())) { ++it; continue; }
         bus.unregisterObject(jobPath(it.key()).path()); delete it.value(); it = objects.erase(it);
     }
-    for (auto it = jobs.begin(); it != jobs.end(); ++it) syncJob(it.key(), it.value().toObject());
+    for (auto it = jobs.begin(); it != jobs.end(); ++it)
+        if (refreshExisting || !objects.contains(it.key())) syncJob(it.key(), it.value().toObject());
 }
 
 void CompanionService::syncJob(const QString &id, const QJsonObject &record)
@@ -202,7 +226,9 @@ void CompanionService::syncJob(const QString &id, const QJsonObject &record)
         if (!record.isEmpty()) object->update(record);
         else { bus.unregisterObject(jobPath(id).path()); objects.remove(id); delete object; }
     } else if (!record.isEmpty()) {
-        auto *object = new JobObject(jobPath(id).path(), bus, this);
+        auto *object = new JobObject(jobPath(id).path(), bus, [this, id] {
+            return queue ? queue->job(id) : state ? state->jobs().value(id).toObject() : QJsonObject{};
+        }, this);
         object->update(record);
         if (bus.registerObject(jobPath(id).path(), object, QDBusConnection::ExportAdaptors)) objects.insert(id, object);
         else delete object;

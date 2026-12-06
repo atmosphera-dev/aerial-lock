@@ -4,8 +4,8 @@
 #include <QDBusMessage>
 
 namespace Aerial {
-JobObject::JobObject(QString path, QDBusConnection bus, QObject *parent)
-    : QObject(parent), path(std::move(path)), bus(std::move(bus))
+JobObject::JobObject(QString path, QDBusConnection bus, std::function<QJsonObject()> latest, QObject *parent)
+    : QObject(parent), path(std::move(path)), bus(std::move(bus)), latest(std::move(latest))
 {
     new Job1Adaptor(this);
 }
@@ -13,13 +13,22 @@ void JobObject::update(const QJsonObject &value)
 {
     if (record == value) return;
     const bool finished = value.contains("finishedAt") && !record.contains("finishedAt");
+    QVariantMap changed{{"Details", value.toVariantMap()}};
+    const auto add = [&](const char *key, const char *property, auto convert) {
+        const auto next = value.value(key);
+        if (record.value(key) != next) changed.insert(property, QVariant::fromValue(convert(next)));
+    };
+    const auto text = [](const QJsonValue &v) { return v.toString(); };
+    const auto bytes = [](const QJsonValue &v) { return qulonglong(v.toInteger()); };
+    add("state", "State", text); add("kind", "Kind", text); add("sourceId", "SourceId", text);
+    add("assetId", "AssetId", text); add("assetKey", "AssetKey", text); add("errorCode", "ErrorCode", text);
+    add("received", "ReceivedBytes", bytes); add("total", "TotalBytes", bytes);
+    add("totalKnown", "TotalKnown", [](const QJsonValue &v) { return v.toBool(); });
+    add("ready", "ReadyClips", [](const QJsonValue &v) { return uint(v.toInt()); });
+    if (record.isEmpty() || finished) changed.insert("Cancellable", !value.contains("finishedAt"));
     record = value;
     auto signal = QDBusMessage::createSignal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged");
-    signal << QString("org.aeriallock.Aerial1.Job1") << QVariantMap{
-        {"State", state()}, {"Kind", kind()}, {"SourceId", sourceId()}, {"AssetId", assetId()}, {"AssetKey", assetKey()},
-        {"ReceivedBytes", QVariant::fromValue(received())}, {"TotalBytes", QVariant::fromValue(total())},
-        {"TotalKnown", totalKnown()}, {"ReadyClips", ready()}, {"ErrorCode", errorCode()},
-        {"Cancellable", cancellable()}, {"Details", details()}} << QStringList{};
+    signal << QString("org.aeriallock.Aerial1.Job1") << changed << QStringList{};
     bus.send(signal);
     if (finished) emit Finished(state(), errorCode());
 }
