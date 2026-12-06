@@ -71,6 +71,9 @@ CacheStore::CacheStore(const QString &root, std::optional<quint64> initialMaximu
     maintenance.setInterval(std::chrono::minutes(30));
     scanStep.setSingleShot(true);
     connect(&scanStep, &QTimer::timeout, this, &CacheStore::runScanBatch);
+    appendCheckTimer.setSingleShot(true);
+    appendCheckTimer.setTimerType(Qt::PreciseTimer);
+    connect(&appendCheckTimer, &QTimer::timeout, this, &CacheStore::finishAppendChecks);
     connect(&maintenance, &QTimer::timeout, this, &CacheStore::requestMaintenance);
     if (!directory.valid()) return;
     const auto ownership = metadata("ownership.json");
@@ -206,6 +209,8 @@ void CacheStore::refreshVerifiedEntries()
 
 void CacheStore::invalidateUsage()
 {
+    appendCheckTimer.stop();
+    appendAvailable.reset();
     if (usageKnown) {
         usageKnown = false;
         if (notifier) notifier->setEnabled(false);
@@ -327,6 +332,7 @@ bool CacheStore::checkFile(const QString &relative)
 bool CacheStore::updateFile(const QString &relative)
 {
     if (recovering) return true;
+    appendAvailable.reset();
     struct stat st{};
     const auto entry = directory.inspect(relative, st);
     if (entry != OwnedDirectory::Entry::Unsafe && ledger.set(relative, entry == OwnedDirectory::Entry::File ? &st : nullptr)) return true;
@@ -435,11 +441,18 @@ WriteFit CacheStore::writeFit(quint64 bytes, bool useReservation)
 
 WriteFit CacheStore::writeFit(quint64 bytes, bool useReservation, const CacheUsage &used, quint64 available) const
 {
+    const auto managed = managedWriteFit(bytes, useReservation, used);
+    if (managed != WriteFit::Fits) return managed;
+    return available >= freeReserve && bytes <= available - freeReserve ? WriteFit::Fits : WriteFit::DiskPressure;
+}
+
+WriteFit CacheStore::managedWriteFit(quint64 bytes, bool useReservation, const CacheUsage &used) const
+{
     if (!owned || !used.safe || !pending.isEmpty()) return WriteFit::StorageError;
     const auto promised = useReservation ? std::max(remaining, bytes) : remaining;
     if (!cap || used.bytes > cap || promised > cap - used.bytes || (!useReservation && bytes > cap - used.bytes - promised))
         return WriteFit::ManagedCap;
-    return available >= freeReserve && bytes <= available - freeReserve ? WriteFit::Fits : WriteFit::DiskPressure;
+    return WriteFit::Fits;
 }
 
 bool CacheStore::reserve(quint64 bytes)
@@ -612,6 +625,7 @@ void CacheStore::closePartial(int fd)
 {
     partialPaths.remove(fd);
     close(fd);
+    if (partialPaths.isEmpty() && appendCheckTimer.isActive()) finishAppendChecks();
 }
 
 QString CacheStore::checkPartial(int fd)
@@ -639,15 +653,59 @@ int CacheStore::openForProbe(const QString &key) const
 
 bool CacheStore::append(int fd, const QByteArray &chunk)
 {
-    const auto path = checkPartial(fd);
-    if (path.isEmpty() || !canWrite(chunk.size(), true)) return false;
+    const auto path = partialPaths.value(fd);
+    if (path.isEmpty() || !allowAppend(chunk.size())) return false;
+    const auto expected = ledger.files.constFind(path);
+    struct stat before{};
+    // The descriptor still has to be our unmodified inode on every write.
+    // In particular, a new hard link must not get a 200 ms grace period.
+    if (expected == ledger.files.cend() || fstat(fd, &before) || !ledgerIdentity(*expected, before)) {
+        invalidateUsage(); return false;
+    }
     const auto count = ::write(fd, chunk.constData(), chunk.size());
     // Partial disk writes are real usage even when ENOSPC interrupts a chunk.
-    if (count > 0) {
-        remaining -= std::min<quint64>(remaining, count);
-        if (!updateFile(path)) return false;
-    }
+    if (count > 0 && !accountAppend(fd, path, before, count)) return false;
+    if (count != chunk.size()) appendAvailable.reset();
     return count == chunk.size();
+}
+
+bool CacheStore::allowAppend(quint64 bytes)
+{
+    if (managedWriteFit(bytes, true, usage()) != WriteFit::Fits) return false;
+    const auto fits = [this, bytes](quint64 available) {
+        return available >= freeReserve && bytes <= available - freeReserve;
+    };
+    if (appendAvailable && fits(*appendAvailable)) return true;
+    if (!checkChanges()) return false;
+    appendAvailable = directory.available();
+    if (!fits(*appendAvailable)) { appendAvailable.reset(); return false; }
+    if (!appendCheckTimer.isActive()) {
+        notifier->setEnabled(false);
+        appendCheckTimer.start(200);
+    }
+    return true;
+}
+
+void CacheStore::finishAppendChecks()
+{
+    appendCheckTimer.stop();
+    appendAvailable.reset();
+    // Validate at the end of the window even if the body has stalled, then
+    // return to observing external events until another write starts a batch.
+    if (checkChanges()) notifier->setEnabled(true);
+}
+
+bool CacheStore::accountAppend(int fd, const QString &path, const struct stat &before, quint64 written)
+{
+    remaining -= std::min(remaining, written);
+    *appendAvailable -= written;
+    struct stat after{};
+    if (!fstat(fd, &after) && after.st_dev == before.st_dev && after.st_ino == before.st_ino
+        && after.st_uid == before.st_uid && after.st_mode == before.st_mode && after.st_nlink == before.st_nlink
+        && after.st_size >= before.st_size && quint64(after.st_size - before.st_size) == written
+        && ledger.set(path, &after)) return true;
+    invalidateUsage();
+    return false;
 }
 
 bool CacheStore::removeFile(const QString &relative)

@@ -47,11 +47,13 @@ extern "C" DIR *__wrap_fdopendir(int fd)
 
 static QString diskFixtureRoot;
 static quint64 diskFixtureBytes;
+static int diskFixtureChecks = 0;
 extern "C" int __real_fstatvfs(int fd, struct statvfs *stats);
 extern "C" int __wrap_fstatvfs(int fd, struct statvfs *stats)
 {
     const auto rc = __real_fstatvfs(fd, stats);
     if (!rc && !diskFixtureRoot.isEmpty() && QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == diskFixtureRoot) {
+        ++diskFixtureChecks;
         stats->f_frsize = 1;
         stats->f_bavail = diskFixtureBytes;
     }
@@ -1523,6 +1525,31 @@ private slots:
         QVERIFY(publication.takeDue(501).isEmpty());
         QCOMPARE(publication.stage("next", 502), 200);
         QCOMPARE(publication.takeDue(702), "next");
+    }
+
+    void appendBatchEnforcesExactCap()
+    {
+        QTemporaryDir root;
+        CacheStore cache(root.path() + "/cache");
+        cache.configure(1000000, 0);
+        const int fd = cache.openPartial(contentDigest("batch"));
+        QVERIFY(fd >= 0);
+        const auto close = qScopeGuard([&] { cache.closePartial(fd); });
+        const auto before = cache.usage();
+        cache.configure(before.bytes + 10, 0);
+        QVERIFY(cache.reserve(4));
+        diskFixtureRoot = cache.path(); diskFixtureBytes = 1000000; diskFixtureChecks = 0;
+        const auto stop = qScopeGuard([] { diskFixtureRoot.clear(); });
+        QVERIFY(cache.append(fd, "abcd"));
+        QVERIFY(cache.append(fd, "efghi"));
+        QVERIFY(!cache.append(fd, "jk"));
+        QCOMPARE(cache.usage().bytes, before.bytes + 9);
+        QCOMPARE(cache.usage().partial, before.partial + 9);
+        QCOMPARE(cache.usage().reserved, 0);
+        QVERIFY(cache.append(fd, "j"));
+        QVERIFY(!cache.append(fd, "k"));
+        QCOMPARE(cache.usage().bytes, before.bytes + 10);
+        QCOMPARE(diskFixtureChecks, 1);
     }
 
     void queueCancelBetweenTransfers()

@@ -157,6 +157,10 @@ even across companion restarts. Lowering a cap below pinned usage stops growth
 and can leave reported over-budget bytes until readers release; it never deletes
 live playlist files to force numerical compliance. The last verified fallback
 is protected. The cap limits storage, not lifetime/monthly download traffic.
+The companion checks each download chunk against its tracked usage. Do not
+write directly into the managed cache: edits by other processes can escape
+that accounting until the next validation (batched at 200 ms during downloads).
+When a mismatch is detected, appends stop until usage can be re-established.
 
 In the app's meter, Stored data includes completed clips and managed metadata;
 partial downloads are its separate, non-overlapping segment. Reservations add

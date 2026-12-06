@@ -67,6 +67,10 @@ private:
         bool set(const QString &relative, const struct stat *identity);
     };
     WriteFit writeFit(quint64 bytes, bool useReservation, const CacheUsage &usage, quint64 available) const;
+    WriteFit managedWriteFit(quint64 bytes, bool useReservation, const CacheUsage &usage) const;
+    bool allowAppend(quint64 bytes);
+    void finishAppendChecks();
+    bool accountAppend(int fd, const QString &path, const struct stat &before, quint64 written);
     bool checkChanges();
     bool containsReceipt(const QString &key) const;
     bool objectAbsent(const QString &relative) const;
@@ -98,7 +102,8 @@ private:
     QHash<int, QString> watches, partialPaths;
     std::unique_ptr<QSocketNotifier> notifier;
     std::unique_ptr<OwnedDirectory::Scan> scan;
-    QTimer maintenance, scanStep;
+    QTimer maintenance, scanStep, appendCheckTimer;
+    std::optional<quint64> appendAvailable;
     int scanRetryMs = 100;
     bool usageKnown = false, recovering = false, maintenanceDue = false;
     std::function<void(const QString &)> transactionObserver;
