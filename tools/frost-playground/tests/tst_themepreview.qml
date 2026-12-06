@@ -127,22 +127,22 @@ Item {
         function test_clockworkGlassTracksPreview() {
             preview.themeIndex = 4
             const theme = preview.clockworkTheme
-            const wheelGlass = findChild(theme, "wheelGlass")
+            const wheelGlass = findChild(theme, "wheelGlass") as GlassSurface
             verify(wheelGlass !== null)
             compare(theme.clockGlassTint, 0.45)
-            compare(wheelGlass.frostOpacity, 0.45)
+            compare(wheelGlass.Glass.tintOpacity, 0.45)
             preview.clockGlassTintOverride = 0
             compare(theme.clockGlassTint, 0)
-            compare(wheelGlass.frostOpacity, 0)
+            compare(wheelGlass.Glass.tintOpacity, 0)
             preview.clockGlassTintOverride = 0.72
             compare(theme.clockGlassTint, 0.72)
-            compare(wheelGlass.frostOpacity, 0.72)
+            compare(wheelGlass.Glass.tintOpacity, 0.72)
             preview.numberShadowOverrides = {numberShadowOpacity: 0}
-            compare(wheelGlass.shadowOpacity, 0)
+            compare(wheelGlass.Glass.shadowOpacity, 0)
             preview.resetClockworkValues()
             compare(theme.clockGlassTint, 0.45)
-            compare(wheelGlass.frostOpacity, 0.45)
-            compare(wheelGlass.shadowOpacity, 0.60)
+            compare(wheelGlass.Glass.tintOpacity, 0.45)
+            compare(wheelGlass.Glass.shadowOpacity, 0.60)
             compare(theme.numberShadowOpacity, 0.60)
         }
     }

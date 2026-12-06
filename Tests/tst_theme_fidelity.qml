@@ -541,7 +541,7 @@ Item {
             close(pill.w, 330 * s, "orbital pill width")
             close(pill.h, 90 * s, "orbital pill height")
             close(pill.obj.radius, 45 * s, "orbital pill radius")
-            verify((pill.obj as LockModule.FrostedSurface) !== null, "reading pill uses shared glass")
+            verify((pill.obj as GlassSurface) !== null, "reading pill uses shared glass")
             verify(region("wheelGlass").obj.z > pill.obj.z, "wheels are above the reading glass")
             close(pill.x - container.x, 270 * s, "orbital pill at cx + 230s")
             close(pill.cy - container.y, container.h / 2, "orbital pill on the vertical axis")
@@ -617,20 +617,21 @@ Item {
             ctx.clock.now = new Date(2026, 11, 4, 9, 41, 26)
             tryCompare(theme, "minuteAngle", -(41 * 6 + 26 / 10))
 
-            const pill = region("readingPill").obj
-            compare(findChild(pill, "frostedBackdropSample").sourceItem, scenery)
-            const wheelGlass = region("wheelGlass").obj as LockModule.FrostedLayer
+            const pill = region("readingPill").obj as GlassSurface
+            compare(pill.backdrop, scenery)
+            const wheelGlass = region("wheelGlass").obj as GlassSurface
             verify(wheelGlass !== null && wheelGlass.z > pill.z)
-            compare(findChild(wheelGlass, "frostedBackdropSample").sourceItem, scenery)
-            compare(wheelGlass.frostOpacity, 0.45)
-            compare(wheelGlass.frostEdgeOpacity, 0.40)
-            compare(wheelGlass.shadowActive, wheelGlass.materialActive)
+            compare(wheelGlass.backdrop, scenery)
+            tryCompare(wheelGlass, "backdropStatus", Glass.Ready)
+            compare(wheelGlass.Glass.tintOpacity, 0.45)
+            compare(wheelGlass.Glass.edgeOpacity, 0.40)
+            verify(wheelGlass.Glass.dropShadow)
             tryCompare(theme, "secondAngle", -26 * 6)
             for (const name of ["minuteScale", "secondScale"]) {
                 const ring = region(name).obj
                 compare(ring.layer.enabled, wheelGlass.materialActive, name)
                 compare(ring.layer.smooth, true, name)
-                verify(ring.parent.parent.parent.parent === wheelGlass, "only one glass pass for both wheels")
+                compare(ring.parent, wheelGlass.maskItem, "only one glass pass for both wheels")
             }
 
             const label = region("minuteScaleLabel40").obj
@@ -656,7 +657,7 @@ Item {
             // wheel composited underneath the minutes-box glass.
             const before = grabImage(root)
             theme.clockGlassTint = 0.10
-            compare(wheelGlass.frostOpacity, 0.10)
+            compare(wheelGlass.Glass.tintOpacity, 0.10)
             tryVerify(() => {
                 const after = grabImage(root)
                 const dpr = root.Screen.devicePixelRatio
@@ -707,27 +708,29 @@ Item {
             ctx.clock.now = new Date(2026, 11, 4, 9, 41, 26)
             const names = ["hourText", "clockWeekday"]
             const values = ["09", "FRIDAY"]
+            const fontSizes = [114, 18] // Truncate at 800 logical px, as the legacy int bindings did.
             absent("clockMinuteSecond")
             for (let i = 0; i < names.length; ++i) {
-                const glyph = region(names[i]).obj as LockModule.FrostedText
+                const glyph = region(names[i]).obj as GlassText
                 verify(glyph !== null, names[i])
                 compare(glyph.text, values[i])
-                compare(glyph.scenery, scenery)
-                compare(glyph.frostOpacity, 0.45)
-                compare(glyph.frostEdgeOpacity, 0.40)
-                compare(glyph.adaptiveMode, "shadow")
+                compare(glyph.font.pixelSize, fontSizes[i])
+                compare(glyph.backdrop, scenery)
+                compare(glyph.Glass.tintOpacity, 0.45)
+                compare(glyph.Glass.edgeOpacity, 0.40)
+                compare(glyph.Glass.adaptiveMode, Glass.Shadow)
             }
             theme.clockGlassTint = 0.72
             theme.numberShadowRadius = 7
             theme.numberShadowOffsetY = -3
             theme.numberShadowOpacity = 0
             for (const name of names) {
-                const glyph = region(name).obj as LockModule.FrostedText
-                compare(glyph.frostOpacity, 0.72)
-                verify(glyph.dropShadowEnabled)
-                compare(glyph.shadowRadius, 7)
-                compare(glyph.shadowOffsetY, -3)
-                compare(glyph.shadowOpacity, 0)
+                const glyph = region(name).obj as GlassText
+                compare(glyph.Glass.tintOpacity, 0.72)
+                verify(glyph.Glass.dropShadow)
+                compare(glyph.Glass.shadowRadius, 7)
+                compare(glyph.Glass.shadowOffsetY, -3)
+                compare(glyph.Glass.shadowOpacity, 0)
             }
             for (const name of ["clockDate", "userName"]) {
                 const label = region(name).obj

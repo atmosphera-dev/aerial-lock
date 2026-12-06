@@ -1,4 +1,5 @@
 import QtQuick
+import GlassQml
 import QtQuick.Effects
 import "../Services"
 import "../Modules/Lock" as LockModule
@@ -182,7 +183,7 @@ FocusScope {
         }
 
         // Glass samples only the host's scenery, not either scale layer.
-        LockModule.FrostedSurface {
+        GlassSurface {
             id: indicatorPill
             objectName: "readingPill"
             z: 1
@@ -192,6 +193,7 @@ FocusScope {
             height: 90 * root.s
             radius: 45 * root.s
             backdrop: root.backdrop
+            Glass.adaptiveMode: Glass.Off
             Rectangle {
                 x: 170 * root.s
                 anchors.verticalCenter: parent.verticalCenter
@@ -204,7 +206,7 @@ FocusScope {
         // One stationary material samples the live scenery through the two
         // rotating wheel textures. Stack the whole pass above the pill when
         // the wheel envelope reaches it; no mark is reparented mid-rotation.
-        LockModule.FrostedLayer {
+        GlassSurface {
             id: wheelGlass
             objectName: "wheelGlass"
             readonly property rect bounds: clockContainer.visibleWheelCrop(root.width, root.height,
@@ -215,19 +217,16 @@ FocusScope {
             height: bounds.height
             z: clockContainer.markOverlapsPill(clockContainer.wheelBounds, 0, clockContainer.readingBounds)
                 ? 10 : 0
-            scenery: root.backdrop
-            frostPigment: root.mainText
-            frostOpacity: root.clockGlassTint
-            adaptiveMode: "shadow"
-            dropShadowEnabled: true
-            shadowRadius: Math.round(root.numberShadowRadius)
-            shadowOffsetY: Math.round(root.numberShadowOffsetY)
-            shadowOpacity: root.numberShadowOpacity
+            backdrop: root.backdrop
+            Glass.tintColor: root.mainText
+            Glass.tintOpacity: root.clockGlassTint
+            Glass.dropShadow: true
+            Glass.shadowRadius: Math.round(root.numberShadowRadius)
+            Glass.shadowOffsetY: Math.round(root.numberShadowOffsetY)
+            Glass.shadowOpacity: root.numberShadowOpacity
 
-            maskContent: Item {
+            maskItem: Item {
                 id: wheelMasks
-                anchors.fill: parent
-                anchors.margins: wheelGlass.renderPadding
                 readonly property point wheelCenter: Qt.point(clockContainer.cx - wheelGlass.x,
                     clockContainer.cy - wheelGlass.y)
                 ScaleRing {
@@ -240,7 +239,7 @@ FocusScope {
                     labelSize: 22 * root.s
                     center: wheelMasks.wheelCenter
                     captureMask: wheelGlass.materialActive
-                    ink: captureMask ? "white" : wheelGlass.fallbackColor
+                    ink: wheelGlass.contentColor
                     labelFamily: root.uiFont
                 }
                 ScaleRing {
@@ -253,7 +252,7 @@ FocusScope {
                     labelSize: 16 * root.s
                     center: wheelMasks.wheelCenter
                     captureMask: wheelGlass.materialActive
-                    ink: captureMask ? "white" : wheelGlass.fallbackColor
+                    ink: wheelGlass.contentColor
                     labelFamily: root.uiFont
                 }
             }
@@ -267,8 +266,8 @@ FocusScope {
             anchors.rightMargin: 40 * root.s
             anchors.verticalCenter: parent.verticalCenter
             text: Qt.formatTime(root.context.clock.now, "HH")
-            fontPixelSize: 110 * root.s
-            fontWeight: Font.Black
+            font.pixelSize: Math.trunc(110 * root.s)
+            font.weight: Font.Black
         }
 
         // Date / weekday, right of the pill (below it in narrow mode).
@@ -292,8 +291,8 @@ FocusScope {
             ClockGlassText {
                 objectName: "clockWeekday"
                 text: Qt.formatDate(root.context.clock.now, "dddd").toUpperCase()
-                fontPixelSize: 18 * root.s
-                fontLetterSpacing: 8 * root.s
+                font.pixelSize: Math.trunc(18 * root.s)
+                font.letterSpacing: 8 * root.s
             }
         }
 
@@ -622,17 +621,15 @@ FocusScope {
         layer.effect: ClockShadow {}
     }
 
-    component ClockGlassText: LockModule.FrostedText {
-        scenery: root.backdrop
-        fontFamily: root.uiFont
-        frostPigment: root.mainText
-        frostOpacity: root.clockGlassTint
-        frostEdgeOpacity: 0.40
-        adaptiveMode: "shadow"
-        dropShadowEnabled: true
-        shadowRadius: Math.round(root.numberShadowRadius)
-        shadowOffsetY: Math.round(root.numberShadowOffsetY)
-        shadowOpacity: root.numberShadowOpacity
+    component ClockGlassText: GlassText {
+        backdrop: root.backdrop
+        font.family: root.uiFont
+        Glass.tintColor: root.mainText
+        Glass.tintOpacity: root.clockGlassTint
+        Glass.dropShadow: true
+        Glass.shadowRadius: Math.round(root.numberShadowRadius)
+        Glass.shadowOffsetY: Math.round(root.numberShadowOffsetY)
+        Glass.shadowOpacity: root.numberShadowOpacity
         z: 2
     }
 
