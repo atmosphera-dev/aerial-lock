@@ -30,6 +30,32 @@ public:
     QString source;
     bool permissionsChild = false;
 private slots:
+    void effectiveStillMode_data()
+    {
+        QTest::addColumn<QByteArray>("user");
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("fresh") << QByteArray() << QString("desktop");
+        QTest::newRow("sparse") << QByteArray(R"({"fallbackBackground":{"imagePath":"/wall.png"}})") << QString("desktop");
+        QTest::newRow("solid") << QByteArray(R"({"fallbackBackground":{"mode":"solid"}})") << QString("solid");
+        QTest::newRow("image") << QByteArray(R"({"fallbackBackground":{"mode":"image","imagePath":"/wall.png"}})") << QString("image");
+    }
+
+    void effectiveStillMode()
+    {
+        QFETCH(QByteArray, user);
+        QFETCH(QString, mode);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto paths = ConfigPaths::environment(source);
+        paths.config = root.filePath("config.json");
+        if (!user.isEmpty()) writeFile(paths.config, user);
+        const auto document = readConfig(paths);
+        QVERIFY(document.bundleValid);
+        QVERIFY(document.settingsDiagnostics.isEmpty());
+        QCOMPARE(document.effective.value("fallbackBackground").toObject().value("mode").toString(), mode);
+        QCOMPARE(QFileInfo::exists(paths.config), !user.isEmpty());
+    }
+
     void structuredDiagnostics()
     {
         QTemporaryDir root; auto paths = ConfigPaths::environment(source); paths.config = root.path() + "/config.json";

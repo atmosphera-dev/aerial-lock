@@ -149,11 +149,7 @@ TestCase {
         currentPage = "lock";
         const key = "fallbackBackground";
         const combo = findChild(lock, key);
-        compare(combo.displayText, "Solid color");
-        use(lock, combo, 1);
-        tryCompare(combo, "displayText", "Desktop wallpaper");
-        tryVerify(() => !Harness.controls[key].pending);
-        compare(Harness.saved(key).mode, "desktop");
+        compare(combo.displayText, "Desktop wallpaper");
         tryCompare(findChild(lock, "fallbackBackgroundRow"), "description", "No supported wallpaper found. Uses the background color.");
         Harness.externalEdit("fallbackBackground.mode", '"image"');
         Harness.externalEdit("fallbackBackground.imagePath", '"/var/empty/still.png"');
@@ -162,6 +158,10 @@ TestCase {
         use(lock, combo, 0);
         tryVerify(() => !Harness.controls[key].pending);
         compare(Harness.saved(key).mode, "solid");
+        use(lock, combo, 1);
+        tryCompare(combo, "displayText", "Desktop wallpaper");
+        tryVerify(() => !Harness.controls[key].pending);
+        compare(Harness.saved(key).mode, "desktop");
     }
     function test_themeAndCustomColor() {
         currentPage = "lock";

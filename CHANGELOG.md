@@ -5,6 +5,11 @@ Notable user-facing changes are recorded here, following
 
 ## [Unreleased]
 
+### Changed
+
+- When no video is ready, the default is desktop wallpaper, falling back to
+  the background color if no supported wallpaper is found. Explicit choices stay unchanged.
+
 ### Fixed
 
 - Locking shows the background first, without flashing the built-in prompt

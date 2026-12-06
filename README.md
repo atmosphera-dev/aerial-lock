@@ -401,11 +401,11 @@ Locking shows an opaque background first, then your theme as soon as it is
 ready. If it fails to load or needs more time, the built-in prompt takes over.
 
 In **Lock screen > Appearance**, **When no video is ready** defaults to
-**Solid color**. Choose **Desktop wallpaper** to use Atmosphera's saved
-image for each connected display, or **Image...** to choose one local image
-for every display. Aerial never captures the desktop. If the image cannot
-be shown or no supported wallpaper is found, Aerial uses **Background color**.
-The fallback can show while video loads; a playable video always takes priority.
+**Desktop wallpaper**, using Atmosphera's saved image for each display.
+Choose **Image...** for one local image on all displays or **Solid color**
+to always use **Background color**. Aerial never captures the desktop.
+It uses the background color until a still is ready or when no supported
+image can be shown. A playable video always takes priority.
 
 ```sh
 aerialctl config set fallbackBackground.mode '"desktop"'

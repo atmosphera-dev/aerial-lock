@@ -233,6 +233,8 @@ private slots:
         Test::Fixture fixture; QVERIFY(fixture.start());
         const auto control = [&] { return fixture.control("fallbackBackground"); };
         const auto selected = [&] { return fixture.service->snapshot().user.value("fallbackBackground").toObject(); };
+        fixture.cli({"config", "set", "fallbackBackground.mode", "\"solid\""});
+        QTRY_COMPARE(control().value("selected").toInt(), 0);
         const auto path = fixture.root.filePath("chosen.png");
         peer.configure({{"mode", "late"}, {"uri", QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)}});
 
@@ -265,7 +267,9 @@ private slots:
         QCOMPARE(cache.write(json), json.size());
         cache.close();
 
-        fixture.cli({"config", "set", "fallbackBackground.mode", "\"desktop\""});
+        const auto effective = QJsonDocument::fromJson(fixture.cli({"config", "show", "--effective", "--json"}));
+        QCOMPARE(effective.object().value("fallbackBackground").toObject().value("mode").toString(), "desktop");
+        QVERIFY(!fixture.service->snapshot().user.contains("fallbackBackground"));
         QTRY_COMPARE(fixture.control("fallbackBackground").value("selected").toInt(), 1);
         fixture.controller = std::make_unique<SettingsController>(*fixture.service);
         const auto control = [&] { return fixture.control("fallbackBackground"); };

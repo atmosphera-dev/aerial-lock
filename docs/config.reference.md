@@ -42,7 +42,7 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 |--------------------|---------|------------------|------------------------------------------------|
 | `language`         | string  | `"en"`           | I18n language (`en.json`, future `ru.json`)    |
 | `backgroundColor`  | string  | `"#000000"`      | Opaque base when no video or still is ready. CSS hex (alpha ignored on the lock surface). |
-| `fallbackBackground.mode` | string | `"solid"` | `solid`, `desktop` (Atmosphera wallpaper), or `image` (a chosen file). |
+| `fallbackBackground.mode` | string | `"desktop"` | `desktop` (Atmosphera wallpaper, otherwise solid), `solid`, or `image` (a chosen file). |
 | `fallbackBackground.imagePath` | string | `""` | Absolute path to a local still raster image, used in `image` mode. |
 | `theme`            | string  | `"Macintosh.qml"`| Whole-surface theme filename (see below).      |
 | `sources`          | array   | One Apple TV descriptor | Ordered video sources (see below). An explicit array replaces the default. |

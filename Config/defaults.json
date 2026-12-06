@@ -1,7 +1,7 @@
 {
   "language": "en",
   "backgroundColor": "#000000",
-  "fallbackBackground": {"mode": "solid", "imagePath": ""},
+  "fallbackBackground": {"mode": "desktop", "imagePath": ""},
   "theme": "Macintosh.qml",
   "sources": [
     {
