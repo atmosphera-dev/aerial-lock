@@ -138,11 +138,7 @@ QVariantMap SettingsController::viewfinder() const
         if ((type == "apple" || type == "community") && source.value("enabled").toBool(true)) enabledSources.append(source.value("name").toString());
     }
     const auto percent = total && received < total ? double(received) / double(total) * 100 : total ? 100.0 : 0.0;
-    const auto storage = controls().value("cache.maxBytes").toMap();
-    const auto chosenLimit = storage.value("value").toULongLong();
-    QStringList stops;
-    for (const auto &entry : storage.value("choices").toList())
-        stops.append(CacheController::storageSize(entry.toMap().value("value").toULongLong(), format));
+    const auto chosenLimit = leaf(snapshot.effective, "cache.maxBytes").toVariant().toULongLong();
     return {{"newest", clips.newest()}, {"sourcePosters", clips.newestBySource()}, {"sourceCounts", clips.readyBySource()},
         {"ready", format.numberText(facts.value("ReadyClips").toUInt())}, {"nextCheck", time}, {"stored", used.first}, {"storedUnit", used.second},
         {"limit", format.bytesText(facts.value("MaxBytes").toULongLong())}, {"rate", rate.rate() > 0 ? format.numberText(rate.rate() / (1024 * 1024), 1) : QString()},
@@ -151,10 +147,9 @@ QVariantMap SettingsController::viewfinder() const
         {"percent", format.numberText(percent) + "%"},
         {"rateLabel", limit > 0 ? "MiB/s, limit " + format.numberText(limit) : QString("MiB/s, unlimited")},
         {"downloadFrom", enabledSources.size() == 1 ? "One video from " + enabledSources.first() : QString("One video from your sources")},
-        {"storage", CacheController::storageFacts(facts, format)}, {"storageStops", stops},
+        {"storage", CacheController::storageFacts(facts, format)}, {"storageLimit", CacheController::limitFacts(chosenLimit, format)},
+        {"compactStorageLimit", CacheController::limitFacts(chosenLimit, format, true)},
         {"storageDrive", cacheController.driveFacts(chosenLimit)},
-        {"customStorageGb", chosenLimit >= 1000000000 && chosenLimit % 1000000000 == 0
-            ? QString::number(chosenLimit / 1000000000) : QString()},
         {"recent", activity().value("recent")}, {"activityError", activityError}, {"clearingActivity", clearingActivity != 0}};
 }
 

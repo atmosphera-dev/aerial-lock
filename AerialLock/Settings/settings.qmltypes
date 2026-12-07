@@ -47,6 +47,7 @@ Module {
         Method { name: "clockFontSample"; type: "QString"; Parameter { name: "at"; type: "QDateTime" } }
         Method { name: "setClockFont"; Parameter { name: "theme"; type: "QString" } Parameter { name: "family"; type: "QString" } }
         Method { name: "setStorageLimitGb"; type: "bool"; Parameter { name: "gb"; type: "QString" } }
+        Method { name: "formatNumber"; type: "QString"; Parameter { name: "value"; type: "double" } }
         Signal { name: "trayChanged" }
         Signal { name: "trayChangeRequested"; Parameter { name: "on"; type: "bool" } }
         Method { name: "showTray"; Parameter { name: "on"; type: "bool" } }
@@ -91,6 +92,7 @@ Module {
         Method { name: "field"; Parameter { name: "key"; type: "QString" } Parameter { name: "value"; type: "QVariant" } }
         Method { name: "dismiss" }
         Method { name: "save" }
+        Method { name: "removeDraft" }
         Method { name: "choosePath" }
         Method { name: "toggle"; Parameter { name: "id"; type: "QString" } Parameter { name: "enabled"; type: "bool" } }
         Method { name: "remove"; Parameter { name: "id"; type: "QString" } }

@@ -11,12 +11,6 @@ namespace Aerial::Settings {
 namespace {
 constexpr qint64 GB = 1000000000;
 constexpr qint64 TB = 1000 * GB;
-QString outcome(const QVariantMap &result, bool preview, const FormatSettings &format)
-{
-    return (preview ? "Can remove " : "Removed ") + format.bytesText(result.value("removedBytes").toULongLong())
-        + " in " + format.numberText(result.value("removedFiles").toUInt()) + " files."
-        + (result.value("protected").toBool() ? " Videos in use are protected." : " Videos in use stay.");
-}
 QString sumBytes(qulonglong a, qulonglong b, const FormatSettings &format)
 {
     if (b <= std::numeric_limits<qulonglong>::max() - a) return format.bytesText(a + b);
@@ -57,6 +51,21 @@ QString CacheController::storageSize(quint64 value, const FormatSettings &format
     if (value >= TB)
         return format.numberText(double(value) / TB, value % TB ? 1 : 0) + " TB";
     return format.bytesText(value, "decimal");
+}
+
+QVariantMap CacheController::limitFacts(quint64 saved, const FormatSettings &format, bool compact)
+{
+    QVariantList presets;
+    int selected = -1;
+    for (const auto &choice : storageChoices()) {
+        const auto bytes = choice.toULongLong();
+        if (compact && bytes > 100 * GB) continue;
+        if (bytes == saved) selected = presets.size();
+        presets << QVariantMap{{"token", QString::number(bytes)}, {"label", storageSize(bytes, format)}};
+    }
+    return {{"presets", presets}, {"selected", selected < 0 ? int(presets.size()) : selected},
+        {"customText", selected < 0 ? storageSize(saved, format) : QString()},
+        {"wholeGb", saved >= GB && saved % GB == 0 ? QString::number(saved / GB) : QString()}};
 }
 
 std::optional<qint64> CacheController::storageLimitBytes(const QString &decimalGb)
@@ -145,9 +154,38 @@ QVariantList CacheController::projectActivity(QVariantList jobs)
 {
     return ActivityModel::projectJobs(std::move(jobs));
 }
+QVariantMap CacheController::cleanupFacts(const QVariantMap &receipt, const FormatSettings &formats, bool preview)
+{
+    if (receipt.isEmpty()) return {};
+    const auto count = receipt.value("removedFiles").toUInt();
+    const auto countText = formats.numberText(count);
+    const auto size = formats.bytesText(receipt.value("removedBytes").toULongLong());
+    const bool protectedVideos = receipt.value("protected").toBool();
+    const auto heading = countText + (count == 1 ? " video, " : " videos, ") + size;
+    const auto policy = QString("One video stays for the lock screen. Nothing is removed while the screen is locked.")
+        + (protectedVideos ? " Videos in use are protected." : "");
+    auto removed = receipt.value("removed").toList();
+    for (auto &entry : removed) {
+        auto clip = entry.toMap();
+        clip["size"] = formats.bytesText(clip.value("bytes").toULongLong());
+        clip["poster"] = clip.value("posterPath").toString().isEmpty() || !preview ? QString() : "image://posters/" + clip.value("key").toString();
+        entry = clip;
+    }
+    // The shipped pre-Viewfinder dialog still consumes the legacy sentence.
+    const auto message = (preview ? "Can remove " : "Removed ") + size + " in " + countText + " files."
+        + (protectedVideos ? " Videos in use are protected." : " Videos in use stay.");
+    return {{"count", count}, {"size", size}, {"heading", preview ? heading : "Removed " + heading},
+        {"policy", policy}, {"removed", removed}, {"message", message}};
+}
 QVariantMap CacheController::cleanup() const
 {
-    return {{"state", cleanupState}, {"visible", cleanupVisible}, {"message", pruneResult.isEmpty() ? QString() : outcome(pruneResult, preview, service.snapshot().formats)}, {"error", problem}};
+    auto result = cleanupFacts(pruneResult, service.snapshot().formats, preview);
+    result.insert("state", cleanupState);
+    result.insert("visible", cleanupVisible);
+    result.insert("error", problem);
+    result.insert("canConfirm", canConfirmCleanup());
+    if (!result.contains("message")) result.insert("message", QString());
+    return result;
 }
 QString CacheController::actionReason() const
 {
@@ -174,7 +212,11 @@ void CacheController::prune(bool dryRun)
     pending = service.prune(dryRun); emit changed();
 }
 void CacheController::prepareCleanup() { if (pending || !jobPath.isEmpty()) { cleanupVisible = true; emit changed(); } else prune(true); }
-void CacheController::confirmCleanup() { if (cleanupVisible && cleanupState == "confirm") prune(false); }
+bool CacheController::canConfirmCleanup() const
+{
+    return cleanupVisible && cleanupState == "confirm" && service.uniqueOwner() == jobOwner && cleanupReason().isEmpty();
+}
+void CacheController::confirmCleanup() { if (canConfirmCleanup()) prune(false); }
 void CacheController::dismissCleanup() { if (cleanupVisible) { cleanupVisible = false; emit changed(); } }
 void CacheController::sampled()
 {
@@ -195,11 +237,19 @@ void CacheController::sampled()
             jobPath.clear(); pruneResult = job.value("Details").toMap().value("prune").toMap();
             if (!job.value("ErrorCode").toString().isEmpty() || pruneResult.isEmpty()) {
                 cleanupState = "error"; problem = ServiceText::reason(job.value("ErrorCode").toString());
+            } else if (job.value("State") != "succeeded" || !pruneResult.contains("dryRun")
+                       || pruneResult.value("dryRun").toBool() != preview
+                       || !pruneResult.contains("removedFiles") || !pruneResult.contains("removedBytes")) {
+                pruneResult.clear(); cleanupState = "error"; problem = "The service did not return a cleanup result.";
             } else { cleanupState = preview ? "confirm" : "result"; problem.clear(); }
             break;
           }
           if (!found) { jobPath.clear(); cleanupState = "error"; problem = "The cleanup result is no longer available. Check Recent activity before trying again."; }
         }
+    } else if (cleanupState == "confirm" && service.uniqueOwner() != jobOwner) {
+        cleanupState = "error";
+        pruneResult.clear();
+        problem = "The service changed. Run a new cleanup preview.";
     }
     emit changed();
 }

@@ -277,6 +277,15 @@ void SourcesController::remove(const QString &id)
     auto list = sources(); const auto index = indexOf(list, id); if (index < 0) return;
     list.removeAt(index); submit(list, editBase(), id, false);
 }
+void SourcesController::removeDraft()
+{
+    if (!opened || savingSheet || chooser || editing.isEmpty()) return;
+    auto list = captured;
+    const auto index = indexOf(list, editing);
+    if (index < 0) return;
+    list.removeAt(index);
+    submit(list, capturedBase, editing, true);
+}
 void SourcesController::retry(const QString &id) { if (checkReason().isEmpty() && !refresh) { actionProblem.clear(); refresh = service.refreshSources({id}); emit changed(); } }
 QStringList SourcesController::validatedOutcomeRetryScope(const QVariantList &current, QStringList scope)
 {

@@ -480,12 +480,18 @@ private slots:
     {
         Fixture f; QVERIFY(f.start()); auto *cache = f.controller->cache();
         cache->prepareCleanup(); QCOMPARE(cache->cleanup().value("state").toString(), QString("pending"));
+        QVERIFY(!cache->cleanup().value("canConfirm").toBool());
+        cache->confirmCleanup(); // An action before the terminal dry run cannot enqueue a real cleanup.
         QTRY_COMPARE(cache->cleanup().value("state").toString(), QString("confirm"));
+        QVERIFY(cache->cleanup().value("canConfirm").toBool());
+        QCOMPARE(cache->cleanup().value("heading").toString(), QString("0 videos, 0 bytes"));
         QVERIFY(cache->cleanup().value("message").toString().contains("0 files"));
         const auto count = f.service->snapshot().jobs.size(); cache->dismissCleanup();
         QVERIFY(cache->activity().isEmpty());
         cache->prepareCleanup(); QTRY_COMPARE(cache->cleanup().value("state").toString(), QString("confirm"));
         cache->confirmCleanup(); QTRY_COMPARE(cache->cleanup().value("state").toString(), QString("result"));
+        QVERIFY(!cache->cleanup().value("canConfirm").toBool());
+        QCOMPARE(cache->cleanup().value("heading").toString(), QString("Removed 0 videos, 0 bytes"));
         QVERIFY(cache->cleanup().value("message").toString().startsWith("Removed "));
         QCOMPARE(f.service->snapshot().jobs.size(), count + 2); // Preview and apply remain durable jobs.
         QCOMPARE(cache->activity().size(), 1);

@@ -31,6 +31,10 @@
 <file>qml/ViewActivityRow.qml</file>
 <file>qml/ViewOverview.qml</file>
 <file>qml/ViewActivity.qml</file>
+<file>qml/ViewSources.qml</file>
+<file>qml/ViewSourceSwitch.qml</file>
+<file>qml/ViewSourceDrawer.qml</file>
+<file>qml/ViewDownloads.qml</file>
 <file>qml/Insets.qml</file>
 <file>qml/Shell.qml</file>
 <file>qml/Sidebar.qml</file>

@@ -6,6 +6,9 @@ T.Slider {
     id: root
     property var stops: []
     property int minorPerStop: 4
+    // A controlled ruler uses Slider state only during input. At rest, the
+    // model's applied stop owns the selection, including after a rejected edit.
+    property int appliedStop: -1
     readonly property int intervals: Math.max(1, (stops.length - 1) * minorPerStop)
     from: 0
     to: Math.max(0, stops.length - 1)
@@ -19,6 +22,12 @@ T.Slider {
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     readonly property color activeInk: enabled ? Viewfinder.accent : Viewfinder.disabledAccent
+    function syncAppliedStop(): void {
+        if (!pressed && appliedStop >= 0) value = appliedStop
+    }
+    onAppliedStopChanged: syncAppliedStop()
+    onToChanged: syncAppliedStop()
+    onPressedChanged: syncAppliedStop()
     PointHandler { id: pointer }
     background: Item {
         x: root.leftPadding

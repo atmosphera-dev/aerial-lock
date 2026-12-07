@@ -42,6 +42,24 @@ private slots:
         for (const auto *bad : {"", "0", "-1", "2.5", "9223372037", "NaN"})
             QVERIFY(!CacheController::storageLimitBytes(bad).has_value());
         const FormatSettings format({{"region", "en_US"}});
+        const auto preset = CacheController::limitFacts(1000 * gb, format);
+        const auto custom = CacheController::limitFacts(300 * gb, format);
+        const auto stops = preset.value("presets").toList();
+        QCOMPARE(stops.size(), expected.size());
+        QCOMPARE(custom.value("presets").toList(), stops);
+        QCOMPARE(preset.value("selected").toInt(), 8);
+        QCOMPARE(stops.at(8).toMap().value("label").toString(), "1 TB");
+        QCOMPARE(stops.at(8).toMap().value("token").toString(), "1000000000000");
+        QCOMPARE(custom.value("selected").toInt(), 9);
+        QCOMPARE(custom.value("customText").toString(), "300.0 GB");
+        QCOMPARE(custom.value("wholeGb").toString(), "300");
+        QCOMPARE(CacheController::limitFacts(300 * gb + 1, format).value("selected").toInt(), 9);
+        const auto compact = CacheController::limitFacts(1000 * gb, format, true);
+        QCOMPARE(compact.value("presets").toList(), stops.mid(0, 6));
+        QCOMPARE(compact.value("selected").toInt(), 6);
+        QCOMPARE(compact.value("customText").toString(), "1 TB");
+        QCOMPARE(compact.value("wholeGb").toString(), "1000");
+        QCOMPARE(CacheController::limitFacts(100 * gb, format, true).value("selected").toInt(), 5);
         const auto fact = [&](quint64 limit, bool known = true) {
             return CacheController::driveFacts(1400 * gb, known, 50 * gb, limit, format);
         };
@@ -833,7 +851,7 @@ private slots:
         QTRY_COMPARE(cache.cleanup().value("state").toString(), QString("error"));
         QVERIFY(cache.cleanup().value("error").toString().contains("accepted"));
         QVERIFY(service.ready()); QVERIFY(!service.jobsFresh()); QVERIFY(service.sourcesFresh());
-        call("Configure", {{"failJob", false}, {"noJobs", omitted}, {"jobDetails", QVariantMap{{"prune", QVariantMap{{"removedFiles", 0}, {"removedBytes", 0}}}}}});
+        call("Configure", {{"failJob", false}, {"noJobs", omitted}, {"jobDetails", QVariantMap{{"prune", QVariantMap{{"removedFiles", 0}, {"removedBytes", 0}, {"dryRun", true}}}}}});
         service.refresh(); QTRY_VERIFY(service.jobsFresh());
         if (omitted) {
             QTRY_VERIFY(cache.cleanup().value("error").toString().contains("no longer available"));
@@ -843,6 +861,46 @@ private slots:
         } else { QTRY_COMPARE(cache.cleanup().value("state").toString(), QString("confirm")); }
         QVERIFY(cache.cleanup().value("error").toString().isEmpty());
         QDBusReply<QVariantMap> stats(call("Stats")); QVERIFY(stats.isValid()); QCOMPARE(stats.value().value("Prune").toInt(), omitted ? 2 : 1);
+    }
+    void cleanupFactsSeparateTotalsAndPolicy()
+    {
+        const FormatSettings binary({{"region", "de_DE"}, {"sizes", "binary"}});
+        const FormatSettings decimal({{"region", "en_US"}, {"sizes", "decimal"}});
+        QVERIFY(CacheController::cleanupFacts({}, binary, true).isEmpty());
+        const QVariantMap clip{{"key", "winter"}, {"name", "Winter"}, {"bytes", 1048576}, {"posterPath", "/cache/posters/winter.jpg"}};
+        const QVariantMap result{{"removedFiles", 1}, {"removedBytes", 1048576}, {"removed", QVariantList{clip}}, {"protected", false}};
+        const auto preview = CacheController::cleanupFacts(result, binary, true);
+        QCOMPARE(preview.value("heading").toString(), QString("1 video, 1,0 MiB"));
+        QCOMPARE(preview.value("count").toUInt(), 1u);
+        QCOMPARE(preview.value("size").toString(), QString("1,0 MiB"));
+        QVERIFY(preview.value("policy").toString().contains("One video stays"));
+        QVERIFY(preview.value("policy").toString().contains("Nothing is removed while the screen is locked"));
+        const auto row = preview.value("removed").toList().first().toMap();
+        QCOMPARE(row.value("size").toString(), QString("1,0 MiB"));
+        QCOMPARE(row.value("poster").toString(), QString("image://posters/winter"));
+        auto protectedResult = result;
+        protectedResult["protected"] = true;
+        const auto applied = CacheController::cleanupFacts(protectedResult, decimal, false);
+        QCOMPARE(applied.value("heading").toString(), QString("Removed 1 video, 1.0 MB"));
+        QVERIFY(applied.value("policy").toString().contains("Videos in use are protected"));
+        QCOMPARE(applied.value("removed").toList().first().toMap().value("poster").toString(), QString());
+        const auto many = CacheController::cleanupFacts({{"removedFiles", 1234}, {"removedBytes", 0}}, binary, true);
+        QCOMPARE(many.value("heading").toString(), QString("1.234 videos, 0 bytes"));
+    }
+    void cleanupRejectsNonPreviewReceipt()
+    {
+        const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        SettingsPeer peer; QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"jobDetails", QVariantMap{{"prune", QVariantMap{{"removedFiles", 1}, {"removedBytes", 2000}, {"dryRun", false}}}}}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        CacheController cache(service);
+        service.start(); QTRY_VERIFY(service.jobsFresh());
+        cache.prepareCleanup();
+        QTRY_COMPARE(cache.cleanup().value("state").toString(), QString("error"));
+        QVERIFY(!cache.cleanup().value("canConfirm").toBool());
+        QCOMPARE(cache.cleanup().value("heading").toString(), QString());
+        cache.confirmCleanup();
+        QCOMPARE(peer.count("Prune"), 1);
     }
     void sectionFailureDoesNotBlockSettings_data()
     {

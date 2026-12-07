@@ -6,14 +6,16 @@ C.Drawer {
     id: root
     property string title: ""
     property int preferredWidth: 450
+    property bool dismissible: true
     default property alias body: contents.data
+    property alias footer: actions.data
     edge: Qt.RightEdge
     width: Math.min(preferredWidth, parent ? parent.width : preferredWidth)
     height: parent ? parent.height : implicitHeight
     modal: true
     focus: true
     dragMargin: 0
-    closePolicy: C.Popup.CloseOnEscape
+    closePolicy: dismissible ? C.Popup.CloseOnEscape : C.Popup.NoAutoClose
     padding: 0
     enter: Transition { NumberAnimation { property: "position"; duration: Viewfinder.reducedMotion ? 0 : 150; easing.type: Easing.OutCubic } }
     exit: Transition { NumberAnimation { property: "position"; duration: Viewfinder.reducedMotion ? 0 : 120; easing.type: Easing.InCubic } }
@@ -32,11 +34,12 @@ C.Drawer {
                 anchors.leftMargin: Viewfinder.inset
                 anchors.rightMargin: 12
                 Readout { Layout.fillWidth: true; text: root.title; font.pixelSize: 28 }
-                Button { kind: "quiet"; glyph: "x"; small: true; Accessible.name: "Close"; onClicked: root.close() }
+                Button { kind: "quiet"; glyph: "x"; small: true; enabled: root.dismissible; Accessible.name: "Close"; onClicked: root.close() }
             }
         }
         C.ScrollView {
             id: scroll
+            objectName: "drawerViewport"
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
@@ -49,6 +52,14 @@ C.Drawer {
                 spacing: 14
             }
             contentHeight: contents.implicitHeight + 2 * Viewfinder.inset
+        }
+        RowLayout {
+            id: actions
+            objectName: "drawerFooter"
+            Layout.alignment: Qt.AlignRight
+            Layout.margins: Viewfinder.inset
+            spacing: 8
+            visible: children.length > 0
         }
     }
 }

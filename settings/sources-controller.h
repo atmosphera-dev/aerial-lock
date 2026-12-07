@@ -53,6 +53,7 @@ public:
     Q_INVOKABLE void save();
     Q_INVOKABLE void toggle(const QString &id, bool enabled);
     Q_INVOKABLE void remove(const QString &id);
+    Q_INVOKABLE void removeDraft();
     Q_INVOKABLE void retry(const QString &id);
     bool runOutcomeRetry(const QString &action, const QStringList &scope);
     static QStringList validatedOutcomeRetryScope(const QVariantList &current, QStringList scope);
