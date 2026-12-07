@@ -248,6 +248,117 @@ private slots:
         QVERIFY(!window.hasWindow());
         QCOMPARE(closed.size(), 0);
     }
+    void inAppWindowClose_data()
+    {
+        QTest::addColumn<bool>("tray");
+        QTest::addColumn<bool>("dirty");
+        QTest::newRow("tray-keeps-process") << true << false;
+        QTest::newRow("no-tray-exits") << false << false;
+        QTest::newRow("discard-required") << false << true;
+    }
+    void inAppWindowClose()
+    {
+        QFETCH(bool, tray);
+        QFETCH(bool, dirty);
+        const QString binaries = QCoreApplication::applicationDirPath();
+        const auto bus = QDBusConnection::sessionBus();
+        auto request = [&](const QString &service, const QString &path, const QString &interface,
+                           const QString &method, const QVariantList &args = {}) {
+            auto message = QDBusMessage::createMethodCall(service, path, interface, method);
+            message.setAutoStartService(false);
+            message.setArguments(args);
+            return bus.call(message);
+        };
+        QProcess watcher;
+        const auto stopWatcher = qScopeGuard([&] {
+            if (watcher.state() == QProcess::NotRunning) return;
+            request("org.kde.StatusNotifierWatcher", "/TrayPeer", "org.aeriallock.TrayPeer", "Quit");
+            if (!watcher.waitForFinished()) { watcher.kill(); watcher.waitForFinished(); }
+        });
+        watcher.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        watcher.start(binaries + "/settings-tray-probe", {"--peer"});
+        QVERIFY(watcher.waitForStarted());
+        QByteArray watcherOutput;
+        QTRY_VERIFY((watcherOutput += watcher.readAllStandardOutput()).contains("READY"));
+
+        Test::Fixture fixture; QVERIFY(fixture.start());
+        auto environment = fixture.environment;
+        environment.insert("QT_QPA_PLATFORM", "offscreen");
+        environment.remove("QT_QPA_PLATFORMTHEME");
+        environment.insert("QT_QUICK_BACKEND", "software");
+        const auto daemonPid = fixture.daemon.processId();
+        QProcess process;
+        const auto stopApp = qScopeGuard([&] {
+            if (process.state() != QProcess::NotRunning) { process.kill(); process.waitForFinished(); }
+        });
+        process.setProcessEnvironment(environment);
+        process.setProcessChannelMode(QProcess::ForwardedChannels);
+        process.start(binaries + "/settings-close-app-probe", tray ? QStringList{"--tray"} : QStringList{});
+        QVERIFY(process.waitForStarted());
+        const QString app = "org.aeriallock.AerialSettings";
+        const QString object = "/org/aeriallock/AerialSettings";
+        auto property = [&](const QString &name) {
+            const auto reply = request(app, object, "org.freedesktop.DBus.Properties", "Get", {"org.freedesktop.Application", name});
+            return qdbus_cast<QDBusVariant>(reply.arguments().value(0)).variant();
+        };
+        auto driver = [&](const QString &method, const QVariantList &args = {}) {
+            const auto reply = request(app, "/CloseDriver", "org.aeriallock.TestCloseDriver", method, args);
+            return reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toBool();
+        };
+        auto registeredItems = [&] {
+            const auto reply = request("org.kde.StatusNotifierWatcher", "/TrayPeer", "org.aeriallock.TrayPeer", "Info");
+            return qdbus_cast<QStringList>(reply.arguments().value(0));
+        };
+        QString itemOwner;
+        const auto activateItem = [&] {
+            return request(itemOwner, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", {0, 0});
+        };
+        QTRY_COMPARE(property("Panel").toString(), QString("settings"));
+        if (tray) {
+            QTRY_COMPARE(registeredItems().size(), 1);
+            itemOwner = registeredItems().first().section('/', 0, 0);
+            QVERIFY(!itemOwner.isEmpty());
+            QCOMPARE(activateItem().type(), QDBusMessage::ReplyMessage);
+        }
+        QTRY_VERIFY(driver("Visible", {"railClose"}));
+        if (dirty) {
+            QVERIFY(driver("Click", {"navigation-sources"}));
+            QTRY_VERIFY(driver("Visible", {"viewAddSource"}));
+            QVERIFY(driver("Click", {"viewAddSource"}));
+            QTRY_VERIFY(driver("PopupOpened", {"viewSourceDrawer"}));
+            QVERIFY(driver("Click", {"fieldEditor"}));
+            QVERIFY(QTest::qWaitFor([&] { return driver("TypeDraftName"); }, 5000));
+            // The modal draft already owns pointer input. Ctrl+W is the
+            // in-app close entry point available while the drawer is open.
+            QVERIFY(QTest::qWaitFor([&] { return driver("CloseKey"); }, 5000));
+            QTRY_VERIFY(driver("PopupOpened", {"discardDialog"}));
+            QCOMPARE(process.state(), QProcess::Running);
+            QCOMPARE(property("Page").toInt(), int(SettingsController::SourcesPage));
+            QVERIFY(driver("Click", {"discardEdits"}));
+        } else {
+            QVERIFY(driver("Click", {"railClose"}));
+        }
+        if (tray) {
+            QTRY_COMPARE(property("Page"), QVariant(-1));
+            QVERIFY(!driver("Visible", {"railClose"}));
+            QCOMPARE(process.state(), QProcess::Running);
+            QCOMPARE(registeredItems().size(), 1);
+            const auto item = request(itemOwner, "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get",
+                {"org.kde.StatusNotifierItem", "Id"});
+            QCOMPARE(item.type(), QDBusMessage::ReplyMessage);
+            QCOMPARE(qdbus_cast<QDBusVariant>(item.arguments().value(0)).variant().toString(), app);
+            QCOMPARE(activateItem().type(), QDBusMessage::ReplyMessage);
+            QTRY_VERIFY(driver("Visible", {"railClose"}));
+        } else {
+            QTRY_COMPARE(process.state(), QProcess::NotRunning);
+            QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+            QCOMPARE(process.exitCode(), 0);
+            QVERIFY(registeredItems().isEmpty());
+        }
+        QCOMPARE(fixture.daemon.state(), QProcess::Running);
+        QCOMPARE(fixture.daemon.processId(), daemonPid);
+        QVERIFY(noSources(fixture.cli({"config", "show", "--json"})));
+    }
     void fallbackImageChooser()
     {
         PeerProcess peer; QVERIFY(peer.ready());
@@ -353,7 +464,7 @@ private slots:
         QCOMPARE(feedback->property("text").toString(), fixture.controller->portal()->error());
         QVERIFY(config.open(QIODevice::WriteOnly | QIODevice::Truncate)); config.write(original); config.close();
         QTRY_COMPARE(fixture.controller->panel(), QString("settings"));
-        for (int page = 0; page < 5; ++page) {
+        for (int page = SettingsController::OverviewPage; page <= SettingsController::AboutPage; ++page) {
             quick->setProperty("page", page); QTRY_VERIFY(feedback->isVisible());
             QCOMPARE(feedback->property("text").toString(), fixture.controller->portal()->error());
         }
@@ -765,12 +876,14 @@ int main(int argc, char **argv)
         else if (about) {
             registerTypes();
             window = std::make_unique<WindowController>(*fixture->controller);
-            window->open({}, SettingsController::AboutPage);
+            window->open({}, SettingsController::OverviewPage);
             QQuickWindow *quick = nullptr;
             for (auto *candidate : app.topLevelWindows()) if ((quick = qobject_cast<QQuickWindow *>(candidate))) break;
             if (!quick || !QTest::qWaitForWindowExposed(quick)) return 1;
-            auto *button = quick->findChild<QQuickItem *>("about-config");
+            fixture->controller->performOutcomeAction("open-configuration", {});
+            auto *button = quick->findChild<QQuickItem *>("overview-config");
             if (!button || !button->isVisible()) return 1;
+            if (!QTest::qWaitFor([&] { return button->mapToScene({0, button->height()}).y() <= quick->height(); }, 5000)) return 1;
             QTest::mouseClick(quick, Qt::LeftButton, {}, button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
         }
         else if (mode == "--native-folder") portal->openFolder(value);

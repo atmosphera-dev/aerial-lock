@@ -5,7 +5,7 @@ Module {
         prototype: "QObject"
         exports: ["AerialLock.Settings/SettingsController 1.0"]
         isCreatable: false
-        Enum { name: "Page"; values: ["OverviewPage", "SourcesPage", "DownloadsPage", "LockPage", "AboutPage"] }
+        Enum { name: "Page"; values: ["OverviewPage", "SourcesPage", "DownloadsPage", "LockPage", "ActivityPage", "AboutPage"] }
         Property { name: "controls"; type: "QVariantMap"; isReadonly: true }
         Property { name: "panel"; type: "QString"; isReadonly: true }
         Property { name: "diagnostic"; type: "QString"; isReadonly: true }

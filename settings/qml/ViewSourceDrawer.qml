@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as C
 import QtQuick.Layouts
 import AerialLock.Settings
 import "Controls" as VF
@@ -8,8 +9,13 @@ VF.Drawer {
     required property SourcesController sources
     readonly property var draft: sources.draft
     readonly property bool online: draft.type === "apple" || draft.type === "community"
+    signal choosePathRequested()
+    parent: C.Overlay.overlay
     title: draft.editing ? "Edit source" : "Add source"
+    enabled: !draft.pending
     dismissible: !draft.pending
+    interactive: dismissible
+    onChoosePathRequested: sources.choosePath()
     onClosed: sources.dismiss()
     Connections {
         target: root.sources
@@ -19,6 +25,7 @@ VF.Drawer {
         }
     }
     VF.ChoiceTile {
+        objectName: "viewSourceApple"
         Layout.fillWidth: true
         visible: root.sources.appleAvailable && !root.draft.editing
         text: "Apple TV"; detail: "Use the bundled source"; glyph: "tv"
@@ -34,6 +41,7 @@ VF.Drawer {
         onClicked: root.sources.field("type", "community")
     }
     VF.ChoiceTile {
+        objectName: "viewSourceTypeFolder"
         Layout.fillWidth: true
         text: "Folder"; detail: "Videos from a folder"; glyph: "folder"
         checked: root.draft.type === "folder"
@@ -69,32 +77,39 @@ VF.Drawer {
             onTextEdited: root.sources.field("source", text)
         }
         VF.Button {
+            objectName: "viewChooseSourcePath"
             Layout.alignment: Qt.AlignBottom
             visible: !root.online
             text: "Choose..."; glyph: "folder"
             enabled: !root.draft.pending
-            onClicked: root.sources.choosePath()
+            onClicked: root.choosePathRequested()
         }
     }
     VF.Txt { visible: root.online; text: "Format"; weight: Font.DemiBold }
     VF.Dial {
+        objectName: "viewSourceFormat"
         Layout.fillWidth: true
         visible: root.online
         enabled: !root.draft.pending
+        Accessible.name: "Format"
         choices: ["Community pack", "Apple TV catalogue"]
         currentIndex: root.draft.type === "apple" ? 1 : 0
         onSelected: index => root.sources.field("type", index === 1 ? "apple" : "community")
     }
     VF.Txt { visible: root.online; text: "Highest quality"; weight: Font.DemiBold }
     VF.Dial {
+        objectName: "viewSourceQuality"
+        readonly property bool inherited: root.draft.qualityInherited ?? true
+        readonly property int currentValue: root.draft.qualityChoices?.[currentIndex]?.value ?? 0
         Layout.fillWidth: true
         visible: root.online
         enabled: !root.draft.pending
+        Accessible.name: "Highest quality"
         choices: (root.draft.qualityChoices ?? []).map(entry => entry.label)
         currentIndex: root.draft.qualitySelected ?? 0
         onSelected: index => root.sources.field("maxResolution", root.draft.qualityChoices[index].value)
     }
-    VF.Txt { Layout.fillWidth: true; text: root.draft.error ?? ""; visible: text.length > 0; color: VF.Viewfinder.rec }
+    VF.Txt { objectName: "viewSourceError"; Layout.fillWidth: true; text: root.draft.error ?? ""; visible: text.length > 0; color: VF.Viewfinder.rec }
     RowLayout {
         Layout.fillWidth: true
         VF.Button {
@@ -105,6 +120,11 @@ VF.Drawer {
         }
         Item { Layout.fillWidth: true }
         VF.Button {
+            objectName: "viewCancelSource"
+            kind: "secondary"; small: true; text: "Cancel"
+            onClicked: root.close()
+        }
+        VF.Button {
             objectName: "viewSaveSource"
             kind: "primary"; small: true
             text: root.draft.pending ? "Saving..." : root.draft.editing ? "Save" : "Add source"
@@ -113,6 +133,7 @@ VF.Drawer {
         }
     }
     VF.Button {
+        objectName: "viewCheckSource"
         visible: (root.draft.editing ?? false) && root.online
         text: "Check now"; glyph: "refresh-cw"; small: true
         enabled: !root.sources.checkReason && !root.draft.pending

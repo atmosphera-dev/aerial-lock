@@ -1,9 +1,10 @@
 import QtQuick
-import QtQuick.Templates as T
+import QtQuick.Layouts
 import QtTest
-import InterActive.Foundation as IA
+import AerialLock.Settings
 import AerialLock.SettingsTest
 import "../qml" as UI
+import "../qml/Controls" as VF
 
 TestCase {
     id: test
@@ -12,35 +13,49 @@ TestCase {
     height: 760
     visible: true
     when: windowShown
-    property string currentPage: "downloads"
-    UI.IdleDialog { id: idleDialog; parent: test }
-    UI.Shell {
-        id: shell
+    property int page: SettingsController.DownloadsPage
+
+    Rectangle {
+        id: surface
         anchors.fill: parent
-        pages: [
-            { key: "overview", title: "Overview", icon: Qt.resolvedUrl("../qml/icons/movie.svg") },
-            { key: "sources", title: "Sources", icon: Qt.resolvedUrl("../qml/icons/stack.svg") },
-            { key: "downloads", title: "Downloads", icon: Qt.resolvedUrl("../qml/icons/download.svg") },
-            { key: "lock", title: "Lock screen", icon: Qt.resolvedUrl("../qml/icons/lock.svg") },
-            { key: "about", title: "About", icon: Qt.resolvedUrl("../qml/icons/info.svg") }
-        ]
-        currentPage: test.currentPage
-        UI.DownloadsPage { id: downloads; anchors.fill: parent; visible: test.currentPage === "downloads"; controller: Harness }
-        UI.LockScreenPage { id: lock; anchors.fill: parent; visible: test.currentPage === "lock"; controller: Harness }
+        color: VF.Viewfinder.bg
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+            VF.Rail {
+                id: rail
+                Layout.fillHeight: true
+                logo: Qt.resolvedUrl("../assets/icons/64.png")
+                pages: [{index: SettingsController.OverviewPage, key: "overview", title: "Overview", glyph: "house"},
+                    {index: SettingsController.SourcesPage, key: "sources", title: "Sources", glyph: "layers"},
+                    {index: SettingsController.DownloadsPage, key: "downloads", title: "Downloads", glyph: "download"},
+                    {index: SettingsController.LockPage, key: "lock", title: "Lock screen", glyph: "lock"},
+                    {index: SettingsController.ActivityPage, key: "activity", title: "Activity", glyph: "history"},
+                    {index: SettingsController.AboutPage, key: "about", title: "About", glyph: "info"}]
+                currentPage: test.page
+            }
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                UI.ViewDownloads { id: downloads; anchors.fill: parent; visible: test.page === SettingsController.DownloadsPage; controller: Harness; compact: false }
+                UI.ViewLockScreen { id: lock; anchors.fill: parent; visible: test.page === SettingsController.LockPage; controller: Harness; compact: false }
+            }
+        }
     }
+    Component { id: mainWindow; UI.Main { controller: Harness } }
+
     function init() {
         verify(Harness.appearance(false));
-        currentPage = "downloads";
-        downloads.viewport.contentY = 0;
-        lock.viewport.contentY = 0;
-        verify(Harness.resizeSurface(shell, 920, 760));
+        page = SettingsController.DownloadsPage;
+        downloads.contentItem.contentY = 0;
+        lock.contentItem.contentY = 0;
+        verify(Harness.resizeSurface(surface, 920, 760));
         verify(waitForPolish(test.Window.window));
     }
-    function cleanupTestCase() { Harness.releaseSurface(shell); }
+    function cleanupTestCase() { Harness.releaseSurface(surface); }
     function edit(key, value) {
         const descriptor = key === "acquisition.automatic.enabled" ? "automatic" : key;
-        // Also wait for an explicit override when the value equals the default.
-        // Value equality alone can precede the new service config generation.
+        // Equality to a default does not prove the external override arrived.
         if (JSON.stringify(Harness.controls[descriptor].value) === JSON.stringify(value)
             && JSON.stringify(Harness.saved(key)) === JSON.stringify(value)) return;
         Harness.externalEdit(key, JSON.stringify(value));
@@ -52,190 +67,328 @@ TestCase {
         compare(Harness.controls[key].error, "", key);
         compare(JSON.stringify(Harness.saved(key)), JSON.stringify(value), key);
     }
-    function scroll(page, where) {
-        page.viewport.contentY = (page.viewport.contentHeight - page.viewport.height) * where;
-        verify(waitForPolish(test.Window.window));
+    function named(scope, name) {
+        const item = findChild(scope, name);
+        verify(item, name);
+        return item;
     }
-    function use(page, control, index) {
-        const target = Math.max(0, Math.min(control.mapToItem(page.viewport.contentItem, 0, 0).y - page.viewport.height / 2,
-            page.viewport.contentHeight - page.viewport.height));
-        page.viewport.contentY = target;
-        verify(waitForPolish(test.Window.window));
-        mouseClick(control);
-        tryCompare(control.popup, "opened", true);
-        // The released control preserves current selection on opening.
-        for (let i = control.highlightedIndex; i < index; ++i) keyClick(Qt.Key_Down);
-        for (let i = control.highlightedIndex; i > index; --i) keyClick(Qt.Key_Up);
-        compare(control.highlightedIndex, index);
-        keyClick(Qt.Key_Return);
-        tryCompare(control.popup, "visible", false);
-    }
-    function inside(popup, anchor) {
-        const p = popup.contentItem.mapToItem(shell, 0, 0);
-        const pad = UI.Insets.edge;
-        verify(p.x - popup.leftPadding >= pad - 1);
-        verify(p.y - popup.topPadding >= pad - 1);
-        verify(p.x - popup.leftPadding + popup.width <= shell.width - pad + 1);
-        verify(p.y - popup.topPadding + popup.height <= shell.height - pad + 1);
-        if (anchor) {
-            const icon = findChild(anchor, "iaComboChevron");
-            const center = icon.mapToItem(anchor, icon.width / 2, icon.height / 2);
-            fuzzyCompare(center.y, anchor.height / 2, 1);
+    function descendant(scope, predicate) {
+        for (const child of scope.children) {
+            if (predicate(child)) return child;
+            const match = descendant(child, predicate);
+            if (match) return match;
         }
+        return null;
     }
-    function clickDialogButton(dialog, role) {
-        const button = dialog.standardButton(role);
-        // opened can fire before InterActive's footer layout has polished.
-        // Send input only once the whole button fits inside the visible lane.
-        tryVerify(() => {
-            const lane = dialog.footer.contentItem;
-            const p = button.mapToItem(lane, 0, 0);
-            return button.visible && button.enabled && button.width > 0 && button.height > 0
-                && p.x >= -1 && p.x + button.width <= lane.width + 1;
-        });
-        mouseClick(button);
+    function scroll(view, where) {
+        const flick = view.contentItem;
+        flick.contentY = Math.max(0, flick.contentHeight - flick.height) * where;
+        verify(waitForPolish(view.Window.window));
+    }
+    function reveal(view, item) {
+        const flick = view.contentItem;
+        verify(waitForPolish(view.Window.window));
+        const center = item.mapToItem(flick.contentItem, item.width / 2, item.height / 2);
+        flick.contentY = Math.max(0, Math.min(center.y - flick.height / 2, flick.contentHeight - flick.height));
+        verify(waitForPolish(view.Window.window));
+        const p = item.mapToItem(flick, item.width / 2, item.height / 2);
+        verify(item.visible && p.y >= 0 && p.y < flick.height, item.objectName || item.text);
+    }
+    function click(view, item) { reveal(view, item); mouseClick(item); }
+    function dialChoice(dial, index) {
+        const item = descendant(dial, c => c.selected !== undefined && c.text === dial.choices[index]);
+        verify(item, dial.choices[index]);
+        return item;
+    }
+    function choose(view, dial, index) { click(view, dialChoice(dial, index)); }
+    function toggle(row) {
+        const item = descendant(row, c => c.checkable && c.indicator);
+        verify(item, row.title);
+        return item;
+    }
+    function rulerClick(view, ruler, index) {
+        reveal(view, ruler);
+        // Use the rendered track's endpoints, not the slider's raw width.
+        const x = ruler.leftPadding + ruler.availableWidth * index / ruler.to;
+        mouseClick(ruler, x, ruler.height / 2);
+    }
+    function test_optionProjection() {
+        const key = "acquisition.automatic.allowedResolutions";
+        edit(key, [2160]);
+        const choices = downloads.options(key, ["1080p", "1080p and 4K"], "Custom: [2160]");
+        compare(choices.map(choice => choice.label), ["Custom: [2160]", "1080p", "1080p and 4K"]);
+        compare(choices.map(choice => choice.token), ["[2160]", "[1080]", "[1080,2160]"]);
+        edit(key, [1080]);
+        const known = downloads.options(key, ["1080p", "1080p and 4K"], "");
+        compare(known.map(choice => choice.label), ["1080p", "1080p and 4K"]);
+        compare(known.map(choice => choice.token), ["[1080]", "[1080,2160]"]);
     }
     function test_customValuesAndGroups() {
         const interval = "acquisition.checkIntervalSeconds", quality = "acquisition.automatic.allowedResolutions";
         const cellular = "acquisition.automatic.connectionTypes.cellular", power = "acquisition.automatic.power.unknown";
         edit(interval, 7200); edit(quality, [2160]); edit(cellular, false); edit(power, false);
-        const choice = findChild(downloads, "interval");
-        compare(choice.currentValue, "7200");
-        verify(choice.displayText.startsWith("Custom:"));
-        const qualityChoice = findChild(findChild(downloads, "quality"), "preferenceChoice");
-        verify(qualityChoice.visible);
-        compare(qualityChoice.currentValue, "[2160]");
+        const intervalDial = named(downloads, interval);
+        compare(intervalDial.currentIndex, 0);
+        verify(dialChoice(intervalDial, 0).text.startsWith("Custom:"));
+        compare(Array.from(intervalDial.choices).slice(1), ["1 h", "6 h", "24 h"]);
+        const qualityDial = named(downloads, quality), qualityCustom = named(downloads, quality + "Custom");
+        verify(qualityDial.visible && qualityCustom.visible);
+        compare(qualityDial.currentIndex, -1);
+        compare(Array.from(qualityDial.choices), ["1080p", "1080p and 4K"]);
+        compare(qualityCustom.text, "Custom: [2160]");
         saved(interval, 7200); saved(quality, [2160]);
-        use(downloads, choice, 2); saved(interval, 21600);
-        use(downloads, qualityChoice, 1); saved(quality, [1080]);
-        const speed = "acquisition.downloadSpeedLimit";
-        const speedChoice = findChild(downloads, speed);
-        compare(speedChoice.currentValue, "5");
-        use(downloads, speedChoice, 4); saved(speed, 0);
-        edit(speed, 25); compare(speedChoice.currentValue, "25");
-        edit(speed, 5); compare(speedChoice.currentValue, "5");
-        scroll(downloads, 0.65);
-        const mobile = findChild(downloads, cellular), unknown = findChild(downloads, power);
-        compare(mobile.text, "Mobile broadband");
-        compare(unknown.text, "Unknown");
-        mouseClick(mobile); saved(cellular, true);
-        mouseClick(unknown); saved(power, true);
+        reveal(downloads, intervalDial);
+        intervalDial.forceActiveFocus(Qt.TabFocusReason);
+        tryCompare(intervalDial, "activeFocus", true);
+        keyClick(Qt.Key_Right); saved(interval, 3600);
+        keyClick(Qt.Key_Right); tryCompare(intervalDial, "currentIndex", 1); saved(interval, 21600);
+        choose(downloads, qualityDial, 0); saved(quality, [1080]);
+        compare(qualityDial.currentIndex, 0);
+        verify(!qualityCustom.visible);
+        const speed = "acquisition.downloadSpeedLimit", speedRuler = named(downloads, "viewSpeedLimit");
+        edit(speed, 5);
+        compare(speedRuler.value, 1);
+        verify(speedRuler.stops[speedRuler.value].startsWith("5 MiB/s"));
+        rulerClick(downloads, speedRuler, 4); saved(speed, 0);
+        compare(speedRuler.stops[speedRuler.value], "Unlimited");
+        edit(speed, 25); compare(speedRuler.stops[speedRuler.value], "25 MiB/s");
+        edit(speed, 5); verify(speedRuler.stops[speedRuler.value].startsWith("5 MiB/s"));
+        const mobile = named(downloads, cellular), unknown = named(downloads, power);
+        compare(mobile.title, "Mobile broadband");
+        compare(unknown.title, "Unknown");
+        click(downloads, toggle(mobile)); saved(cellular, true);
+        click(downloads, toggle(unknown)); saved(power, true);
         edit(cellular, false); tryCompare(mobile, "checked", false);
         edit(power, false); tryCompare(unknown, "checked", false);
-        compare(findChild(downloads, "automatic").label, "Download new videos automatically");
+        compare(named(downloads, "automatic").title, "Automatic downloads");
+    }
+    function clickDrawer(drawer, button) {
+        tryVerify(() => {
+            const p = button.mapToItem(drawer.contentItem, 0, 0);
+            return button.visible && button.enabled && button.width > 0 && button.height > 0
+                && p.x >= -1 && p.y >= -1 && p.x + button.width <= drawer.width + 1
+                && p.y + button.height <= drawer.height + 1;
+        });
+        mouseClick(button);
     }
     function test_storageCleanupConfirmation() {
-        scroll(downloads, 1);
-        const limit = findChild(downloads, "cache.maxBytes");
-        edit("cache.maxBytes", 3100000000);
-        compare(limit.currentValue, "3100000000"); saved("cache.maxBytes", 3100000000);
-        use(downloads, limit, 3); saved("cache.maxBytes", 10000000000);
-        const swap = findChild(downloads, "cache.rotationDays");
-        edit("cache.rotationDays", 7); use(downloads, swap, 2); saved("cache.rotationDays", 30);
-        const dialog = findChild(downloads, "cleanupDialog");
-        mouseClick(findChild(downloads, "prepareCleanup"));
-        tryCompare(dialog, "opened", true);
-        tryCompare(dialog, "activeFocus", true);
+        const key = "cache.maxBytes", limit = named(downloads, "viewStorageLimit");
+        edit("formats.region", "en_US"); edit("formats.sizes", "decimal");
+        edit(key, 3100000000);
+        const custom = named(downloads, "viewStorageCustom");
+        verify(custom.visible);
+        compare(custom.text, "Custom: 3.1 GB");
+        const presets = ["2.0 GB", "5.0 GB", "10.0 GB", "20.0 GB", "50.0 GB", "100.0 GB", "200.0 GB", "500.0 GB", "1 TB"];
+        compare(Array.from(limit.stops), presets.concat("Custom"));
+        saved(key, 3100000000);
+        rulerClick(downloads, limit, 2); saved(key, 10000000000);
+        verify(!custom.visible);
+        compare(Array.from(limit.stops), presets.concat("Custom"));
+        rulerClick(downloads, limit, 8); saved(key, 1000000000000);
+        tryCompare(limit, "value", 8);
+        const drive = Harness.viewfinder.storageDrive;
+        verify(drive.driveFreeText.endsWith(" free on this drive"));
+        const customLimit = named(downloads, "viewStorageDrawer");
+        rulerClick(downloads, limit, 9);
+        tryCompare(customLimit, "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(customLimit, "visible", false);
+        tryCompare(limit, "value", 8);
+        saved(key, 1000000000000);
+        click(downloads, named(downloads, "viewCustomStorage"));
+        tryCompare(customLimit, "opened", true);
+        const field = named(customLimit, "customStorageGb");
+        const applyLimit = named(customLimit, "applyStorageLimit");
+        field.text = "0";
+        clickDrawer(customLimit, applyLimit);
+        verify(customLimit.opened && field.error.length > 0);
+        saved(key, 1000000000000);
+        field.text = "300";
+        clickDrawer(customLimit, applyLimit);
+        tryCompare(customLimit, "visible", false);
+        saved(key, 300000000000);
+        tryCompare(limit, "value", 9);
+        tryCompare(custom, "text", "Custom: 300.0 GB");
+        const swap = named(downloads, "cache.rotationDays");
+        edit("cache.rotationDays", 7); choose(downloads, swap, 2); saved("cache.rotationDays", 30);
+        const drawer = named(downloads, "viewCleanupDrawer"), prepare = named(downloads, "viewPrepareCleanup");
+        const apply = named(drawer, "viewConfirmCleanup"), dismiss = named(drawer, "viewDismissCleanup");
+        click(downloads, prepare);
+        tryCompare(drawer, "opened", true);
+        tryCompare(drawer, "activeFocus", true);
         tryVerify(() => Harness.cache.cleanup.state === "confirm");
         verify(Harness.cache.cleanup.message.startsWith("Can remove "));
-        keyClick(Qt.Key_Escape); tryCompare(dialog, "visible", false);
+        const heading = named(drawer, "viewCleanupHeading");
+        verify(heading.visible && !heading.truncated);
+        compare(heading.text, Harness.cache.cleanup.heading);
+        const viewport = named(drawer, "drawerViewport"), footer = named(drawer, "drawerFooter");
+        verify(viewport.mapToItem(drawer.contentItem, 0, viewport.height).y <= footer.mapToItem(drawer.contentItem, 0, 0).y);
+        keyClick(Qt.Key_Escape); tryCompare(drawer, "visible", false);
         tryVerify(() => !Harness.cache.cleanup.visible);
         compare(Harness.cache.cleanup.state, "confirm");
-        mouseClick(findChild(downloads, "prepareCleanup")); tryCompare(dialog, "opened", true);
+        click(downloads, prepare); tryCompare(drawer, "opened", true);
         tryVerify(() => Harness.cache.cleanup.state === "confirm");
-        clickDialogButton(dialog, T.Dialog.Apply);
+        clickDrawer(drawer, apply);
         tryVerify(() => Harness.cache.cleanup.state === "result");
         verify(Harness.cache.cleanup.message.startsWith("Removed "));
-        verify(dialog.visible);
-        verify(!dialog.standardButton(T.Dialog.Apply).visible);
-        clickDialogButton(dialog, T.Dialog.Cancel);
+        verify(heading.text.startsWith("Removed ") && !heading.truncated);
+        verify(drawer.visible);
+        verify(!apply.visible);
+        compare(dismiss.text, "Done");
+        clickDrawer(drawer, dismiss);
         tryVerify(() => !Harness.cache.cleanup.visible);
+        // The model clears before the modal stops intercepting input.
+        tryCompare(drawer, "visible", false);
     }
     function test_fallbackBackground() {
-        currentPage = "lock";
-        const key = "fallbackBackground";
-        const combo = findChild(lock, key);
-        compare(combo.displayText, "Desktop wallpaper");
-        tryCompare(findChild(lock, "fallbackBackgroundRow"), "description", "No supported wallpaper found. Uses the background color.");
-        Harness.externalEdit("fallbackBackground.mode", '"image"');
-        Harness.externalEdit("fallbackBackground.imagePath", '"/var/empty/still.png"');
-        tryCompare(combo, "displayText", "Image...");
-        tryCompare(findChild(lock, "fallbackBackgroundRow"), "description", "still.png");
-        use(lock, combo, 0);
+        page = SettingsController.LockPage;
+        const key = "fallbackBackground", row = named(lock, "fallbackBackgroundRow");
+        const dial = named(row, key), drawer = named(lock, "colorDrawer");
+        Harness.externalEdit(key + ".mode", '"desktop"');
+        tryCompare(dial, "currentIndex", 0);
+        compare(dialChoice(dial, dial.currentIndex).text, "Wallpaper");
+        tryCompare(row, "detail", "No supported wallpaper found. Uses the background color.");
+        Harness.externalEdit(key + ".mode", '"image"');
+        Harness.externalEdit(key + ".imagePath", '"/var/empty/still.png"');
+        tryCompare(dial, "currentIndex", 1);
+        compare(dialChoice(dial, dial.currentIndex).text, "Image");
+        tryCompare(row, "detail", "still.png");
+        choose(lock, dial, 2);
+        tryCompare(drawer, "opened", true);
+        clickDrawer(drawer, named(drawer, "applyColor"));
+        tryCompare(drawer, "visible", false);
         tryVerify(() => !Harness.controls[key].pending);
         compare(Harness.saved(key).mode, "solid");
-        use(lock, combo, 1);
-        tryCompare(combo, "displayText", "Desktop wallpaper");
+        choose(lock, dial, 0);
+        tryCompare(dial, "currentIndex", 0);
+        compare(dialChoice(dial, dial.currentIndex).text, "Wallpaper");
         tryVerify(() => !Harness.controls[key].pending);
         compare(Harness.saved(key).mode, "desktop");
     }
     function test_themeAndCustomColor() {
-        currentPage = "lock";
+        page = SettingsController.LockPage;
         edit("theme", "Enfield.qml"); edit("backgroundColor", "#000000");
-        const mac = findChild(lock, "theme-Macintosh.qml");
-        const enfield = findChild(lock, "theme-Enfield.qml");
-        const thumb = findChild(enfield, "themeThumbnail");
+        const mac = named(lock, "viewTheme_Macintosh.qml"), enfield = named(lock, "viewTheme_Enfield.qml");
+        const thumb = named(enfield, "themeLiveThumbnail");
+        reveal(lock, thumb);
         tryCompare(thumb, "visible", true);
         fuzzyCompare(thumb.height, thumb.width * 10 / 16, 1);
-        verify(enfield.checked && !mac.checked);
-        verify(findChild(enfield, "selectedThemeIcon").visible);
-        mouseClick(mac); saved("theme", "Macintosh.qml");
-        tryCompare(mac, "checked", true); verify(!enfield.checked);
-        const combo = findChild(lock, "backgroundColor"), dialog = findChild(lock, "colorDialog");
-        use(lock, combo, 1); saved("backgroundColor", "#1f2124");
-        compare(combo.displayText, "Graphite");
-        use(lock, combo, 3); tryCompare(dialog, "opened", true);
-        const field = findChild(dialog, "colorField"), apply = dialog.standardButton(T.Dialog.Apply);
+        verify(enfield.selected && !mac.selected);
+        compare(enfield.background.border.width, 2);
+        click(lock, mac);
+        // The window snapshot can settle before the CLI observes the next
+        // revision. Wait for both consumers, not an already-false pending bit.
+        tryVerify(() => Harness.saved("theme") === "Macintosh.qml", 5000, "Macintosh selection reached the service");
+        saved("theme", "Macintosh.qml");
+        tryCompare(mac, "selected", true); verify(!enfield.selected);
+        const dial = named(lock, "fallbackBackground"), drawer = named(lock, "colorDrawer");
+        const field = named(drawer, "colorField"), apply = named(drawer, "applyColor"), cancel = named(drawer, "cancelColor");
+        const presets = named(drawer, "backgroundColorPresets"), swatch = named(drawer, "colorSwatch");
+        const readout = named(drawer, "colorReadout");
+        const preview = named(lock, "lockLivePreview");
+        Harness.externalEdit("fallbackBackground.mode", '"desktop"');
+        tryCompare(dial, "currentIndex", 0);
+        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        compare(Array.from(presets.choices), ["Black", "Graphite", "Midnight", "Custom"]);
+        compare(presets.currentIndex, 0);
+        clickDrawer(drawer, dialChoice(presets, 2));
+        compare(readout.text, "Midnight");
+        verify(Qt.colorEqual(swatch.color, "#101a33"));
+        clickDrawer(drawer, dialChoice(presets, 1));
+        verify(readout.visible); compare(readout.text, "Graphite");
+        verify(swatch.visible && Qt.colorEqual(swatch.color, "#1f2124"));
+        saved("backgroundColor", "#000000");
+        compare(Harness.saved("fallbackBackground").mode, "desktop");
+        clickDrawer(drawer, apply); tryCompare(drawer, "visible", false);
+        saved("backgroundColor", "#1f2124");
+        tryVerify(() => !Harness.controls.fallbackBackground.pending);
+        compare(Harness.saved("fallbackBackground").mode, "solid");
+        verify(Qt.colorEqual(preview.backgroundColor, "#1f2124"));
+        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        compare(presets.currentIndex, 1); compare(readout.text, "Graphite");
+        clickDrawer(drawer, dialChoice(presets, 3));
+        verify(field.visible); compare(field.text, "#1f2124");
         field.text = "not a color"; verify(!apply.enabled);
         field.text = "#A0112233"; verify(apply.enabled);
-        clickDialogButton(dialog, T.Dialog.Cancel); tryCompare(dialog, "visible", false);
-        saved("backgroundColor", "#1f2124"); compare(combo.displayText, "Graphite");
-        use(lock, combo, 3); tryCompare(dialog, "opened", true);
-        field.text = "#A0112233"; clickDialogButton(dialog, T.Dialog.Apply); tryCompare(dialog, "visible", false);
+        clickDrawer(drawer, cancel); tryCompare(drawer, "visible", false);
+        saved("backgroundColor", "#1f2124"); verify(Qt.colorEqual(preview.backgroundColor, "#1f2124"));
+        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        compare(presets.currentIndex, 1); compare(readout.text, "Graphite");
+        clickDrawer(drawer, dialChoice(presets, 3));
+        field.text = "#A0112233"; clickDrawer(drawer, apply); tryCompare(drawer, "visible", false);
         saved("backgroundColor", "#a0112233");
-        compare(combo.displayText, "Custom: #a0112233");
-        verify(Qt.colorEqual(combo.leadingColor, "#a0112233"));
-        use(lock, combo, 3); tryCompare(dialog, "opened", true);
-        compare(field.text, "#a0112233"); keyClick(Qt.Key_Escape); tryCompare(dialog, "visible", false);
+        verify(Qt.colorEqual(preview.backgroundColor, "#a0112233"));
+        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        compare(presets.currentIndex, 3);
+        verify(readout.visible); compare(readout.text, "Custom: #a0112233");
+        verify(swatch.visible && Qt.colorEqual(swatch.color, "#a0112233"));
+        compare(field.text, "#a0112233"); keyClick(Qt.Key_Escape); tryCompare(drawer, "visible", false);
     }
     function test_lockControlsAndConfirmation() {
-        currentPage = "lock"; scroll(lock, 1);
-        const timeout = findChild(lock, "idleTimeout");
-        edit("idle.timeoutSeconds", 300); use(lock, timeout, 6); saved("idle.timeoutSeconds", 360);
+        page = SettingsController.LockPage; scroll(lock, 1);
+        const timeout = named(lock, "idleTimeout");
+        const increase = descendant(timeout, c => c.glyph === "plus");
+        verify(increase);
+        edit("idle.timeoutSeconds", 300); click(lock, increase); saved("idle.timeoutSeconds", 360);
+        compare(timeout.value, "6 min");
         for (const key of ["powerActions.enabled", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock"]) {
-            const row = findChild(lock, key === "powerActions.enabled" ? "powerActions" : key);
+            const row = named(lock, key);
             const before = Harness.controls[key].on;
-            mouseClick(findChild(row, "preferenceSwitch")); saved(key, !before);
+            click(lock, toggle(row)); saved(key, !before);
         }
-        verify(findChild(lock, "idleNotice").visible);
-        // Do not start a real lock; native installed-unit tests exercise the
-        // action and explicit confirmation against an owned no-lock unit.
-        idleDialog.open();
-        const dialog = idleDialog;
-        tryCompare(dialog, "opened", true);
-        compare(dialog.standardButton(T.Dialog.Apply).text, "Turn on");
-        keyClick(Qt.Key_Escape); tryCompare(dialog, "visible", false);
+        verify(named(lock, "idleNotice").visible);
+        // Native installed-unit tests launch the flow against an owned no-lock
+        // unit. This portable probe exercises only the real Main drawer.
+        const main = createTemporaryObject(mainWindow, test, {visible: true, page: SettingsController.LockPage});
+        verify(main);
+        tryVerify(() => main.active);
+        const drawer = named(main, "idleDialog");
+        drawer.open();
+        tryCompare(drawer, "opened", true);
+        compare(named(drawer, "idle-turn-on").text, "Turn on");
+        keyClick(Qt.Key_Escape); tryCompare(drawer, "visible", false);
+        main.hide();
         saved("idle.timeoutSeconds", 360);
     }
     function test_ignoreLeadingSpacesSwitch() {
-        currentPage = "lock"; scroll(lock, 0.5);
-        const row = findChild(lock, "ignoreLeadingSpaces");
-        const toggle = findChild(row, "preferenceSwitch");
-        compare(row.label, "Ignore leading spaces");
-        compare(toggle.checked, false);
-        mouseClick(toggle); saved("ignoreLeadingSpaces", true);
-        tryCompare(toggle, "checked", true);
-        mouseClick(toggle); saved("ignoreLeadingSpaces", false);
-        tryCompare(toggle, "checked", false);
+        page = SettingsController.LockPage;
+        edit("ignoreLeadingSpaces", false);
+        const row = named(lock, "ignoreLeadingSpaces"), control = toggle(row);
+        compare(row.title, "Ignore leading spaces");
+        compare(control.checked, false);
+        click(lock, control); saved("ignoreLeadingSpaces", true);
+        tryCompare(control, "checked", true);
+        click(lock, control); saved("ignoreLeadingSpaces", false);
+        tryCompare(control, "checked", false);
     }
-    function frame(name, popup, anchor) {
-        if (popup) inside(popup, anchor);
-        test.Window.window.update(); verify(waitForRendering(shell));
-        verify(Harness.capture(shell, name));
-        if (!popup) compare(Harness.edgeViolation(shell, 212, UI.Insets.edge), "");
+    function checkInlineDial(view, dial) {
+        const p = dial.mapToItem(view, 0, 0), inset = VF.Viewfinder.inset;
+        verify(p.x >= inset - 1 && p.x + dial.width <= view.width - inset + 1);
+        verify(p.y >= 0 && p.y + dial.height <= view.height);
+        const choice = dialChoice(dial, dial.currentIndex);
+        verify(choice.selected);
+        const marker = descendant(choice, c => c.visible && c.data.length && c.data[0].fillColor !== undefined);
+        verify(marker, "Selected dial pointer is visible");
+        const center = marker.mapToItem(choice, marker.width / 2, marker.height / 2);
+        fuzzyCompare(center.x, choice.width / 2, 1);
+    }
+    function checkDrawer(drawer) {
+        const p = drawer.contentItem.mapToItem(surface, 0, 0);
+        verify(p.x >= VF.Viewfinder.inset - 1 && p.y >= -1);
+        fuzzyCompare(p.x + drawer.width, surface.width, 1);
+        fuzzyCompare(p.y + drawer.height, surface.height, 1);
+    }
+    function frame(name, view, drawer) {
+        if (drawer) checkDrawer(drawer);
+        test.Window.window.update(); verify(waitForRendering(surface));
+        verify(Harness.capture(surface, name));
+        if (!drawer) {
+            const flick = view.contentItem;
+            compare(Harness.viewfinderEdgeViolation(surface, rail.width, VF.Viewfinder.inset, flick.atYBeginning, flick.atYEnd), "", name);
+        }
     }
     function test_visualReferenceFrames() {
-        if (!Harness.nativeRendering(shell)) return;
+        if (!Harness.nativeRendering(surface)) return;
         edit("acquisition.automatic.enabled", true); edit("acquisition.checkIntervalSeconds", 3600);
         edit("acquisition.automatic.allowedResolutions", [1080]); edit("cache.maxBytes", 10000000000); edit("cache.rotationDays", 7);
         edit("acquisition.automatic.connectionTypes.bluetooth", false);
@@ -243,39 +396,46 @@ TestCase {
         edit("acquisition.automatic.power.battery", false); edit("acquisition.automatic.power.unknown", true);
         edit("theme", "Enfield.qml"); edit("backgroundColor", "#000000"); edit("powerActions.enabled", true);
         edit("idle.timeoutSeconds", 300); edit("idle.respectInhibitors", true); edit("idle.lockOnSuspend", true); edit("idle.logindLockUnlock", true);
+        Harness.externalEdit("fallbackBackground.mode", '"solid"');
+        tryVerify(() => Harness.controls.fallbackBackground.value.mode === "solid");
+        lock.sampleTime = new Date(2026, 11, 6, 20, 30);
         for (const dark of [false, true]) {
             verify(Harness.appearance(dark));
             const suffix = "-" + (dark ? "dark" : "light");
-            currentPage = "downloads"; scroll(downloads, 0); frame("downloads" + suffix);
-            const interval = findChild(downloads, "interval");
-            mouseClick(interval); tryCompare(interval.popup, "opened", true);
-            frame("downloads-select" + suffix, interval.popup, interval); interval.popup.close();
-            scroll(downloads, 0.5); frame("downloads-middle" + suffix);
-            scroll(downloads, 1); frame("downloads-end" + suffix);
-            const swap = findChild(downloads, "cache.rotationDays");
-            mouseClick(swap); tryCompare(swap.popup, "opened", true);
-            frame("downloads-select-bottom" + suffix, swap.popup, swap); swap.popup.close();
-            mouseClick(findChild(downloads, "prepareCleanup"));
-            const cleanup = findChild(downloads, "cleanupDialog");
+            page = SettingsController.DownloadsPage; scroll(downloads, 0); frame("downloads" + suffix, downloads);
+            const interval = named(downloads, "acquisition.checkIntervalSeconds");
+            reveal(downloads, interval); checkInlineDial(downloads, interval);
+            frame("downloads-select" + suffix, downloads);
+            scroll(downloads, 0.5); frame("downloads-middle" + suffix, downloads);
+            scroll(downloads, 1); frame("downloads-end" + suffix, downloads);
+            const swap = named(downloads, "cache.rotationDays");
+            reveal(downloads, swap); checkInlineDial(downloads, swap);
+            frame("downloads-select-bottom" + suffix, downloads);
+            click(downloads, named(downloads, "viewPrepareCleanup"));
+            const cleanup = named(downloads, "viewCleanupDrawer");
             tryCompare(cleanup, "opened", true); tryVerify(() => Harness.cache.cleanup.state === "confirm");
-            frame("downloads-cleanup" + suffix, cleanup); cleanup.close(); tryVerify(() => !Harness.cache.cleanup.visible);
-            currentPage = "lock"; scroll(lock, 0);
-            const tile = findChild(lock, "theme-Enfield.qml");
-            const icon = findChild(tile, "selectedThemeIcon");
-            tryVerify(() => Harness.inkPixels(icon) > 8, 3000, "Selected theme check renders actual ink");
+            frame("downloads-cleanup" + suffix, downloads, cleanup);
+            cleanup.close(); tryCompare(cleanup, "visible", false); tryVerify(() => !Harness.cache.cleanup.visible);
+            page = SettingsController.LockPage; scroll(lock, 0);
+            const tile = named(lock, "viewTheme_Enfield.qml");
+            reveal(lock, tile);
+            const topCenter = [{x: tile.width / 2, y: 1}];
+            tryVerify(() => Qt.colorEqual(Harness.pixels(tile, topCenter)[0], VF.Viewfinder.accent), 3000,
+                "Selected theme outline paints the accent");
             for (const name of ["Macintosh", "Windows7", "MaterialYou", "Enfield", "Clockwork"]) {
-                const thumbnail = findChild(findChild(lock, "theme-" + name + ".qml"), "themeThumbnail");
-                tryCompare(thumbnail, "visible", true);
-                // Decoded source and a selection outline do not prove artwork was painted.
-                tryVerify(() => Harness.pixels(thumbnail, [{ x: 18, y: 18 }, { x: 75, y: 42 }])
-                    .some(pixel => !Qt.colorEqual(pixel, IA.Appearance.colors.content)), 3000, name);
+                const thumb = named(named(lock, "viewTheme_" + name + ".qml"), "themeLiveThumbnail");
+                tryCompare(thumb, "visible", true);
+                tryCompare(thumb, "ready", true);
+                verify(String(thumb.fixture.themeUrl).endsWith("/Themes/" + name + ".qml"));
+                tryVerify(() => Harness.inkPixels(thumb) > 8, 3000, name + " renders actual preview pixels");
             }
-            frame("lock-screen" + suffix);
-            scroll(lock, 0.5); frame("lock-screen-middle" + suffix);
-            scroll(lock, 1); frame("lock-screen-end" + suffix);
-            use(lock, findChild(lock, "backgroundColor"), 3);
-            const color = findChild(lock, "colorDialog");
-            tryCompare(color, "opened", true); frame("lock-screen-color" + suffix, color); color.close();
+            scroll(lock, 0); frame("lock-screen" + suffix, lock);
+            scroll(lock, 0.5); frame("lock-screen-middle" + suffix, lock);
+            scroll(lock, 1); frame("lock-screen-end" + suffix, lock);
+            choose(lock, named(lock, "fallbackBackground"), 2);
+            const color = named(lock, "colorDrawer");
+            tryCompare(color, "opened", true); frame("lock-screen-color" + suffix, lock, color);
+            color.close(); tryCompare(color, "visible", false);
         }
     }
 }

@@ -11,6 +11,8 @@ Module {
         Property { name: "previewDpr"; type: "int"; isReadonly: true }
         Method { name: "previewFrame"; type: "QVariantMap"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "previewTexturePixels"; type: "QSize"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
+        Method { name: "coldController"; type: "Aerial::Settings::SettingsController"; isPointer: true }
+        Signal { name: "windowCloseRequested" }
         Method { name: "makePreviewImage"; type: "QString" }
         Method { name: "publishPreviewClip"; Parameter { name: "present"; type: "bool" } }
         Method { name: "nativeRendering"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
@@ -24,6 +26,7 @@ Module {
         Method { name: "appearance"; type: "bool"; Parameter { name: "dark"; type: "bool" } }
         Method { name: "edgeViolation"; type: "QString"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "sidebarWidth"; type: "int" } Parameter { name: "edge"; type: "int" } }
         Method { name: "edgePixelFixture"; type: "QString"; Parameter { name: "scale"; type: "double" } }
+        Method { name: "viewfinderEdgeViolation"; type: "QString"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "railWidth"; type: "int" } Parameter { name: "inset"; type: "int" } Parameter { name: "top"; type: "bool" } Parameter { name: "bottom"; type: "bool" } }
         Method { name: "capture"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "name"; type: "QString" } }
         Method { name: "pixels"; type: "QVariantList"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "points"; type: "QVariantList" } }
         Method { name: "cancelTouch"; Parameter { name: "item"; type: "QObject"; isPointer: true } }

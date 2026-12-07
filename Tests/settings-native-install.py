@@ -255,19 +255,20 @@ def install(owned, output):
         run(["niri", "msg", "action", "close-window", "--id", window["id"]], env=env)
         wait(lambda: not processes(APP), "installed app natural exit")
         observations["desktopLaunch"] = {"window": window, "busOwner": bus_pid, "singleWindowAfterActivate": True}
-        # The installed app samples the installed theme previews from the service's bundle.
+        # The installed app discovers the service's theme bundle at startup,
+        # but no longer opens static bundled thumbnails.
         trace = home / "previews.strace"
         handle = (output / "traced-app.log").open("wb"); handles.append(handle)
         traced = subprocess.Popen(["sudo", "-u", user, "env", *[k + "=" + v for k, v in task_env.items()], "strace", "-f", "-qq",
                                    "-z", "-e", "trace=openat", "-o", str(trace), str(APP)], stdout=handle, stderr=handle)
         spawned.append(traced)
         window = wait(task_windows, "traced app window")[0]
-        expected = {"/usr/share/aerial-lock/Themes/previews/" + n + ".png" for n in ("Macintosh", "Windows7", "MaterialYou", "Enfield", "Clockwork")}
-        reads = lambda: set(re.findall(r'openat\([^"]*"([^"]+\.png)"', trace.read_text())) if trace.exists() else set()
-        opened = wait(lambda: (lambda s: s if expected <= s else None)(reads()), "installed preview reads")
+        catalogue = "/usr/share/aerial-lock/Themes/fonts/catalog.json"
+        wait(lambda: trace.exists() and catalogue in trace.read_text(), "installed theme catalogue read")
         run(["niri", "msg", "action", "close-window", "--id", window["id"]], env=env)
         assert traced.wait(timeout=20) == 0
-        observations["installedPreviewsRead"] = sorted(expected & opened)
+        assert "/Themes/previews/" not in trace.read_text(), "opened a retired bundled preview"
+        observations["installedThemeCatalogueRead"] = catalogue
         after = units()
         assert after["aerial.service"]["InvocationID"] == first["aerial.service"]["InvocationID"], "settings lifetime restarted the service"
         # Reinstall/upgrade: no restart, no tray/idle start, user enablement preserved.

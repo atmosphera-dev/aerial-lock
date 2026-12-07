@@ -242,8 +242,8 @@ void SettingsController::performOutcomeAction(const QString &action, const QStri
         return;
     }
     if (action == "open-configuration") {
-        QString page = "about";
-        // With a whole-file error the window only exposes Overview and About.
+        QString page = "app";
+        // Diagnostics without a dedicated settings page go to Overview's App panel.
         if (service.ready() && panel() == "settings") {
             for (const auto &value : service.snapshot().properties.value("SettingsDiagnostics").toList()) {
                 const auto diagnostic = value.toMap();
@@ -739,7 +739,7 @@ QString SettingsController::canonicalColor(const QString &text) const
     const QColor color(text);
     return color.isValid() ? color.name(color.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb) : QString();
 }
-void SettingsController::openSettingsFolder() { portalClient.openFolder(QFileInfo(service.snapshot().properties.value("Paths").toMap().value("config").toString()).absolutePath()); }
+void SettingsController::openSettingsFolder() { openAboutTarget("config"); }
 void SettingsController::openCacheFolder() { portalClient.openFolder(service.snapshot().properties.value("Paths").toMap().value("cache").toString()); }
 void SettingsController::choose(const QString &key, const QString &token)
 {

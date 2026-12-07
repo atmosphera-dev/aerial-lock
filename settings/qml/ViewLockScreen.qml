@@ -243,11 +243,10 @@ ViewPage {
                         catalogue: root.catalogue
                         backgroundColor: root.backgroundColor
                     }
-                    Image {
+                    ViewThemeStill {
                         anchors.fill: parent
                         visible: root.selectedRow?.user ?? false
                         source: visible ? (root.selectedRow?.preview ?? "") : ""
-                        fillMode: Image.PreserveAspectCrop
                     }
                 }
                 VF.SwitchCell {
@@ -316,11 +315,10 @@ ViewPage {
                                 fixture: visible && !themeTile.modelData.user ? root.preview(themeTile.modelData.name) : ({})
                                 backgroundColor: root.backgroundColor
                             }
-                            Image {
+                            ViewThemeStill {
                                 anchors.fill: parent
                                 visible: themeTile.modelData.user
                                 source: visible ? themeTile.modelData.preview : ""
-                                fillMode: Image.PreserveAspectCrop
                             }
                         }
                         VF.Readout { Layout.fillWidth: true; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; text: themeTile.text }

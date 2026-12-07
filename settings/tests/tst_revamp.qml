@@ -1,322 +1,340 @@
 import QtQuick
 import QtTest
+import AerialLock.Settings
 import AerialLock.SettingsTest
-import InterActive
-import InterActive.Components
 import InterActive.Foundation as IA
-import "../qml" as UI
+import "../qml/Controls" as VF
 
 TestCase {
     id: test
     name: "RevampOverview"
-    width: 920
-    height: 760
-    visible: true
     when: windowShown
-    readonly property string longActivityTitle: "<Above the clouds> at sunrise, from the western edge of the Grand Canyon to the forests, distant mountains, and river valleys below"
-    readonly property var pages: [
-        { key: "overview", title: "Overview", icon: Qt.resolvedUrl("../qml/icons/sky.svg") },
-        { key: "sources", title: "Sources", icon: Qt.resolvedUrl("../qml/icons/stack.svg") },
-        { key: "downloads", title: "Downloads", icon: Qt.resolvedUrl("../qml/icons/download.svg") },
-        { key: "lock", title: "Lock screen", icon: Qt.resolvedUrl("../qml/icons/lock.svg") },
-        { key: "about", title: "About", icon: Qt.resolvedUrl("../qml/icons/info.svg") }
-    ]
-    UI.Shell {
-        id: shell
-        anchors.fill: parent
-        pages: Harness.panel === "settings" ? test.pages : []
-        reconnecting: Harness.reconnecting
-        UI.Overview {
-            id: overview
-            anchors.fill: parent
-            visible: Harness.panel === "settings" && !reference.visible
-            facts: Harness.statusModel.facts
-            notices: Harness.notices.entries
-            activity: Harness.cache.activity
-            actionReason: Harness.cache.actionReason
-            onActionRequested: (actionId, sourceId) => Harness.dispatchAction(actionId, sourceId)
-        }
-        UI.Overview {
-            id: reference
-            visible: false
-            anchors.fill: parent
-            facts: ({ headline: "Downloading Grand Canyon", detail: "1.2 GB of 2.0 GB, about 3 minutes left",
-                downloading: true, progressKnown: true, progress: 0.59, primaryActionId: "stop-download", primaryActionLabel: "Stop download",
-                secondaryActionId: "pause-downloads", secondaryActionLabel: "Pause automatic downloads",
-                readyCountText: "14 videos", nextCheckText: "Today at 10:31 AM", storageFraction: 0.68, usageKnown: true,
-                storageDescription: "6.8 GB of 10 GB used, 1.2 GB of it by the current download" })
-            notices: [{ id: "idle", title: "The screen doesn't lock by itself",
-                message: "Automatic locking needs the aerial-idle service, and it isn't running.",
-                actionId: "turn-on-idle", actionLabel: "Turn on", severity: "warning" }]
-            activity: [
-                { path: "/one", title: "Downloaded 3 videos from Apple TV", clipTitles: "First\n<Second>\nThird",
-                    time: "Today at 9:31 AM, 2.4 GB", state: "Done", error: false },
-                { path: "/two", title: "Checked 4 sources for new videos", time: "Today at 8:31 AM, 3 new videos found", state: "Done", error: false },
-                { path: "/three", title: test.longActivityTitle, source: "Drone flights", time: "Yesterday at 6:02 PM",
-                    outcome: "Couldn't connect securely.", state: "Needs attention", error: true,
-                    actionId: "open-sources", actionLabel: "Open Sources" }
-            ]
-        }
-        UI.EmptyPage {
-            id: unavailable
-            anchors.fill: parent
-            visible: Harness.panel !== "settings"
-            title: "The aerial service isn't running"
-            description: Harness.diagnostic
-            actionText: "Try again"
-            onActionRequested: Harness.dispatchAction("retry-service")
-        }
-    }
-    SignalSpy { id: navigation; target: shell; signalName: "selected" }
+    readonly property var keys: ["overview", "sources", "downloads", "lock", "activity", "about"]
+    readonly property string longSource: "<Above the clouds> at sunrise, from the western edge of the Grand Canyon to the forests, distant mountains, and river valleys below"
+    readonly property string interval: "acquisition.checkIntervalSeconds"
+    property var main: null
+    readonly property Item surface: main?.contentItem ?? null
+    readonly property var rail: surface ? findChild(surface, "settingsRail") : null
+    readonly property var overview: surface ? findChild(surface, "overviewPage") : null
+    readonly property var activity: surface ? findChild(surface, "activityPage") : null
+
+    SignalSpy { id: navigation; target: test.rail; signalName: "selected" }
     SignalSpy { id: pageRequest; target: Harness; signalName: "pageRequested" }
-    Component { id: statusComponent; UI.StatusHeader { x: 237; y: 24; width: 379 } }
-    Component { id: meterComponent; UI.StorageMeter { x: 237; y: 300; width: 180 } }
-    Component { id: resourceIcon; IA.Icon { x: 260; y: 50; width: 22; height: 22; source: "qrc:/settings/qml/icons/sky.svg" } }
-    Component {
-        id: bannerComponent
-        IAStatusBanner {
-            x: 237; y: 82; width: 379
-            title: "The screen doesn't lock by itself"
-            message: "Automatic locking needs the aerial-idle service, and it isn't running."
-            iconSource: Qt.resolvedUrl("../qml/icons/alert.svg")
-            actionText: "Open About"
-        }
+
+    function initTestCase() {
+        const component = Qt.createComponent("qrc:/settings/qml/Main.qml");
+        compare(component.status, Component.Ready, component.errorString());
+        main = component.createObject(test, { controller: Harness });
+        verify(main !== null);
+        main.show();
+        main.requestActivate();
+        tryCompare(main, "active", true);
+        tryCompare(Harness, "panel", "settings");
     }
+    function init() {
+        main.page = SettingsController.OverviewPage;
+        resize(920, 760);
+        overview.contentItem.contentY = 0;
+        verify(Harness.appearance(false));
+        verify(waitForPolish(main));
+    }
+    function cleanup() {
+        mouseMove(surface, 4, 4);
+        surface.forceActiveFocus();
+        Harness.restoreOverviewFixture();
+    }
+    function cleanupTestCase() {
+        if (!main) return;
+        Harness.releaseSurface(surface);
+        main.hide();
+        main.destroy();
+        main = null;
+    }
+
+    function resize(w, h) {
+        verify(Harness.resizeSurface(surface, w, h));
+        tryCompare(surface, "width", w);
+        tryCompare(surface, "height", h);
+        const compact = w < VF.Viewfinder.compactWidth || h < 640;
+        tryCompare(rail, "compact", compact);
+        tryCompare(rail, "width", compact ? 84 : 104);
+        verify(waitForPolish(main));
+    }
+    function find(scope, objectName) {
+        const item = findChild(scope, objectName);
+        verify(item !== null, "Missing " + objectName);
+        return item;
+    }
+    function nav(key) { return find(rail, "navigation-" + key); }
+    function expose(page, item) {
+        verify(waitForPolish(main));
+        const viewport = page.contentItem;
+        const center = () => item.mapToItem(viewport, item.width / 2, item.height / 2);
+        viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
+            viewport.contentY + center().y - viewport.height / 2));
+        tryVerify(() => center().y >= 0 && center().y < viewport.height);
+    }
+    function insetsData() {
+        return [{ tag: "reference", w: 920, h: 760 }, { tag: "minimum", w: 640, h: 480 }];
+    }
+    function capture(page, name, fraction) {
+        const viewport = page.contentItem;
+        const end = Math.max(0, viewport.contentHeight - viewport.height);
+        viewport.contentY = fraction * end;
+        verify(waitForPolish(main));
+        main.update();
+        const rendered = waitForRendering(surface);
+        if (Harness.nativeRendering(surface)) verify(rendered);
+        verify(Harness.capture(surface, name));
+        compare(Harness.viewfinderEdgeViolation(surface, rail.width, VF.Viewfinder.inset,
+            fraction === 0 || end === 0, fraction === 1 || end === 0), "",
+            name + ": rail " + rail.width + ", viewport " + viewport.width + "x" + viewport.height
+                + ", scroll " + viewport.contentY + " of " + end);
+    }
+    function transferFixture(known, records = []) {
+        const properties = { UsageKnown: known, ReadyClips: 14, DeferReason: "None", ManagedBytes: 100,
+            PartialBytes: 0, ReservedBytes: 0, MaxBytes: 80 };
+        const job = { State: "downloading", Cancellable: true, TotalKnown: known, TotalBytes: 100,
+            ReceivedBytes: 50, Details: { assetTitle: "Grand Canyon", sourceName: "Drone flights" } };
+        Harness.publishOverviewFixture(properties, [job], records, true);
+    }
+    function history() {
+        const day = new Date(2026, 11, 6, 9, 31).getTime() / 1000;
+        return [
+            { id: "303", kind: "download", firstAt: day, lastAt: day, count: 1, sourceNames: ["Apple TV"],
+                clips: [{ key: "one", name: "First", bytes: 800000000 },
+                        { key: "two", name: "<Second>", bytes: 800000000 },
+                        { key: "three", name: "Third", bytes: 800000000 }] },
+            { id: "302", kind: "check", outcome: "catalogue-checked", firstAt: day - 7200, lastAt: day - 3600, count: 2,
+                sourceNames: ["Apple TV"], manifestChanged: true },
+            { id: "301", kind: "problem", outcome: "source-untrusted", firstAt: day - 55860, lastAt: day - 55860, count: 1,
+                sourceNames: [longSource], scope: ["fixture-source"], reason: "TlsError" }
+        ];
+    }
+
     function test_edgeSamplerDetectsPhysicalPixels_data() {
         return [{ tag: "1x", scale: 1 }, { tag: "1.5x", scale: 1.5 }, { tag: "2x", scale: 2 }];
     }
     function test_edgeSamplerDetectsPhysicalPixels(data) {
         verify(Harness.edgePixelFixture(data.scale).startsWith("unexpected edge pixel at 21,20:"));
     }
-    function test_bannerReservesCompleteAction_data() {
-        return [{ tag: "reference", w: 620, action: "Turn on" }, { tag: "minimum", w: 379, action: "Open About" }];
-    }
+    function test_bannerReservesCompleteAction_data() { return insetsData(); }
     function test_bannerReservesCompleteAction(data) {
-        const banner = createTemporaryObject(bannerComponent, test, { width: data.w, actionText: data.action });
-        verify(banner !== null);
-        verify(waitForPolish(test.Window.window));
-        const action = findChild(banner, "iaBannerAction");
-        verify(action.width >= action.implicitWidth, "Banner must not shrink its action text");
-        compare(findChild(action, "iaLabel").truncated, false);
-        const message = findChild(banner, "iaBannerMessage");
-        compare(message.fontPixelSize, IA.Appearance.typography.supportingSize);
-        verify(Qt.colorEqual(message.foregroundColor, IA.Appearance.colors.secondaryText));
-        if (data.w === 379) verify(message.contentHeight > message.font.pixelSize * 1.5, "Description wraps instead");
-        const icon = findChild(banner, "iaBannerIcon"), title = findChild(banner, "iaBannerTitle");
-        fuzzyCompare(icon.mapToItem(banner, 0, icon.height / 2).y, title.mapToItem(banner, 0, title.height / 2).y, 0.1);
+        Harness.publishOverviewFixture({}, [], [], false);
+        mouseClick(nav("activity"));
+        resize(data.w, data.h);
+        const notice = find(activity, "activityRestartNotice");
+        const action = find(notice, "activityRestartAction");
+        verify(waitForPolish(main));
+        verify(notice.visible && action.visible);
+        compare(notice.title, "Restart the service to see activity");
+        compare(notice.glyph, "history");
+        compare(action.text, "Restart");
+        verify(action.width >= action.implicitWidth, "Notice must not shrink its action text");
+        const icon = Harness.iconIn(notice);
+        verify(icon !== null);
+        const center = item => item.mapToItem(notice, 0, item.height / 2).y;
+        fuzzyCompare(center(icon), notice.height / 2, 0.1);
+        fuzzyCompare(center(action), notice.height / 2, 0.1);
     }
     function test_nativeIconArtwork() {
-        if (!Harness.nativeRendering(shell)) return; // Software scene graph is not visual acceptance.
-        test.Window.window.update();
-        verify(waitForRendering(shell));
-        for (const key of ["overview", "sources", "downloads", "lock", "about"]) {
-            const delegate = findChild(shell, "navigation-" + key);
-            const icon = Harness.iconIn(delegate);
-            verify(icon !== null, "Shared icon owner is observable");
-            verify(Harness.inkPixels(icon) > 8, key + " icon has rendered artwork");
-        }
-        const icon = Harness.iconIn(findChild(overview, "overviewStatus"));
-        verify(Harness.inkPixels(icon) > 8, "Status glyph is not an empty grey tile");
-        for (const key of ["overviewPrimary", "overviewSecondary"]) {
-            const icon = Harness.iconIn(findChild(overview, key));
-            verify(icon !== null && Harness.inkPixels(icon) > 8, key + " icon renders");
-        }
-        const banner = createTemporaryObject(bannerComponent, test);
-        verify(waitForPolish(test.Window.window));
-        test.Window.window.update(); verify(waitForRendering(banner));
-        verify(Harness.inkPixels(findChild(banner, "iaBannerIcon")) > 8, "Banner icon renders");
-        const resource = createTemporaryObject(resourceIcon, test);
+        if (!Harness.nativeRendering(surface)) return; // Software scene graph is not visual acceptance.
+        function assertInk(item) { verify(item !== null && Harness.inkPixels(item) > 8); }
+        const shutter = find(overview, "viewDownload");
+        expose(overview, shutter);
+        main.update(); verify(waitForRendering(surface));
+        for (const key of keys) assertInk(Harness.iconIn(nav(key)));
+        assertInk(Harness.iconIn(shutter));
+        assertInk(Harness.iconIn(find(overview, "openViewActivity")));
+        // The live shutter is itself constructed from the compiled resource.
+        const resource = Harness.iconIn(shutter) as IA.Icon;
         tryCompare(resource, "available", true);
-        test.Window.window.update();
-        verify(waitForRendering(resource));
-        verify(Harness.inkPixels(resource) > 8, "The compiled qrc path renders too");
+        verify(String(resource.source).startsWith("qrc:/settings/qml/icons/lucide/"));
+        overview.contentItem.contentY = 0;
+        main.update(); verify(waitForRendering(surface));
+        const led = find(overview, "viewfinderLed");
+        const center = led.mapToItem(surface, led.width / 2, led.height / 2);
+        verify(Qt.colorEqual(Harness.pixels(surface, [center])[0], VF.Viewfinder.ok));
+        Harness.publishOverviewFixture({}, [], [], false);
+        mouseClick(nav("activity"));
+        verify(waitForPolish(main)); main.update(); verify(waitForRendering(surface));
+        assertInk(Harness.iconIn(find(activity, "activityRestartNotice")));
     }
-    IAComboBox {
-        id: select
-        visible: false
-        x: test.width - width - UI.Insets.edge
-        y: test.height - height - UI.Insets.edge
-        width: UI.Insets.controlLane
-        popupMargins: UI.Insets.edge
-        model: Harness.controls["acquisition.checkIntervalSeconds"].choices
-        textRole: "label"
-        valueRole: "token"
-        currentIndex: Harness.controls["acquisition.checkIntervalSeconds"].selected
-        inherited: Harness.controls["acquisition.checkIntervalSeconds"].inherited
-        onActivated: Harness.choose("acquisition.checkIntervalSeconds", currentValue)
-    }
-    function resize(w, h) {
-        test.width = w; test.height = h;
-        verify(Harness.resizeSurface(shell, w, h));
-    }
-    function init() {
-        resize(920, 760);
-        overview.viewport.contentY = 0;
-        verify(Harness.appearance(false));
-        verify(waitForPolish(test.Window.window));
-    }
-    function cleanup() { select.popup.close(); select.visible = false; reference.visible = false; }
-    function cleanupTestCase() { Harness.releaseSurface(shell); }
     function test_navigationIntent() {
         navigation.clear();
-        mouseClick(findChild(shell, "navigation-sources"));
-        compare(navigation.count, 1); compare(navigation.signalArguments[0][0], "sources");
-        compare(shell.currentPage, "overview"); // only the consumer changes pages
+        mouseClick(nav("sources"));
+        compare(navigation.count, 1);
+        compare(navigation.signalArguments[0][0], SettingsController.SourcesPage);
+        compare(main.page, SettingsController.SourcesPage);
+        compare(overview.visible, false);
+        verify(find(surface, "sourcesPage").visible);
+        // The rail emits an intent; its current selection follows Main.
+        compare(rail.currentPage, main.page);
+        verify(nav("sources").current && !nav("overview").current);
     }
     function test_unknownAndKnownProjectionConsumers() {
-        const properties = { UsageKnown: false, ReadyClips: 0, DeferReason: "None" };
-        const job = { State: "downloading", Cancellable: true, TotalKnown: false, TotalBytes: 100,
-            ReceivedBytes: 50, Details: { assetTitle: "Grand Canyon", sourceName: "Drone flights" } };
-        let facts = Harness.statusProjection(properties, [job]);
-        const status = createTemporaryObject(statusComponent, test, { facts: facts });
-        const meter = createTemporaryObject(meterComponent, test, { facts: facts });
-        verify(status !== null && meter !== null);
-        verify(waitForPolish(test.Window.window));
-        const progress = findChild(status, "overviewProgress");
-        compare(progress.visible, true); compare(progress.indeterminate, true);
-        compare(findChild(status, "overviewHeadline").text, "Downloading Grand Canyon");
-        verify(findChild(status, "overviewDetail").text.startsWith("Drone flights - "));
-        verify(findChild(status, "overviewDetail").text.indexOf("unknown size") >= 0);
-        verify(findChild(status, "overviewDetail").text.indexOf("left") < 0);
-        compare(meter.visible, false);
-        compare(findChild(status, "overviewPrimary").visible, true);
-        compare(findChild(status, "overviewSecondary").visible, true);
-        job.TotalKnown = true;
-        properties.UsageKnown = true; properties.ManagedBytes = 100; properties.MaxBytes = 80;
-        facts = Harness.statusProjection(properties, [job]);
-        status.facts = facts; meter.facts = facts;
-        compare(progress.indeterminate, false); compare(progress.value, 0.5);
-        compare(meter.visible, true); compare(meter.value, 1);
-        verify(facts.storageDescription.indexOf("over limit") >= 0);
+        transferFixture(false);
+        const progress = find(overview, "viewfinderProgress");
+        const shutter = find(overview, "viewDownload");
+        const automatic = find(overview, "viewAutomatic");
+        const status = find(overview, "viewfinderStatus");
+        const readouts = find(overview, "viewfinderReadouts");
+        compare(progress.visible, false);
+        compare(status.text, "Downloading Grand Canyon");
+        compare(status.Accessible.description, "Drone flights");
+        verify(shutter.detail.includes("unknown size"));
+        verify(!shutter.detail.includes("left"));
+        compare(readouts.values[2].value, "");
+        compare(readouts.values[2].label, "usage unavailable");
+        verify(shutter.visible && automatic.visible);
+        verify(shutter.stopping);
+
+        transferFixture(true);
+        compare(progress.visible, true);
+        compare(find(progress, "viewfinderTicks").fraction, 0.5);
+        compare(find(progress, "viewfinderPercent").text, Harness.formatNumber(50) + "%");
+        compare(readouts.values[2].value, Harness.viewfinder.stored);
+        compare(readouts.values[2].label, "of " + Harness.viewfinder.limit + " used");
+        compare(Harness.viewfinder.storage.storageFraction, 1);
+        verify(readouts.Accessible.description.includes("over limit"));
     }
     function test_consumerActionsAndCli() {
-        const secondary = findChild(overview, "overviewSecondary");
+        const automatic = find(overview, "viewAutomatic");
+        const shutter = find(overview, "viewDownload");
+        expose(overview, automatic);
+        tryCompare(automatic, "checked", Harness.controls.automatic.on);
         for (let i = 0; i < 2; ++i) {
             const next = !Harness.controls.automatic.on;
-            mouseClick(secondary);
+            mouseClick(automatic);
             tryVerify(() => !Harness.controls.automatic.pending && Harness.controls.automatic.on === next);
             compare(Harness.saved("acquisition.automatic.enabled"), next);
-            compare(secondary.text, Harness.statusModel.facts.secondaryActionLabel);
+            compare(automatic.checked, next);
         }
         Harness.externalEdit("acquisition.automatic.enabled", "true");
-        tryCompare(secondary, "text", "Pause automatic downloads");
+        tryCompare(automatic, "checked", true);
         Harness.externalEdit("acquisition.automatic.enabled", "false");
-        tryCompare(secondary, "text", "Resume automatic downloads");
-        // The shared fixture retains earlier jobs. Equal timestamps do not
-        // order them, so follow the identity created by this click.
-        const previousPaths = new Set(Harness.cache.activity.map(row => row.path));
-        mouseClick(findChild(overview, "overviewPrimary"));
+        tryCompare(automatic, "checked", false);
+
+        const prior = new Map(Harness.viewfinder.recent.map(row => [row.id, row.count]));
+        expose(overview, shutter);
+        tryCompare(shutter, "enabled", true);
+        compare(shutter.text, "Download now");
+        mouseClick(shutter);
         let failedJob;
         tryVerify(() => {
-            failedJob = Harness.cache.activity.find(row => !previousPaths.has(row.path) && row.error);
+            failedJob = Harness.viewfinder.recent.find(row => row.kind === "problem" && row.reason === "NoRemoteSources"
+                && (!prior.has(row.id) || row.count > prior.get(row.id)));
             return failedJob !== undefined;
         });
-        compare(failedJob.title, "Download videos");
-        compare(failedJob.outcome, "No online sources are enabled.");
-        const activityName = "activity-" + failedJob.path;
-        tryVerify(() => findChild(overview, activityName) !== null);
-        verify(waitForPolish(test.Window.window));
-        const activity = findChild(overview, activityName);
-        const action = findChild(activity, "activityAction");
-        const viewport = overview.viewport;
-        const center = () => action.mapToItem(viewport, action.width / 2, action.height / 2);
-        // Scroll to this job, wherever it appears in Recent activity.
-        viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
-            viewport.contentY + center().y - viewport.height / 2));
-        tryVerify(() => center().y >= 0 && center().y < viewport.height);
+        compare(failedJob.title, "No online sources enabled");
+        compare(failedJob.detail, "Enable a source or correct its address or video list.");
+        const rowName = "activity-" + failedJob.id;
+        tryVerify(() => findChild(overview, rowName) !== null);
+        const action = find(find(overview, rowName), "activityAction");
+        expose(overview, action);
         pageRequest.clear();
         mouseClick(action);
-        compare(pageRequest.count, 1); compare(pageRequest.signalArguments[0][0], "sources");
-        compare(findChild(overview, "overviewReady").text, Harness.statusModel.facts.readyCountText);
-        compare(findChild(overview, "overviewNextCheck").text, Harness.statusModel.facts.nextCheckText);
-        compare(findChild(overview, "overviewStorage").value, Harness.statusModel.facts.storageFraction);
+        compare(pageRequest.count, 1);
+        compare(pageRequest.signalArguments[0][0], "sources");
+        compare(main.page, SettingsController.SourcesPage);
+
+        mouseClick(nav("overview"));
+        const values = find(overview, "viewfinderReadouts").values;
+        compare(values[0].value, Harness.viewfinder.ready);
+        compare(values[1].value, Harness.viewfinder.nextCheck);
+        compare(values[2].value, Harness.viewfinder.stored);
+        compare(values[2].label, "of " + Harness.viewfinder.limit + " used");
     }
-    function test_insets_data() {
-        return [{ tag: "reference", w: 920, h: 760 }, { tag: "minimum", w: 640, h: 480 }];
-    }
+    function test_insets_data() { return insetsData(); }
     function test_insets(data) {
         resize(data.w, data.h);
-        verify(waitForPolish(test.Window.window));
-        compare(UI.Insets.edge, 24);
-        const sidebar = findChild(shell, "sidebar");
-        const column = findChild(shell, "sidebarColumn");
-        compare(sidebar.width, 212);
-        fuzzyCompare(column.x, 24, 0.01); fuzzyCompare(column.y, 24, 0.01);
-        fuzzyCompare(sidebar.width - column.x - column.width, 24, 0.01);
-        fuzzyCompare(sidebar.height - column.y - column.height, 24, 0.01);
-        const viewport = overview.viewport, content = overview.contentColumn;
-        compare(viewport.clip, true);
-        compare(viewport.contentWidth, viewport.width);
-        fuzzyCompare(viewport.mapToItem(shell, 0, 0).y, 24, 0.01);
-        fuzzyCompare(shell.height - viewport.mapToItem(shell, 0, viewport.height).y, 24, 0.01);
-        fuzzyCompare(content.x, 24, 0.01);
-        compare(content.width, Math.min(620, viewport.width - 48));
-        const band = findChild(overview, "pageBand"), app = findChild(shell, "appBand");
-        fuzzyCompare(band.mapToItem(shell, 0, band.height / 2).y, app.mapToItem(shell, 0, app.height / 2).y, 0.01);
-        const bar = overview.scrollBar;
-        fuzzyCompare(shell.width - bar.mapToItem(shell, bar.width, 0).x, 8, 0.01);
-        verify(bar.mapToItem(shell, 0, 0).x - content.mapToItem(shell, content.width, 0).x >= 8);
-        for (const fraction of [0, 0.5, 1]) {
-            viewport.contentY = fraction * Math.max(0, viewport.contentHeight - viewport.height);
-            verify(waitForPolish(test.Window.window));
-            fuzzyCompare(viewport.mapToItem(shell, 0, 0).y, 24, 0.01);
-            fuzzyCompare(shell.height - viewport.mapToItem(shell, 0, viewport.height).y, 24, 0.01);
-            waitForRendering(shell);
-            verify(Harness.capture(shell, "insets-" + data.tag + "-" + fraction));
-            compare(Harness.edgeViolation(shell, 212, UI.Insets.edge), "");
-        }
+        const viewport = overview.contentItem;
+        const hero = find(overview, "viewfinderHero");
+        compare(VF.Viewfinder.inset, 24);
+        compare(rail.compact, data.w === 640);
+        compare(rail.width, rail.compact ? 84 : 104);
+        compare(rail.height, main.height);
+        const first = nav("overview");
+        const railX = first.mapToItem(rail, 0, 0).x;
+        fuzzyCompare(railX, 8, 0.01);
+        fuzzyCompare(rail.width - railX - first.width, 8, 0.01);
+        compare(overview.clip, true);
+        compare(viewport.contentWidth, overview.availableWidth);
+        const top = hero.mapToItem(viewport.contentItem, 0, 0);
+        fuzzyCompare(top.x, 24, 0.01);
+        fuzzyCompare(top.y, 24, 0.01);
+        fuzzyCompare(viewport.contentWidth - top.x - hero.width, 24, 0.01);
+        compare(viewport.contentHeight, overview.bodyHeight + 48);
+        fuzzyCompare(viewport.mapToItem(surface, 0, 0).x, rail.width, 0.01);
+        for (const fraction of [0, 0.5, 1]) capture(overview, "insets-" + data.tag + "-" + fraction, fraction);
     }
     function test_openSelectCliPreservesStateAndMargins() {
         resize(640, 480);
-        Harness.externalEdit("acquisition.checkIntervalSeconds", "3600");
-        tryCompare(select, "currentValue", "3600");
-        select.visible = true;
-        verify(waitForPolish(test.Window.window));
-        select.forceActiveFocus(Qt.TabFocusReason);
-        keyClick(Qt.Key_Space);
-        tryCompare(select.popup, "opened", true);
-        const content = select.popup.contentItem as ListView;
-        verify(content !== null);
-        const before = content.contentY;
-        Harness.externalEdit("acquisition.checkIntervalSeconds", "21600");
-        tryCompare(select, "currentValue", "21600");
-        compare(select.popup.opened, true);
-        compare(select.activeFocus, true);
-        fuzzyCompare(content.contentY, before, 0.01);
-        const p = content.mapToItem(test, -select.popup.leftPadding, -select.popup.topPadding);
-        verify(p.x >= 24 && p.y >= 24);
-        verify(p.x + select.popup.width <= test.width - 24);
-        verify(p.y + select.popup.height <= test.height - 24);
-        keyClick(Qt.Key_Down); keyClick(Qt.Key_Return);
-        tryVerify(() => !Harness.controls["acquisition.checkIntervalSeconds"].pending);
-        compare(String(Harness.saved("acquisition.checkIntervalSeconds")), select.currentValue);
+        mouseClick(nav("downloads"));
+        const downloads = find(surface, "downloadsPage");
+        const dial = find(downloads, interval);
+        const current = () => Harness.controls[interval].choices[dial.currentIndex]?.token;
+        Harness.externalEdit(interval, "3600");
+        tryVerify(() => current() === "3600");
+        expose(downloads, dial);
+        dial.forceActiveFocus(Qt.TabFocusReason);
+        tryCompare(dial, "activeFocus", true);
+        const before = downloads.contentItem.contentY;
+        Harness.externalEdit(interval, "21600");
+        tryVerify(() => current() === "21600");
+        verify(dial.visible);
+        compare(dial.activeFocus, true);
+        fuzzyCompare(downloads.contentItem.contentY, before, 0.01);
+        const left = dial.mapToItem(downloads, 0, 0).x;
+        verify(left >= VF.Viewfinder.inset);
+        verify(left + dial.width <= downloads.width - VF.Viewfinder.inset);
+        const top = dial.mapToItem(downloads, 0, 0).y;
+        verify(top >= 0 && top + dial.height <= downloads.height);
+        keyClick(Qt.Key_Right);
+        tryVerify(() => current() === "86400" && !Harness.controls[interval].pending);
+        compare(String(Harness.saved(interval)), current());
     }
     function test_warmOutageKeepsOverviewAndNavigation() {
-        const previousPage = shell.currentPage;
+        const previousPage = main.page;
         Harness.stopService();
         try {
             tryCompare(Harness, "reconnecting", true);
-            compare(unavailable.visible, false);
+            compare(find(surface, "servicePanel").visible, false);
             compare(overview.visible, true);
-            compare(shell.pages.length, test.pages.length);
-            compare(shell.currentPage, previousPage);
-            for (const data of [{ w: 920, h: 760, dark: false }, { w: 640, h: 480, dark: false },
-                { w: 920, h: 760, dark: true }, { w: 640, h: 480, dark: true }]) {
-                const size = data;
-                verify(Harness.appearance(data.dark));
-                resize(size.w, size.h);
-                verify(waitForPolish(test.Window.window));
-                const indicator = findChild(shell, "reconnectingLabel");
-                verify(indicator.visible);
-                const point = indicator.mapToItem(shell, 0, 0);
-                compare(point.x, UI.Insets.edge);
-                compare(point.y + indicator.height, shell.height - UI.Insets.edge);
-                const primary = findChild(overview, "overviewPrimary");
-                verify(primary.visible && !primary.enabled);
-                compare(primary.Accessible.description, "Service is reconnecting.");
-                waitForRendering(shell);
-                compare(Harness.edgeViolation(shell, 212, UI.Insets.edge), "");
-                verify(Harness.capture(shell, "warm-overview-" + (data.dark ? "dark" : "light") + "-" + size.w));
+            compare(rail.pages.length, keys.length);
+            compare(main.page, previousPage);
+            for (const dark of [false, true]) {
+                verify(Harness.appearance(dark));
+                for (const size of insetsData()) {
+                    resize(size.w, size.h);
+                    const hint = find(rail, "reconnectingIndicator");
+                    verify(hint.visible);
+                    compare(hint.Accessible.name, "Reconnecting");
+                    const label = find(hint, "reconnectingLabel");
+                    compare(label.text, "Reconnecting");
+                    verify(label.visible && !label.truncated);
+                    fuzzyCompare(label.mapToItem(rail, label.width / 2, 0).x, rail.width / 2, 1);
+                    const hintTop = hint.mapToItem(rail, 0, 0).y;
+                    const viewport = find(rail, "railNavigationViewport");
+                    for (const key of keys) {
+                        const button = nav(key);
+                        button.forceActiveFocus(Qt.TabFocusReason);
+                        const top = button.mapToItem(viewport, 0, 0).y;
+                        verify(top >= 0 && top + button.height <= viewport.height, key);
+                        verify(button.mapToItem(rail, 0, button.height).y <= hintTop, key);
+                    }
+                    surface.forceActiveFocus();
+                    viewport.contentY = 0;
+                    const hintBottom = hint.mapToItem(rail, 0, hint.height).y;
+                    const close = find(rail, "railClose");
+                    verify(hintBottom <= close.mapToItem(rail, 0, 0).y);
+                    fuzzyCompare(close.mapToItem(rail, 0, close.height).y, rail.height - 8, 1);
+                    const primary = find(overview, "viewDownload");
+                    verify(primary.visible && !primary.enabled);
+                    compare(primary.Accessible.description, "Service is reconnecting.");
+                    verify(find(overview, "viewAutomatic").enabled);
+                    capture(overview, "warm-overview-" + (dark ? "dark" : "light") + "-" + size.w, 0);
+                }
             }
         } finally {
             Harness.startService(); tryCompare(Harness, "reconnecting", false);
@@ -325,102 +343,106 @@ TestCase {
     function test_visualFrames() {
         for (const dark of [false, true]) {
             verify(Harness.appearance(dark));
-            for (const size of [{ w: 920, h: 760, name: "reference" }, { w: 640, h: 480, name: "minimum" }]) {
+            for (const size of insetsData()) {
                 resize(size.w, size.h);
-                verify(waitForPolish(test.Window.window));
-                for (const fraction of [0, 0.5, 1]) {
-                    overview.viewport.contentY = fraction * Math.max(0, overview.viewport.contentHeight - overview.viewport.height);
-                    verify(waitForPolish(test.Window.window));
-                    waitForRendering(shell);
-                    verify(Harness.capture(shell, size.name + "-" + (dark ? "dark" : "light") + "-" + fraction));
-                    compare(Harness.edgeViolation(shell, 212, UI.Insets.edge), "");
-                }
+                for (const fraction of [0, 0.5, 1])
+                    capture(overview, size.tag + "-" + (dark ? "dark" : "light") + "-" + fraction, fraction);
             }
         }
     }
     function test_visualMockEquivalentFrames() {
-        shell.forceActiveFocus();
-        mouseMove(shell, 5, 5);
-        reference.visible = true;
+        surface.forceActiveFocus();
+        mouseMove(surface, 4, 4);
+        transferFixture(true, history());
         for (const dark of [false, true]) {
             verify(Harness.appearance(dark));
-            for (const size of [{ w: 920, h: 760, name: "reference" }, { w: 640, h: 480, name: "minimum" }]) {
+            for (const size of insetsData()) {
                 resize(size.w, size.h);
-                verify(waitForPolish(test.Window.window));
                 for (const fraction of [0, 1]) {
-                    reference.viewport.contentY = fraction * Math.max(0, reference.viewport.contentHeight - reference.viewport.height);
-                    verify(waitForPolish(test.Window.window));
-                    test.Window.window.update();
-                    verify(waitForRendering(shell));
-                    verify(Harness.capture(shell, "mock-" + size.name + "-" + (dark ? "dark" : "light") + "-" + fraction));
-                    compare(Harness.edgeViolation(shell, 212, UI.Insets.edge), "");
-                    const action = findChild(reference, "iaBannerAction");
-                    verify(action.width >= action.implicitWidth);
-                    if (Harness.nativeRendering(shell) && fraction === 0) {
-                        verify(Harness.inkPixels(findChild(reference, "iaBannerIcon")) > 8);
-                        verify(Harness.inkPixels(Harness.iconIn(findChild(reference, "overviewStatus"))) > 8);
+                    capture(overview, "mock-" + size.tag + "-" + (dark ? "dark" : "light") + "-" + fraction, fraction);
+                    const open = find(overview, "openViewActivity");
+                    verify(open.width >= open.implicitWidth);
+                    if (Harness.nativeRendering(surface) && fraction === 0) {
+                        const led = find(overview, "viewfinderLed");
+                        const center = led.mapToItem(surface, led.width / 2, led.height / 2);
+                        verify(Qt.colorEqual(Harness.pixels(surface, [center])[0], VF.Viewfinder.rec));
                     }
                 }
             }
         }
     }
-
-    function test_activityTitleAccess_data() {
-        return test_insets_data();
-    }
     function test_activityPublishedClipTitles() {
-        reference.visible = true;
-        const row = findChild(reference, "activity-/one");
-        const title = findChild(row, "activityTitle");
-        const tooltip = findChild(title, "fullActivityTitle");
-        title.forceActiveFocus();
+        transferFixture(true, history());
+        const row = find(overview, "activity-303");
+        const title = find(row, "activityTitle");
+        const tooltip = find(title, "fullActivityTitle");
+        title.forceActiveFocus(Qt.TabFocusReason);
         tryCompare(tooltip, "visible", true);
         compare(title.activeFocusOnTab, true);
-        compare(tooltip.contentItem.text, "Downloaded 3 videos from Apple TV\nFirst\n<Second>\nThird");
-        compare(title.Accessible.description, "Today at 9:31 AM, 2.4 GB\nFirst\n<Second>\nThird");
-        shell.forceActiveFocus();
+        compare(tooltip.contentItem.text, "Downloaded 3 videos\nFirst\n<Second>\nThird");
+        compare(tooltip.contentItem.textFormat, Text.PlainText);
+        compare(title.Accessible.description, "Apple TV\n" + find(row, "activityTime").text + "\nFirst\n<Second>\nThird");
+        surface.forceActiveFocus();
+        const open = find(overview, "openViewActivity");
+        expose(overview, open);
+        mouseClick(open);
+        compare(main.page, SettingsController.ActivityPage);
+        const download = find(activity, "activity-303");
+        const expand = find(download, "activityExpand");
+        expose(activity, expand);
+        mouseClick(expand);
+        for (const [index, expected] of ["First", "<Second>", "Third"].entries()) {
+            const clip = find(find(download, "activityClip-" + index), "activityClipTitle");
+            compare(clip.text, expected);
+            compare(clip.textFormat, Text.PlainText);
+        }
     }
+    function test_activityTitleAccess_data() { return insetsData(); }
     function test_activityTitleAccess(data) {
-        reference.visible = true;
+        transferFixture(true, history());
         resize(data.w, data.h);
-        verify(waitForPolish(test.Window.window));
-        reference.viewport.contentY = reference.viewport.contentHeight - reference.viewport.height;
-        const row = findChild(reference, "activity-/three");
-        const titleLabel = findChild(row, "activityTitle");
-        const context = findChild(row, "activityContext");
-        const action = findChild(row, "activityAction");
-        const tooltip = findChild(titleLabel, "fullActivityTitle");
-        compare(titleLabel.text, test.longActivityTitle);
-        compare(titleLabel.Accessible.name, test.longActivityTitle);
-        compare(titleLabel.truncated, true);
-        compare(context.text, "Drone flights - Couldn't connect securely. - Yesterday at 6:02 PM");
-        compare(titleLabel.Accessible.description, context.text);
-        verify(titleLabel.mapToItem(row, titleLabel.width, 0).x < action.mapToItem(row, 0, 0).x);
+        mouseClick(nav("activity"));
+        const row = find(activity, "activity-301");
+        const title = find(row, "activityTitle");
+        const context = find(row, "activityContext");
+        const action = find(row, "activityAction");
+        const tooltip = find(title, "fullActivityTitle");
+        expose(activity, action);
+        const guidance = find(row, "activityGuidance");
+        compare(title.text, "Couldn't connect securely");
+        compare(title.Accessible.name, title.text);
+        compare(context.text, longSource);
+        compare(context.truncated, true);
+        verify(!guidance.truncated && guidance.text.startsWith("Check the source address and system clock."));
+        compare(title.Accessible.description, guidance.text + "\n" + longSource + "\n" + find(row, "activityTime").text);
+        verify(title.width > 0 && guidance.mapToItem(row, 0, guidance.height).y <= action.mapToItem(row, 0, 0).y);
         verify(action.width >= action.implicitWidth);
-        compare(reference.activityColumns(300, 140, 12), 1);
-        compare(reference.activityColumns(600, 140, 12), 2);
-        compare(reference.activityColumns(180, 0, 12), 2);
-        compare(reference.activityContext({ count: 2, time: "Today", source: "Apple" }), "Apple - 2 times, latest Today");
+        compare(action.text, "Open Sources");
+        const grouped = find(find(activity, "activity-302"), "activityContext");
+        verify(grouped.text.startsWith("2 times since "));
+        verify(grouped.text.endsWith("  Apple TV"));
+        compare(find(find(activity, "activity-302"), "activityGuidance").text, "Catalogue updated");
 
-        mouseMove(titleLabel, 15, 5);
+        mouseMove(title, Math.min(15, title.width / 2), 5);
         tryCompare(tooltip, "visible", true);
-        compare(tooltip.contentItem.text, test.longActivityTitle);
+        compare(tooltip.contentItem.text, title.text + "\n" + longSource);
+        compare(tooltip.contentItem.textFormat, Text.PlainText);
         compare(tooltip.contentItem.truncated, false);
-        verify(Harness.capture(shell, "activity-hover-" + data.w));
-        mouseMove(shell, 5, 5);
+        verify(Harness.capture(surface, "activity-hover-" + data.w));
+        mouseMove(surface, 4, 4);
         tryCompare(tooltip, "visible", false);
 
-        action.forceActiveFocus();
-        reference.viewport.contentY = 0;
+        action.forceActiveFocus(Qt.TabFocusReason);
+        activity.contentItem.contentY = 0;
         keyClick(Qt.Key_Backtab, Qt.ShiftModifier);
-        tryCompare(titleLabel, "activeFocus", true);
-        const point = titleLabel.mapToItem(reference.viewport, 0, titleLabel.height);
-        verify(point.y <= reference.viewport.height);
+        tryCompare(title, "activeFocus", true);
+        const point = title.mapToItem(activity.contentItem, 0, title.height);
+        verify(point.y >= title.height && point.y <= activity.contentItem.height);
         tryCompare(tooltip, "visible", true);
-        verify(Harness.capture(shell, "activity-focus-" + data.w));
+        verify(Harness.capture(surface, "activity-focus-" + data.w));
         keyClick(Qt.Key_Tab);
         tryCompare(action, "activeFocus", true);
         tryCompare(tooltip, "visible", false);
-        shell.forceActiveFocus();
+        surface.forceActiveFocus();
     }
 }

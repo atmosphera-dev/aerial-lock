@@ -71,7 +71,7 @@ int main(int argc, char **argv)
     };
     if (!require(QTest::qWaitFor([&] { return settings.panel() == "settings" && settings.systemd()->available() && (idle || settings.tray().value("available").toBool()); }, 15000), "native dependencies")) return 1;
     window.open({}, mode == "idle" ? SettingsController::OverviewPage
-        : idle ? SettingsController::LockPage : SettingsController::AboutPage);
+        : idle ? SettingsController::LockPage : SettingsController::OverviewPage);
     QQuickWindow *quick = nullptr;
     for (auto *candidate : app.topLevelWindows()) if ((quick = qobject_cast<QQuickWindow *>(candidate))) break;
     if (!quick || !QTest::qWaitForWindowExposed(quick)) return 1;
@@ -113,11 +113,14 @@ int main(int argc, char **argv)
     if (idle) {
         const auto idleUnit = [&] { return settings.systemd()->units().value("aerial-idle.service").toMap(); };
         if (!require(QTest::qWaitFor([&] { return settings.systemd()->idle().value("action") == "enableStart"; }, 15000), "idle initially off")) return 1;
+        if (window.page() == SettingsController::OverviewPage) {
+            auto *lock = control("navigation-lock");
+            if (!require(lock, "Lock screen navigation from Overview")) return 1;
+            click(lock);
+            if (!require(QTest::qWaitFor([&] { return window.page() == SettingsController::LockPage; }), "idle settings open from the rail")) return 1;
+        }
         if (!capture("idle-off")) return 1;
-        const auto idleAction = [&] {
-            auto *notice = control(window.page() == SettingsController::OverviewPage ? "notice-idle" : "idleNotice");
-            return notice ? find(notice, "iaBannerAction") : nullptr;
-        };
+        const auto idleAction = [&] { return control("viewIdleAction"); };
         auto *action = idleAction(); if (!require(action, "idle Turn on button")) return 1;
         QString existingBeforeEnable;
         if (mode == "idle-existing") {
@@ -160,7 +163,8 @@ int main(int argc, char **argv)
         if (!require(QTest::qWaitFor([&] { const auto id = idleUnit().value("invocation").toString(); return !id.isEmpty() && id != before; }, 15000) && !settings.systemd()->idle().value("fresh").toBool(), "restart reaches a new invocation without claiming configuration acknowledgement")) return 1;
         receipt["restarted"] = QJsonObject::fromVariantMap(idleUnit());
     } else {
-        auto *toggle = control("about-tray"); if (!toggle) return 1;
+        settings.performOutcomeAction("open-configuration", {});
+        auto *toggle = control("overview-tray"); if (!toggle) return 1;
         click(toggle);
         const bool ok = settle("About enable completes");
         if (!require(!operations.isEmpty(), "About enable must emit its completion")) return 1;
@@ -189,7 +193,7 @@ int main(int argc, char **argv)
             const auto invocation = [&] { return settings.systemd()->units().value("aerial.service").toMap().value("invocation").toString(); };
             if (!require(QTest::qWaitFor([&] { return !invocation().isEmpty(); }, 15000), "background service invocation")) return 1;
             const auto before = invocation();
-            auto *restart = control("aboutRestart"); if (!require(restart, "About background service Restart")) return 1;
+            auto *restart = control("overviewRestart"); if (!require(restart, "Overview background service Restart")) return 1;
             operations.clear(); click(restart);
             if (!require(settle("About background service Restart completes") && operations.last()[0].toString() == "aerial.service"
                 && operations.last()[1].toString() == "restart", "About restarts background service")) return 1;

@@ -10,13 +10,20 @@ Item {
     readonly property bool showingFallback: poster.status !== Image.Ready
     default property alias hud: overlay.data
     implicitHeight: 230
+    Rectangle {
+        id: roundedMask
+        anchors.fill: parent
+        radius: 12
+        layer.enabled: true
+        visible: false
+    }
     Item {
         id: footage
         anchors.fill: parent
         layer.enabled: true
         layer.effect: MultiEffect {
             maskEnabled: true
-            maskSource: Rectangle { width: root.width; height: root.height; radius: 12; layer.enabled: true; visible: false }
+            maskSource: roundedMask
         }
         HorizonArt { anchors.fill: parent; visible: root.showingFallback; clouds: root.clouds }
         Image { id: poster; anchors.fill: parent; source: root.source; fillMode: Image.PreserveAspectCrop; asynchronous: true }

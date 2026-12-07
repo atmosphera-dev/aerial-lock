@@ -42,7 +42,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool activityAvailable READ activityAvailable NOTIFY changed)
     Q_PROPERTY(bool activityMore READ activityMore NOTIFY changed)
 public:
-    enum Page { OverviewPage = 0, SourcesPage, DownloadsPage, LockPage, AboutPage };
+    enum Page { OverviewPage = 0, SourcesPage, DownloadsPage, LockPage, ActivityPage, AboutPage };
     Q_ENUM(Page)
     explicit SettingsController(Client::ServiceConnection &service, QObject *parent = nullptr);
     QVariantMap controls() const;

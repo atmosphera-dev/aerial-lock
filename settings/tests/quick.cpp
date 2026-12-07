@@ -49,6 +49,22 @@ public:
         for (int i = 0; i < rows.size(); ++i) { auto entry = rows[i].toMap(); entry["canMoveUp"] = i > 0; entry["canMoveDown"] = i + 1 < rows.size(); rows[i] = entry; }
         referenceRows.synchronize(rows);
     }
+    Q_INVOKABLE bool requestWindowClose()
+    {
+        emit windowCloseRequested();
+        return SettingsController::requestWindowClose();
+    }
+    Q_INVOKABLE SettingsController *coldController()
+    {
+        // A real controller before ServiceConnection::start(), with neither
+        // a snapshot nor a cold-outage result. No timer race for "connecting".
+        auto *service = new Aerial::Client::ServiceConnection(QDBusConnection::sessionBus(),
+            fixture.paths, fixture.paths.bundle, this);
+        return new SettingsController(*service, service);
+    }
+signals:
+    void windowCloseRequested();
+public:
     Q_INVOKABLE QObject *iconIn(QObject *object)
     {
         const auto *item = qobject_cast<QQuickItem *>(object);
@@ -178,11 +194,15 @@ public:
         if (QGuiApplication::platformName().startsWith("wayland") && !qEnvironmentVariableIsEmpty("NIRI_SOCKET")) {
             QProcess inventory; inventory.start("niri", {"msg", "-j", "windows"});
             if (!inventory.waitForFinished(5000) || inventory.exitCode()) return false;
-            QStringList matches;
+            QStringList matches, titleMatches;
             for (const auto &entry : QJsonDocument::fromJson(inventory.readAllStandardOutput()).array()) {
                 const auto candidate = entry.toObject();
-                if (candidate.value("pid").toInteger() == QCoreApplication::applicationPid()) matches << QString::number(candidate.value("id").toInteger());
+                if (candidate.value("pid").toInteger() != QCoreApplication::applicationPid()) continue;
+                const auto id = QString::number(candidate.value("id").toInteger());
+                matches << id;
+                if (candidate.value("title").toString() == window->title()) titleMatches << id;
             }
+            if (matches.size() != 1 && titleMatches.size() == 1) matches = titleMatches;
             if (matches.size() != 1) return false;
             for (const auto *action : {"move-window-to-floating", "focus-window"}) {
                 QProcess command; command.start("niri", {"msg", "action", action, "--id", matches.first()});
@@ -253,7 +273,17 @@ public:
         image.setPixelColor(21, 20, Qt::black);
         return checkEdgePixels(image, {{0, 0}, size}, size, 60, 24);
     }
-    static QString checkEdgePixels(const QImage &image, const QRectF &surface, const QSize &logicalWindow, int sidebarWidth, int edge)
+    Q_INVOKABLE QString viewfinderEdgeViolation(QObject *object, int railWidth, int inset, bool top, bool bottom)
+    {
+        auto *item = qobject_cast<QQuickItem *>(object);
+        if (!item || !item->window()) return "no exposed item";
+        const auto image = item->window()->grabWindow();
+        if (image.isNull()) return "no frame";
+        return checkEdgePixels(image, {item->mapToScene({0, 0}), item->size()}, item->window()->size(),
+                               railWidth, inset, true, top, bottom);
+    }
+    static QString checkEdgePixels(const QImage &image, const QRectF &surface, const QSize &logicalWindow, int sidebarWidth, int edge,
+                                   bool viewfinder = false, bool top = true, bool bottom = true)
     {
         if (logicalWindow.isEmpty() || surface.isEmpty()) return "empty test surface";
         const auto scaleX = qreal(image.width()) / logicalWindow.width(), scaleY = qreal(image.height()) / logicalWindow.height();
@@ -266,12 +296,14 @@ public:
         for (int py = physical.top(); py <= physical.bottom(); ++py) for (int px = physical.left(); px <= physical.right(); ++px) {
             const auto x = (px + .5) / scaleX - surface.x(), y = (py + .5) / scaleY - surface.y();
             if (x < 0 || y < 0 || x >= surface.width() || y >= surface.height()) continue;
-            const bool verticalEdge = y < edge || y >= surface.height() - edge;
+            const bool verticalEdge = (top && y < edge) || (bottom && y >= surface.height() - edge);
             const bool sidebar = x < sidebarWidth;
-            const bool sidebarEdge = sidebar && (verticalEdge || x < edge || x >= sidebarWidth - edge);
-            const bool pageEdge = x >= sidebarWidth + 1 && (verticalEdge || x < sidebarWidth + 1 + edge
+            const auto railInset = viewfinder ? 8 : edge;
+            const bool sidebarEdge = sidebar && (y < railInset || y >= surface.height() - railInset || x < railInset || x >= sidebarWidth - railInset);
+            const auto pageStart = sidebarWidth + (viewfinder ? 0 : 1);
+            const bool pageEdge = x >= pageStart && (verticalEdge || x < pageStart + edge
                 || x >= surface.width() - edge);
-            const bool barLane = !verticalEdge && x >= surface.width() - 16 && x < surface.width() - 8;
+            const bool barLane = (viewfinder || !verticalEdge) && x >= surface.width() - 16 && x < (viewfinder ? surface.width() : surface.width() - 8);
             if (!(sidebarEdge || (pageEdge && !barLane))) continue;
             const auto color = image.pixelColor(px, py), background = sidebar ? canvas : content;
             const auto delta = distance(color, background);

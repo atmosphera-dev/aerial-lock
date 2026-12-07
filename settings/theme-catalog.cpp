@@ -47,10 +47,15 @@ void ThemeCatalog::sample()
     watches << ancestor;
     for (const auto &name : order) {
         if (!files.contains(name)) continue;
-        const auto root = files.value(name); const auto preview = root + "/previews/" + QFileInfo(name).completeBaseName() + ".png";
+        const auto root = files.value(name);
         QString title = QFileInfo(name).completeBaseName();
         if (name == "Windows7.qml") title = "Windows 7";
         if (name == "MaterialYou.qml") title = "Material You";
+        if (root != user) {
+            next << QVariantMap{{"name", name}, {"title", title}, {"preview", QString()}, {"user", false}};
+            continue;
+        }
+        const auto preview = user + "/previews/" + QFileInfo(name).completeBaseName() + ".png";
         // Opening a FIFO must not block; validate the opened inode, not a
         // pathname check that can race replacement. All rows remain selectable.
         QFile file;
@@ -75,8 +80,8 @@ void ThemeCatalog::sample()
         if (bounded) nextValidated[hash] = valid;
         const auto url = valid ? prefix + QString::fromLatin1(bytes.toBase64()) : QString();
         remaining -= url.size() * 2;
-        next << QVariantMap{{"name", name}, {"title", title}, {"preview", url}, {"user", root == user}};
-        if (QFileInfo::exists(root + "/previews")) watches << root + "/previews";
+        next << QVariantMap{{"name", name}, {"title", title}, {"preview", url}, {"user", true}};
+        if (QFileInfo::exists(user + "/previews")) watches << user + "/previews";
         if (QFileInfo::exists(preview)) watches << preview;
     }
     watches.removeDuplicates();

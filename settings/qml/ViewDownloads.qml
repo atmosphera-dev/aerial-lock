@@ -14,10 +14,11 @@ ViewPage {
     readonly property CacheController cache: controller.cache
     readonly property var cleanup: cache.cleanup
 
-    function labels(key: string): var { return (controls[key]?.choices ?? []).map(choice => choice.label) }
-    function select(key: string, index: int): void {
-        const token = controls[key]?.choices[index]?.token
-        if (token !== undefined) controller.choose(key, token)
+    function options(key: string, names: var, customLabel: string): var {
+        const choices = controls[key]?.choices ?? []
+        const hasCustom = controls[key]?.custom ?? false
+        return choices.map((choice, index) => ({token: choice.token,
+            label: hasCustom && index === 0 ? customLabel : (names?.[index - (hasCustom ? 1 : 0)] ?? choice.label)}))
     }
 
     component Section: VF.Panel {
@@ -38,16 +39,22 @@ ViewPage {
         id: option
         required property string setting
         required property string title
-        property var names: root.labels(setting)
+        property var names
+        property bool showCustomInDial: true
+        readonly property var descriptor: root.controls[setting] ?? ({})
+        readonly property var projected: root.options(setting, names, descriptor.choices?.[0]?.label ?? "")
+        readonly property int offset: !showCustomInDial && descriptor.custom ? 1 : 0
+        readonly property var offered: projected.slice(offset)
         spacing: 3
         VF.Txt { Layout.fillWidth: true; text: option.title; weight: Font.DemiBold }
         VF.Dial {
             objectName: option.setting
             Layout.fillWidth: true
-            choices: option.names
-            currentIndex: root.controls[option.setting]?.selected ?? -1
-            onSelected: index => root.select(option.setting, index)
+            choices: option.offered.map(choice => choice.label)
+            currentIndex: (option.descriptor.selected ?? -1) - option.offset
+            onSelected: index => root.controller.choose(option.setting, option.offered[index].token)
         }
+        VF.Txt { objectName: option.setting + "Custom"; Layout.fillWidth: true; visible: option.offset > 0; text: option.projected[0]?.label ?? ""; color: VF.Viewfinder.ink2 }
         VF.Txt { Layout.fillWidth: true; visible: text.length > 0; text: root.controls[option.setting]?.error ?? ""; color: VF.Viewfinder.rec }
     }
 
@@ -63,6 +70,7 @@ ViewPage {
             VF.SwitchCell {
                 required property var modelData
                 readonly property string key: policy.prefix + modelData[0]
+                objectName: key
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 title: modelData[1]
@@ -86,6 +94,7 @@ ViewPage {
         Layout.fillWidth: true
         title: "When to download"
         VF.SwitchCell {
+            objectName: "automatic"
             Layout.fillWidth: true; title: "Automatic downloads"; glyph: "download"; checked: root.controls.automatic?.on ?? false
             onToggled: checked => root.controller.edit("automatic", checked)
         }
@@ -108,24 +117,26 @@ ViewPage {
             cells: [["ac", "AC power", "plug"], ["battery", "Battery", "battery-medium"], ["unknown", "Unknown", "circle-alert"]]
         }
         VF.Txt { Layout.fillWidth: true; text: root.controller.downloadObservation; color: VF.Viewfinder.ink2; font.pixelSize: 13 }
-        OptionDial { Layout.fillWidth: true; title: "Check for new videos"; setting: "acquisition.checkIntervalSeconds" }
+        OptionDial { Layout.fillWidth: true; title: "Check for new videos"; setting: "acquisition.checkIntervalSeconds"; names: ["1 h", "6 h", "24 h"] }
     }
     Section {
         Layout.fillWidth: true
         title: "Speed and quality"
         VF.Txt { text: "Download speed limit"; weight: Font.DemiBold }
         VF.Ruler {
+            readonly property var descriptor: root.controls["acquisition.downloadSpeedLimit"] ?? ({})
             objectName: "viewSpeedLimit"
             Layout.fillWidth: true
-            stops: root.labels("acquisition.downloadSpeedLimit")
-            value: Math.max(0, root.controls["acquisition.downloadSpeedLimit"]?.selected ?? 0)
-            onMoved: root.select("acquisition.downloadSpeedLimit", Math.round(value))
+            stops: (descriptor.choices ?? []).map(choice => choice.label)
+            value: Math.max(0, descriptor.selected ?? 0)
+            onMoved: root.controller.choose("acquisition.downloadSpeedLimit", descriptor.choices[Math.round(value)].token)
         }
         OptionDial {
             Layout.fillWidth: true
             title: "Quality"
             setting: "acquisition.automatic.allowedResolutions"
             names: ["1080p", "1080p and 4K"]
+            showCustomInDial: false
         }
     }
     Section {

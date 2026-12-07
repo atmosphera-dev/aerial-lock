@@ -1,5 +1,6 @@
 #include "fixture.h"
 #include "window-controller.h"
+#include "viewfinder-fonts.h"
 #include <QApplication>
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
@@ -115,6 +116,7 @@ int main(int argc, char **argv)
     registerTypes();
     Test::Fixture fixture;
     if (!fixture.start()) return 1;
+    registerViewfinderFonts(fixture.paths.bundle);
     if (pages) {
         const QJsonArray sources{
             QJsonObject{{"id", "apple"}, {"type", "apple"}, {"name", "Apple TV"}, {"source", "http://127.0.0.1:9/apple.tar"}},
@@ -159,14 +161,14 @@ int main(int argc, char **argv)
         const auto panel = fixture.controller->panel();
         const bool sourceOpen = fixture.controller->sources()->sheetOpen();
         const bool cleanupOpen = fixture.controller->cache()->cleanup().value("visible").toBool();
-        const QStringList pages{"overviewPage", "sourcesPage", "downloadsPage", "lockPage", "aboutPage"};
+        const QStringList pages{"overviewPage", "sourcesPage", "downloadsPage", "lockPage", "activityPage", "aboutPage"};
         const auto expected = [&] {
             if (appearance->scheme() != scheme) return false;
             const auto name = (panel == "settings" || page == SettingsController::AboutPage) ? pages.value(page) : QString("servicePanel");
             auto *item = quick->findChild<QQuickItem *>(name);
             if (name.isEmpty() || !item || !item->isVisible() || item->width() <= 0 || item->height() <= 0
                 || fixture.controller->panel() != panel || quick->property("page").toInt() != page) return false;
-            for (const auto &sheet : {qMakePair(QString("sourceSheet"), sourceOpen), qMakePair(QString("cleanupDialog"), cleanupOpen)}) {
+            for (const auto &sheet : {qMakePair(QString("viewSourceDrawer"), sourceOpen), qMakePair(QString("viewCleanupDrawer"), cleanupOpen)}) {
                 auto *popup = quick->findChild<QObject *>(sheet.first);
                 if (!popup || popup->property("visible").toBool() != sheet.second || popup->property("opened").toBool() != sheet.second) return false;
             }
@@ -187,7 +189,7 @@ int main(int argc, char **argv)
     };
     if (!ready(window.page())) return 1;
     if (pages) {
-        const QStringList names{"overview", "sources", "downloads", "lock-screen", "about"};
+        const QStringList names{"overview", "sources", "downloads", "lock-screen", "activity", "about"};
         const auto resize = [&](int width, int height) {
             for (const auto &[axis, value] : {std::pair{"width", width}, std::pair{"height", height}}) {
                 QProcess command;
@@ -240,15 +242,15 @@ int main(int argc, char **argv)
             if (!resize(minimum ? 640 : 920, minimum ? 480 : 760)) return false;
             const auto prefix = state + (minimum ? QStringLiteral("min-") : QString());
             for (const auto target : {SettingsController::OverviewPage, SettingsController::SourcesPage,
-                     SettingsController::DownloadsPage, SettingsController::LockPage, SettingsController::AboutPage}) {
+                     SettingsController::DownloadsPage, SettingsController::LockPage, SettingsController::ActivityPage, SettingsController::AboutPage}) {
                 page(target);
                 const auto name = prefix + names[target];
                 if (!shot(name)) return false;
                 if (warmPages) continue;
-                QQuickItem *viewport = nullptr;
-                for (auto *candidate : quick->findChildren<QQuickItem *>("pageViewport"))
-                    if (candidate->isVisible()) { viewport = candidate; break; }
-                if (!viewport) return false;
+                const QStringList objects{"overviewPage", "sourcesPage", "downloadsPage", "lockPage", "activityPage", "aboutPage"};
+                auto *pageItem = quick->findChild<QQuickItem *>(objects.value(target));
+                auto *viewport = pageItem ? pageItem->property("contentItem").value<QQuickItem *>() : nullptr;
+                if (!viewport || !viewport->isVisible() || !viewport->inherits("QQuickFlickable")) return false;
                 const auto range = viewport->property("contentHeight").toDouble() - viewport->height();
                 if (range > 0 && (target == SettingsController::DownloadsPage || target == SettingsController::LockPage)) {
                     if (!minimum || target == SettingsController::DownloadsPage) {

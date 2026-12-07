@@ -91,6 +91,10 @@ private slots:
                  CacheController::bytes(actual.value("ManagedBytes").toULongLong()) + " of " + CacheController::bytes(actual.value("MaxBytes").toULongLong()) + " used");
         QCOMPARE(f.controller->cache()->facts().value("legend").toList().size(), 4);
         QVERIFY(f.controller->cache()->facts().value("legend").toList()[0].toMap().value("label").toString().startsWith("Stored data "));
+        const auto viewfinderStorage = f.controller->viewfinder().value("storage").toMap();
+        const auto controllerFacts = f.controller->cache()->facts();
+        for (const auto &key : {"usage", "usageKnown", "storageFraction", "storageDescription", "free", "segments", "legend"})
+            QCOMPARE(viewfinderStorage.value(key), controllerFacts.value(key));
     }
     void settingsRoundTrips()
     {
@@ -525,11 +529,13 @@ private slots:
         Fixture f; QVERIFY(f.start()); auto *catalog = f.controller->themes();
         QTRY_COMPARE(catalog->rows().size(), 5);
         QCOMPARE(catalog->rows().first().toMap().value("name").toString(), QString("Macintosh.qml"));
-        QVERIFY(!catalog->rows().first().toMap().value("preview").toString().isEmpty());
+        QCOMPARE(catalog->rows().first().toMap().value("preview").toString(), QString());
+        QVERIFY(!f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
         const auto dir = QFileInfo(f.paths.config).absolutePath() + "/themes"; QVERIFY(QDir().mkpath(dir));
         QFile malicious(dir + "/Macintosh.qml"); QVERIFY(malicious.open(QIODevice::WriteOnly)); malicious.write("not QML - never evaluate me"); malicious.close();
         QTRY_VERIFY(catalog->rows().first().toMap().value("user").toBool());
         QCOMPARE(catalog->rows().first().toMap().value("preview").toString(), QString());
+        QVERIFY(f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
         QVERIFY(QDir().mkpath(dir + "/previews"));
         QImage image(16, 10, QImage::Format_RGB32); image.fill(Qt::blue); QVERIFY(image.save(dir + "/previews/Macintosh.png"));
         QTRY_VERIFY(!catalog->rows().first().toMap().value("preview").toString().isEmpty());

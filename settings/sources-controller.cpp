@@ -135,7 +135,7 @@ QVariantList SourcesController::computeRows() const
         const auto type = row.value("type").toString();
         const bool remote = type == "apple" || type == "community";
         const auto error = row.value("errorCode").toString();
-        QString description = type == "apple" ? "Apple aerials" : type == "community" ? "Community pack" : type == "folder" ? "Folder" : "Video file";
+        QString description = type == "apple" ? "Apple TV" : type == "community" ? "Community pack" : type == "folder" ? "Folder" : "Video file";
         if (remote) {
             description += ", " + row.value("readyClips").toString() + " downloaded";
             if (row.value("activeDownloads").toUInt()) description += ", " + row.value("activeDownloads").toString() + " downloading";

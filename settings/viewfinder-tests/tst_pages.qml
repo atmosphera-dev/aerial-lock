@@ -1,8 +1,11 @@
 import QtQuick
+import QtQuick.Controls as C
 import QtTest
 import QtQuick.Window
+import AerialLock.Settings
 import AerialLock.SettingsTest
 import "../qml" as UI
+import "../qml/Controls" as VF
 
 Item {
     id: root
@@ -92,6 +95,175 @@ Item {
             const poster = findChild(clip, "activityPoster")
             verify(poster.visible && poster.showingFallback)
             verify(!findChild(clip, "activityGlyphPlate").visible)
+        }
+    }
+
+    Component {
+        id: tooltipFixture
+        VF.Button {
+            text: "Tooltip test control"
+            C.ToolTip.text: text
+            C.ToolTip.visible: activeFocus
+        }
+    }
+    Component {
+        id: editorFixture
+        C.TextField { x: 200; y: 100; text: "Focused field" }
+    }
+    Component {
+        id: menuFixture
+        C.Menu { popupType: C.Popup.Item; C.MenuItem { text: "Menu action" } }
+    }
+    Component {
+        id: comboFixture
+        C.ComboBox { x: 200; y: 100; model: ["First", "Second"] }
+    }
+
+    TestCase {
+        id: closeTest
+        name: "ViewfinderWindowClose"
+        when: windowShown
+        property var main: null
+        SignalSpy { id: requests; target: Harness; signalName: "windowCloseRequested" }
+        SignalSpy { id: accepted; target: closeTest.main; signalName: "closeAccepted" }
+        SignalSpy { id: discardRequests; target: Harness; signalName: "discardConfirmationRequested" }
+
+        function openWindow(controller) {
+            const component = Qt.createComponent("qrc:/settings/qml/Main.qml")
+            compare(component.status, Component.Ready, component.errorString())
+            main = component.createObject(closeTest, {controller: controller})
+            verify(main !== null)
+            main.show()
+            main.requestActivate()
+            tryCompare(main, "active", true)
+            verify(waitForPolish(main))
+        }
+
+        function cleanup() {
+            if (main) {
+                main.hide()
+                main.destroy()
+                main = null
+            }
+            if (Harness.sources.sheetOpen) Harness.sources.dismiss()
+            Harness.restoreOverviewFixture()
+            requests.clear()
+            accepted.clear()
+            discardRequests.clear()
+            root.Window.window.requestActivate()
+        }
+
+        function test_close_route_data() {
+            return [{tag: "rail-click"}, {tag: "ctrl-w"}, {tag: "escape"}, {tag: "escape-in-field"}, {tag: "escape-with-tooltip"}]
+        }
+
+        function test_close_route(row) {
+            tryCompare(Harness, "panel", "settings")
+            openWindow(Harness)
+            const close = findChild(main.contentItem, "railClose")
+            if (row.tag === "escape-in-field") {
+                const editor = createTemporaryObject(editorFixture, main.contentItem)
+                verify(editor !== null)
+                editor.forceActiveFocus(Qt.TabFocusReason)
+                tryCompare(editor, "activeFocus", true)
+            }
+            if (row.tag === "escape-with-tooltip") {
+                const tooltipTarget = createTemporaryObject(tooltipFixture, main.contentItem)
+                verify(tooltipTarget !== null)
+                tooltipTarget.forceActiveFocus(Qt.TabFocusReason)
+                tryCompare(tooltipTarget, "activeFocus", true)
+                tryCompare(C.ToolTip.toolTip, "opened", true)
+            }
+            if (row.tag === "rail-click") mouseClick(close)
+            else if (row.tag === "ctrl-w") keyClick(Qt.Key_W, Qt.ControlModifier)
+            else keyClick(Qt.Key_Escape)
+            tryCompare(main, "visible", false)
+            compare(requests.count, 1)
+            compare(accepted.count, 1)
+            compare(discardRequests.count, 0)
+        }
+
+        function test_escape_closes_window_predicate() {
+            openWindow(Harness)
+            verify(main.escapeClosesWindow([]))
+            const idle = findChild(main, "idleDialog")
+            const discard = findChild(main, "discardDialog")
+            verify(!main.escapeClosesWindow([idle]))
+            verify(!main.escapeClosesWindow([idle, discard]))
+        }
+
+        function test_escape_closes_only_top_drawer() {
+            tryCompare(Harness, "panel", "settings")
+            openWindow(Harness)
+            main.page = SettingsController.SourcesPage
+            const page = findChild(main.contentItem, "sourcesPage")
+            const add = findChild(page, "viewAddSource")
+            const source = findChild(page, "viewSourceDrawer")
+            const discard = findChild(main, "discardDialog")
+            verify(waitForPolish(main))
+            mouseClick(add)
+            tryCompare(source, "opened", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(source, "visible", false)
+            compare(requests.count, 0)
+            verify(main.visible)
+
+            mouseClick(add)
+            tryCompare(source, "opened", true)
+            keyClick(Qt.Key_W, Qt.ControlModifier)
+            tryCompare(discard, "opened", true)
+            compare(requests.count, 1)
+            compare(discardRequests.count, 1)
+            keyClick(Qt.Key_Escape)
+            tryCompare(discard, "visible", false)
+            verify(source.opened && main.visible)
+            compare(requests.count, 1)
+            compare(accepted.count, 0)
+            keyClick(Qt.Key_Escape)
+            tryCompare(source, "visible", false)
+            compare(requests.count, 1)
+            keyClick(Qt.Key_Escape)
+            tryCompare(main, "visible", false)
+            compare(requests.count, 2)
+            compare(accepted.count, 1)
+        }
+
+        function test_escape_waits_for_menu_combo_and_idle() {
+            openWindow(Harness)
+            const idle = findChild(main, "idleDialog")
+            const menu = createTemporaryObject(menuFixture, main.contentItem)
+            const combo = createTemporaryObject(comboFixture, main.contentItem)
+            verify(idle && menu && combo)
+            menu.parent = main.contentItem
+            combo.popup.popupType = C.Popup.Item
+            for (const popup of [menu, combo.popup, idle]) {
+                if (popup === combo.popup) combo.forceActiveFocus(Qt.TabFocusReason)
+                popup.open()
+                tryCompare(popup, "opened", true)
+                keyClick(Qt.Key_Escape)
+                tryCompare(popup, "visible", false)
+                compare(requests.count, 0)
+                verify(main.visible)
+            }
+            keyClick(Qt.Key_Escape)
+            tryCompare(main, "visible", false)
+            compare(requests.count, 1)
+        }
+
+        function test_present_on_every_panel() {
+            const cold = Harness.coldController()
+            compare(cold.panel, "connecting")
+            openWindow(cold)
+            const close = findChild(main.contentItem, "railClose")
+            verify(main.connecting && close.visible && close.enabled)
+            main.controller = Harness
+            tryCompare(main, "connected", true)
+            verify(close.visible && close.enabled)
+            Harness.publishOverviewFixture({SettingsDiagnostics: [{severity: "error", code: "fixture"}]}, [], [], true)
+            tryCompare(main, "configurationBlocked", true)
+            verify(close.visible && close.enabled)
+            main.page = SettingsController.AboutPage
+            verify(findChild(main.contentItem, "aboutPage").visible && close.visible && close.enabled)
         }
     }
 }

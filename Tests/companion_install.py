@@ -145,7 +145,8 @@ def check_settings_layout(stage, prefix, bindir, interactive_root=None):
         assert icon.is_file() and icon.stat().st_mode & 0o777 == 0o644 and icon.read_bytes().startswith(b"<svg"), icon
     owned_icons = sorted(str(p.relative_to(icons.parent)) for p in (share / "icons/hicolor").glob("*/*/org.aeriallock.*"))
     assert owned_icons == ["scalable/apps/org.aeriallock.AerialSettings.svg", "scalable/status/org.aeriallock.AerialSettings-symbolic.svg"], owned_icons
-    previews = share / "aerial-lock/Themes/previews"
-    assert sorted(p.name for p in previews.iterdir()) == sorted(name + ".png" for name in THEMES), previews
-    for preview in previews.iterdir():
-        assert preview.stat().st_mode & 0o777 == 0o644 and preview.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), preview
+    themes = share / "aerial-lock/Themes"
+    assert not (themes / "previews").exists(), themes
+    for source in ("preview/Scene.qml", *(name + ".qml" for name in THEMES)):
+        qml = themes / source
+        assert qml.is_file() and qml.stat().st_mode & 0o777 == 0o644, qml

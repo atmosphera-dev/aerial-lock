@@ -82,6 +82,7 @@ ColumnLayout {
                     padding: 10
                     background: VF.Panel { color: VF.Viewfinder.raised }
                     contentItem: Text {
+                        Accessible.role: Accessible.ToolTip
                         text: tooltip.text
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap

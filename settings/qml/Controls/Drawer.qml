@@ -17,6 +17,10 @@ C.Drawer {
     dragMargin: 0
     closePolicy: dismissible ? C.Popup.CloseOnEscape : C.Popup.NoAutoClose
     padding: 0
+    leftInset: 0
+    rightInset: 0
+    topInset: 0
+    bottomInset: 0
     enter: Transition { NumberAnimation { property: "position"; duration: Viewfinder.reducedMotion ? 0 : 150; easing.type: Easing.OutCubic } }
     exit: Transition { NumberAnimation { property: "position"; duration: Viewfinder.reducedMotion ? 0 : 120; easing.type: Easing.InCubic } }
     background: Rectangle { color: Viewfinder.panel; border.width: 1; border.color: Viewfinder.line }
@@ -26,6 +30,7 @@ C.Drawer {
         Accessible.name: root.title
         spacing: 0
         Rectangle {
+            objectName: "drawerHeader"
             Layout.fillWidth: true
             Layout.preferredHeight: 66
             color: Viewfinder.raised
@@ -33,7 +38,7 @@ C.Drawer {
                 anchors.fill: parent
                 anchors.leftMargin: Viewfinder.inset
                 anchors.rightMargin: 12
-                Readout { Layout.fillWidth: true; text: root.title; font.pixelSize: 28 }
+                Readout { objectName: "drawerTitle"; Layout.fillWidth: true; text: root.title; font.pixelSize: 28 }
                 Button { kind: "quiet"; glyph: "x"; small: true; enabled: root.dismissible; Accessible.name: "Close"; onClicked: root.close() }
             }
         }

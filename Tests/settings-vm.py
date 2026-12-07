@@ -136,8 +136,8 @@ def native(args):
 
     def open_downloads(window):
         wid = str(window["id"])
-        for action in ("move-window-to-floating", "center-window"):
-            run(["niri", "msg", "action", action, "--id", wid], env=env, capture_output=True)
+        for action in (("move-window-to-floating",), ("set-window-height", "760"), ("center-window",)):
+            run(["niri", "msg", "action", action[0], "--id", wid, *action[1:]], env=env, capture_output=True)
         time.sleep(.4)  # Allow compositor animation to settle before pointer input.
         window = next(w for w in windows() if str(w["id"]) == wid)
         def ipc(topic):
@@ -146,8 +146,8 @@ def native(args):
         logical = ipc("outputs")[output_name]["logical"]
         tx, ty = window["layout"]["tile_pos_in_workspace_view"]
         wx, wy = window["layout"]["window_offset_in_tile"]
-        # Click inside the Downloads sidebar row at the reference appearance.
-        x, y = round(tx + wx + 90), round(ty + wy + 151)
+        # Click the third Viewfinder orbit at the reference window size.
+        x, y = round(tx + wx + 52), round(ty + wy + 308)
         probe = owned.check_binary(owned.paths["build"] / "virtual-pointer-probe")
         reply = run([str(probe), output_name], env=env, capture_output=True, text=True,
                     input=f"move {x} {y} {logical['width']} {logical['height']}\nclick left\n")
