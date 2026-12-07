@@ -1,6 +1,11 @@
 #include "tray-types.h"
 #include <QDBusMetaType>
 namespace Aerial::Settings {
+bool operator==(const TrayImage &a, const TrayImage &b)
+{ return a.width == b.width && a.height == b.height && a.bytes == b.bytes; }
+bool operator==(const TrayIcon &a, const TrayIcon &b)
+{ return a.name == b.name && a.pixmaps == b.pixmaps; }
+
 // The read/write operators must preserve each protocol's exact structure order.
 QDBusArgument &operator<<(QDBusArgument &a, const TrayImage &v) { a.beginStructure(); a << v.width << v.height << v.bytes; a.endStructure(); return a; }
 const QDBusArgument &operator>>(const QDBusArgument &a, TrayImage &v) { a.beginStructure(); a >> v.width >> v.height >> v.bytes; a.endStructure(); return a; }

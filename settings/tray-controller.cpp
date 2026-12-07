@@ -1,57 +1,119 @@
 #include "tray-controller.h"
 #include "async-call.h"
 #include "common/client/client-support.h"
-#include <QApplication>
 #include <QDBusConnectionInterface>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QGuiApplication>
+#include <QImage>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPointer>
-#include <QEvent>
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QUuid>
 #include <QtEndian>
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace Aerial::Settings {
 namespace {
 constexpr auto Watcher = "org.kde.StatusNotifierWatcher";
 constexpr auto WatcherPath = "/StatusNotifierWatcher";
-QImage artwork(int size, const QString &badge)
+QImage appIcon(int size)
 {
-    QImage image(size, size, QImage::Format_ARGB32); image.fill(Qt::transparent);
-    QPainter p(&image); p.setRenderHint(QPainter::Antialiasing); p.scale(size / 24., size / 24.);
-    const auto palette = QApplication::palette(); const auto ink = palette.color(QPalette::WindowText), background = palette.color(QPalette::Window);
-    p.setPen(QPen(ink, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    QPainterPath mountains; mountains.moveTo(1.5, 20); mountains.lineTo(8.5, 10); mountains.lineTo(13.5, 16.5); mountains.lineTo(16.5, 13); mountains.lineTo(22.5, 20); p.drawPath(mountains);
-    p.drawEllipse(QPointF(16.5, 5.5), 2.75, 2.75);
-    if (badge != "ready") {
-        p.setPen(QPen(background, 2)); p.setBrush(badge == "problem" ? QColor(background.lightnessF() < .5 ? "#fd4663" : "#c81d3c") : ink); p.drawEllipse(QPointF(18.5, 18.5), 5.25, 5.25);
-        p.setBrush(Qt::NoBrush); p.setPen(QPen(badge == "problem" ? QColor(Qt::white) : background, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        if (badge == "downloading") { p.drawLine(QPointF(18.5, 15.6), QPointF(18.5, 21)); p.drawLine(QPointF(16.3, 18.8), QPointF(18.5, 21)); p.drawLine(QPointF(18.5, 21), QPointF(20.7, 18.8)); }
-        else if (badge == "paused") { p.drawLine(QPointF(17, 16.3), QPointF(17, 20.7)); p.drawLine(QPointF(20, 16.3), QPointF(20, 20.7)); }
-        else { p.drawLine(QPointF(18.5, 15.8), QPointF(18.5, 19)); p.drawPoint(QPointF(18.5, 21.2)); }
-    }
-    return image;
+    constexpr int sizes[] = {16, 24, 32, 48, 64, 128};
+    const auto closest = std::min_element(std::begin(sizes), std::end(sizes), [size](int a, int b) {
+        return qAbs(size - a) < qAbs(size - b) || (qAbs(size - a) == qAbs(size - b) && a > b);
+    });
+    const QImage original(QStringLiteral(":/settings/assets/icons/%1.png").arg(*closest));
+    return original.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
-TrayImages pixmaps(const QString &badge)
+
+TrayIcon iconPayload(TrayPresentation::Glyph glyph, double progress = 0.)
 {
-    TrayImages images;
+    TrayIcon icon{TrayPresentation::trayIconName(glyph), {}};
     for (int size : {16, 22, 24, 32, 44, 48, 64}) {
-        auto image = artwork(size, badge); QByteArray bytes(size * size * 4, '\0');
+        const auto image = TrayPresentation::trayIcon(glyph, size, progress);
+        QByteArray bytes(size * size * 4, '\0');
         for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x) qToBigEndian<quint32>(image.pixel(x, y), bytes.data() + (y * size + x) * 4);
-        images << TrayImage{size, size, bytes};
+        icon.pixmaps << TrayImage{size, size, bytes};
     }
-    return images;
+    return icon;
 }
-bool same(const TrayImages &a, const TrayImages &b)
+}
+
+TrayPresentation TrayPresentation::project(const QVariantMap &facts, const FormatSettings &formats,
+                                           qint64 nextCheck, const QDateTime &now)
 {
-    if (a.size() != b.size()) return false;
-    for (int i = 0; i < a.size(); ++i) if (a[i].width != b[i].width || a[i].height != b[i].height || a[i].bytes != b[i].bytes) return false;
-    return true;
+    TrayPresentation result;
+    const auto badge = facts.value("badge").toString();
+    result.needsAttention = facts.value("attention").toBool() && facts.value("outcomeSeverity") == "action";
+    if (result.needsAttention) result.glyph = Glyph::Attention;
+    else if (badge == "downloading") result.glyph = Glyph::Downloading;
+    else if (badge == "paused") result.glyph = Glyph::Paused;
+    result.statusLine = facts.value("statusHeading").toString().simplified();
+    if (result.glyph == Glyph::Downloading && facts.value("progressKnown").toBool()) {
+        result.progress = std::clamp(facts.value("progress").toDouble(), 0., 1.);
+        result.statusLine += ", " + formats.numberText(result.progress * 100.) + formats.effectiveLocale().percent();
+    }
+    const auto count = facts.value("readyCount").toULongLong();
+    const auto next = QDateTime::fromSecsSinceEpoch(nextCheck);
+    const auto time = nextCheck > 0 && next.isValid() && next > now ? formats.timeText(next.time()) : QString("Soon");
+    result.scheduleLine = formats.numberText(count) + (count == 1 ? " video ready. Next check " : " videos ready. Next check ") + time;
+    return result;
 }
+
+QString TrayPresentation::trayIconName(Glyph glyph)
+{
+    // Hosts which prefer names must not replace an overlay with the bare icon.
+    return glyph == Glyph::Ready ? QStringLiteral("org.aeriallock.AerialSettings") : QString();
+}
+
+QImage TrayPresentation::trayIcon(Glyph glyph, int size, double progress)
+{
+    auto image = appIcon(size).convertToFormat(QImage::Format_ARGB32);
+    if (glyph == Glyph::Ready || image.isNull()) return image;
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(size / 28., size / 28.);
+    if (glyph == Glyph::Paused || glyph == Glyph::Attention) {
+        constexpr QRectF badge(16.5, 16.5, 10, 10);
+        p.setPen(QPen(QColor("#111620"), 2.4));
+        p.setBrush(glyph == Glyph::Paused ? QColor("#172338") : QColor("#ff5147"));
+        p.drawEllipse(badge);
+        p.setPen(QPen(QColor("#fafbfc"), 0.8));
+        p.drawEllipse(badge);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#fafbfc"));
+        if (glyph == Glyph::Paused) {
+            p.drawRoundedRect(QRectF(19.2, 19, 1.5, 5), .4, .4);
+            p.drawRoundedRect(QRectF(22.3, 19, 1.5, 5), .4, .4);
+        } else {
+            p.drawRoundedRect(QRectF(20.8, 18.5, 1.4, 3.4), .5, .5);
+            p.drawEllipse(QRectF(20.8, 22.8, 1.4, 1.4));
+        }
+        p.end();
+        return image;
+    }
+    p.setBrush(Qt::NoBrush);
+    constexpr QRectF ring(3.25, 3.25, 21.5, 21.5);
+    constexpr int full = 360 * 16;
+    const int span = qRound(full * std::clamp(progress, 0., 1.));
+    p.setPen(QPen(QColor("#20242a"), 5.8, Qt::SolidLine, Qt::RoundCap));
+    p.drawEllipse(ring);
+    if (span != full) {
+        p.setPen(QPen(QColor(250, 251, 252, 97), 2.3));
+        p.drawEllipse(ring);
+    }
+    if (span > 0) {
+        p.setPen(QPen(QColor("#fafbfc"), 2.3, Qt::SolidLine, Qt::RoundCap));
+        if (span == full) p.drawEllipse(ring);
+        else p.drawArc(ring, 90 * 16, -span);
+    }
+    p.end();
+    // SNI uses non-premultiplied ARGB32 in network byte order.
+    return image;
 }
 TrayItem::TrayItem(QMenu &actions, const QString &watcher, QObject *parent)
     : QObject(parent), connectionName("aerial-sni-" + QUuid::createUuid().toString(QUuid::WithoutBraces)),
@@ -68,13 +130,20 @@ TrayItem::TrayItem(QMenu &actions, const QString &watcher, QObject *parent)
     });
 }
 TrayItem::~TrayItem() { bus.unregisterObject("/StatusNotifierItem"); bus.unregisterObject("/MenuBar"); QDBusConnection::disconnectFromBus(connectionName); }
-void TrayItem::update(const QString &status, const TrayImages &images, const TrayImages &attention, const QString &nextText)
+void TrayItem::update(const QString &status, const TrayIcon &icon, const TrayIcon &attention, const QString &nextText)
 {
-    if (currentStatus != status) { currentStatus = status; emit NewStatus(status); }
-    const bool iconChanged = !same(currentImages, images);
-    if (iconChanged) { currentImages = images; emit NewIcon(); }
-    if (!same(currentAttention, attention)) { currentAttention = attention; emit NewAttentionIcon(); }
-    if (text != nextText || iconChanged) { text = nextText; emit NewToolTip(); }
+    const bool statusChanged = currentStatus != status;
+    const bool iconChanged = !(currentIcon == icon);
+    const bool attentionChanged = !(currentAttention == attention);
+    const bool tooltipChanged = text != nextText || iconChanged;
+    currentStatus = status;
+    currentIcon = icon;
+    currentAttention = attention;
+    text = nextText;
+    if (statusChanged) emit NewStatus(currentStatus);
+    if (iconChanged) emit NewIcon();
+    if (attentionChanged) emit NewAttentionIcon();
+    if (tooltipChanged) emit NewToolTip();
 }
 QString TrayItem::activationSender() const { return calledFromDBus() ? message().service() : QString(); }
 void TrayItem::discardActivationToken() { activationToken.clear(); tokenSender.clear(); }
@@ -112,9 +181,13 @@ TrayController::TrayController(SettingsController &settings, QDBusConnection bus
     : QObject(parent), settings(settings), bus(std::move(bus)), desktopAvailable(std::move(desktopAvailable))
 {
     if (!this->desktopAvailable) this->desktopAvailable = [] { return QSystemTrayIcon::isSystemTrayAvailable(); };
-    open = menu.addAction("Open Aerial");
-    menu.addSeparator(); transfer = menu.addAction("Fetch now"); pause = menu.addAction("Pause downloads"); menu.addSeparator();
-    hide = menu.addAction("Hide tray icon");
+    statusLine = menu.addAction(QString()); statusLine->setEnabled(false);
+    scheduleLine = menu.addAction(QString()); scheduleLine->setEnabled(false);
+    menu.addSeparator();
+    transfer = menu.addAction(QString()); pause = menu.addAction(QString());
+    menu.addSeparator();
+    auto *open = menu.addAction("Open Aerial");
+    auto *hide = menu.addAction("Hide tray icon");
     connect(open, &QAction::triggered, this, [this] { emit openRequested(SettingsController::OverviewPage, {}); });
     connect(transfer, &QAction::triggered, this, [this] {
         const auto id = this->settings.statusModel()->facts().value("primaryActionId").toString();
@@ -150,13 +223,7 @@ TrayController::TrayController(SettingsController &settings, QDBusConnection bus
         this->bus.connect(Watcher, WatcherPath, Watcher, signal, this, SLOT(hostChanged()));
     // Qt's public detection is also sampled, but never instantiate its exporter.
     auto *timer = new QTimer(this); timer->setInterval(2000); connect(timer, &QTimer::timeout, this, &TrayController::hostChanged); timer->start();
-    qApp->installEventFilter(this);
     discover(); sample();
-}
-bool TrayController::eventFilter(QObject *, QEvent *event)
-{
-    if (event->type() == QEvent::ApplicationPaletteChange) sample();
-    return false;
 }
 void TrayController::discover()
 {
@@ -214,34 +281,27 @@ void TrayController::reconcile()
     }
     publish(); emit changed();
 }
-bool TrayController::needsAttention(const QVariantMap &p)
-{
-    return StatusModel::needsAttention(p);
-}
-QString TrayController::badge(const QVariantMap &p, bool downloading, bool paused)
-{
-    return StatusModel::badge(p, downloading, paused);
-}
 void TrayController::sample()
 {
     const auto facts = settings.statusModel()->facts();
+    const auto visual = TrayPresentation::project(facts, settings.formatSettings(),
+        settings.serviceProperties().value("NextCheck").toLongLong(), QDateTime::currentDateTime());
+    statusLine->setText(visual.statusLine);
+    scheduleLine->setText(visual.scheduleLine);
     const auto id = facts.value("primaryActionId").toString();
     const auto reason = id == "fetch-videos" || id == "stop-download" ? settings.cache()->actionReason() : QString();
-    const auto label = id.isEmpty() ? QString("Check service status") : facts.value("primaryActionLabel").toString();
+    const auto label = id.isEmpty() ? QString("Check service status") : id == "fetch-videos" ? QString("Download now")
+        : facts.value("primaryActionLabel").toString();
     transfer->setEnabled(reason.isEmpty());
     transfer->setText(reason.isEmpty() ? label : label + " - " + reason);
     pause->setText(facts.value("secondaryActionId").toString().isEmpty() ? "Review settings" : facts.value("secondaryActionLabel").toString());
     if (item) {
-        item->update(facts.value("attention").toBool() ? "NeedsAttention" : "Active", pixmaps(facts.value("badge").toString()), pixmaps("problem"), tooltip());
+        static const auto attention = iconPayload(TrayPresentation::Glyph::Attention);
+        const auto icon = visual.glyph == TrayPresentation::Glyph::Attention ? attention
+            : iconPayload(visual.glyph, visual.progress);
+        item->update(visual.needsAttention ? "NeedsAttention" : "Active", icon, attention,
+            visual.statusLine + '\n' + visual.scheduleLine);
     }
-}
-QString TrayController::tooltip() const
-{
-    // The status line, then the ready count unless the status already ends with it.
-    const auto facts = settings.statusModel()->facts();
-    const auto status = facts.value("summary").toString();
-    const auto ready = facts.value("ready").toString();
-    return status.endsWith(ready) ? status : status + '\n' + ready;
 }
 void TrayController::publish()
 {

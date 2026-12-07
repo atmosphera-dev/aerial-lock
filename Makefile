@@ -493,9 +493,9 @@ ifeq ($(BUILD_SETTINGS),1)
 	DESTDIR="$(DESTDIR)" cmake --install "$(SETTINGS_BUILD)" --component aerial-settings
 	install -d "$(DESTDIR)$(PREFIX)/share/applications"
 	install -m 644 data/org.aeriallock.AerialSettings.desktop "$(DESTDIR)$(PREFIX)/share/applications/"
-	install -d "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps" "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/status"
-	install -m 644 settings/assets/org.aeriallock.AerialSettings.svg "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/"
-	install -m 644 settings/assets/aerial-symbolic.svg "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/status/org.aeriallock.AerialSettings-symbolic.svg"
+	set -e; for size in 16 24 32 48 64 128 256 512; do \
+		install -Dm644 "settings/assets/icons/$$size.png" "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${size}x$${size}/apps/org.aeriallock.AerialSettings.png"; \
+	done
 endif
 	install -m 755 Scripts/aerial-lock-fetch "$(DESTDIR)$(BINDIR)/aerial-lock-fetch"
 	install -m 755 recovery/aerial-unlock "$(DESTDIR)$(BINDIR)/aerial-unlock"
@@ -545,6 +545,10 @@ uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/aerialctl"
 	rm -f "$(DESTDIR)$(BINDIR)/aerial-settings" "$(DESTDIR)$(PREFIX)/share/applications/org.aeriallock.AerialSettings.desktop"
 	rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/org.aeriallock.AerialSettings.svg" "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/status/org.aeriallock.AerialSettings-symbolic.svg"
+	rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/status/org.aeriallock.AerialSettings-paused-symbolic.svg" "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/status/org.aeriallock.AerialSettings-attention-symbolic.svg"
+	set -e; for size in 16 24 32 48 64 128 256 512; do \
+		rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${size}x$${size}/apps/org.aeriallock.AerialSettings.png"; \
+	done
 	rm -f "$(DESTDIR)$(PREFIX)/lib/systemd/user/aerial-tray.service" "$(DESTDIR)$(PREFIX)/share/dbus-1/services/org.aeriallock.AerialSettings.service"
 	rm -f "$(DESTDIR)$(BINDIR)/aerial-lock-fetch"
 	rm -f "$(DESTDIR)$(BINDIR)/aerial-unlock"

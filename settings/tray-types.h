@@ -6,6 +6,9 @@
 namespace Aerial::Settings {
 struct TrayImage { int width = 0, height = 0; QByteArray bytes; };
 using TrayImages = QList<TrayImage>;
+bool operator==(const TrayImage &a, const TrayImage &b);
+struct TrayIcon { QString name; TrayImages pixmaps; };
+bool operator==(const TrayIcon &a, const TrayIcon &b);
 struct TrayTooltip { QString icon; TrayImages images; QString title, text; };
 struct MenuLayout { int id = 0; QVariantMap properties; QList<QDBusVariant> children; };
 struct MenuProperties { int id = 0; QVariantMap properties; };

@@ -1,3 +1,5 @@
+<p align="center"><img src="settings/assets/icons/256.png" width="128" alt="Aerial icon"></p>
+
 # aerial-lock
 
 Wayland session-lock client: PAM authentication over a looping video

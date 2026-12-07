@@ -2,6 +2,7 @@
 import configparser
 import hashlib
 import os
+import struct
 from pathlib import Path
 
 
@@ -80,12 +81,21 @@ def check_layout(stage, prefix, libexec, bindir=None, settings=True, interactive
                      systemd / "aerial-tray.service", stage / private.relative_to("/"),
                      share / "licenses/aerial-lock/interactive",
                      share / "icons/hicolor/scalable/apps/org.aeriallock.AerialSettings.svg",
-                     share / "icons/hicolor/scalable/status/org.aeriallock.AerialSettings-symbolic.svg"):
+                     *(share / "icons/hicolor" / icon for icon in TRAY_SYMBOLS)):
             assert not path.exists(), "core-only install contains settings payload: " + str(path)
+        for size in APP_ICON_SIZES:
+            assert not (share / "icons/hicolor" / app_icon(size)).exists()
     return descriptor
 
 
 THEMES = ("Macintosh", "Windows7", "MaterialYou", "Enfield", "Clockwork")
+APP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
+TRAY_SYMBOLS = tuple(f"scalable/status/org.aeriallock.AerialSettings{suffix}-symbolic.svg"
+                     for suffix in ("", "-paused", "-attention"))
+
+
+def app_icon(size):
+    return f"{size}x{size}/apps/org.aeriallock.AerialSettings.png"
 
 
 def check_settings_layout(stage, prefix, bindir, interactive_root=None):
@@ -140,11 +150,18 @@ def check_settings_layout(stage, prefix, bindir, interactive_root=None):
     assert not [p for directory in autostart for p in directory.glob("*") if "aerial" in p.name.lower()]
     if stage != Path("/"):
         assert not [p for p in stage.rglob("*") if p.name == "autostart" or p.suffix == ".desktop" and p.parent.name != "applications"]
-    icons = share / "icons/hicolor/scalable"
-    for icon in (icons / "apps/org.aeriallock.AerialSettings.svg", icons / "status/org.aeriallock.AerialSettings-symbolic.svg"):
-        assert icon.is_file() and icon.stat().st_mode & 0o777 == 0o644 and icon.read_bytes().startswith(b"<svg"), icon
-    owned_icons = sorted(str(p.relative_to(icons.parent)) for p in (share / "icons/hicolor").glob("*/*/org.aeriallock.*"))
-    assert owned_icons == ["scalable/apps/org.aeriallock.AerialSettings.svg", "scalable/status/org.aeriallock.AerialSettings-symbolic.svg"], owned_icons
+    icons = share / "icons/hicolor"
+    for symbolic in TRAY_SYMBOLS:
+        icon = icons / symbolic
+        assert not icon.exists(), icon
+    for size in APP_ICON_SIZES:
+        icon = icons / app_icon(size)
+        assert icon.is_file() and icon.stat().st_mode & 0o777 == 0o644, icon
+        png = icon.read_bytes()
+        assert png[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", icon
+        assert struct.unpack_from(">II", png, 16) == (size, size), icon
+    owned_icons = sorted(str(p.relative_to(icons)) for p in icons.glob("*/*/org.aeriallock.*"))
+    assert owned_icons == sorted(map(app_icon, APP_ICON_SIZES)), owned_icons
     themes = share / "aerial-lock/Themes"
     assert not (themes / "previews").exists(), themes
     for source in ("preview/Scene.qml", *(name + ".qml" for name in THEMES)):

@@ -441,9 +441,10 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(module.release_transfer(event, failures, "dark", .01))
         self.assertFalse(module.menu_stopped({}))
         self.assertFalse(module.menu_stopped({"count": 1, "entries": []}))
-        menu = [{"text": text} for text in ("Open Aerial", "", "Fetch videos now", "Resume automatic downloads", "", "Hide tray icon")]
+        menu = [{"text": text} for text in ("Paused", "0 videos ready. Next check Soon", "", "Download now",
+                                            "Resume automatic downloads", "", "Open Aerial", "Hide tray icon")]
         self.assertTrue(module.menu_stopped({"count": 1, "entries": menu}))
-        menu[2]["text"] = "Stop download"
+        menu[3]["text"] = "Stop download"
         self.assertFalse(module.menu_stopped({"count": 1, "entries": menu}))
 
     def test_transfer_retirement_observes_late_handler_failures(self):
