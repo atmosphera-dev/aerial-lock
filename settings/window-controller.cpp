@@ -38,6 +38,7 @@ void WindowController::open(const QVariantMap &platform, int page)
     if (!engine) {
         engine = std::make_unique<QQmlApplicationEngine>();
         configureInterActive(*engine);
+        engine->addImageProvider("posters", new PosterProvider(settings.posterIndex()));
         new AppearanceBridge(*engine);
         // Don't let QML map the window before presentWindow can stage the token.
         engine->setInitialProperties({{"controller", QVariant::fromValue(&settings)}, {"visible", false}});

@@ -184,7 +184,7 @@ add_test(NAME settings-pages COMMAND ${settings_test_wrapper} "$<TARGET_FILE:set
 add_test(NAME settings-portals COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-desktop-probe>"
     portals missingPortal cancelledPortalClosesLateAlternateHandleOnce sourceSaveWaitsForTheChooser portalFeedbackSurvivesPanelChanges connectionRetryWithoutSystemd failedOpenDoesNotNotifyWindowClosed fallbackImageChooser imageChooserAfterLocalWallpaperEdit savedDesktopWallpaper)
 add_test(NAME settings-systemd COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-desktop-probe>"
-    systemd enablingRunningIdleDoesNotConfirmSettings missingManager disablingDoesNotRequireRuntimeProperties
+    systemd lockNowUsesTransientUnit enablingRunningIdleDoesNotConfirmSettings missingManager disablingDoesNotRequireRuntimeProperties
     disablingCannotBeConfirmedByFailedFileRead enableStartRequiresPersistentEnablement delayedIdleSampleDoesNotConfirmSettings
     subscriptionRetriesWithoutOwnerChange alreadySubscribedIsReady idleRestartCannotConfirmAnUnknownUnitProfile
     failedFileStateReadRecoversWithoutAnOwnerChange missingIdleFileIsUnavailable failedPropertiesCannotClaimCachedActivity

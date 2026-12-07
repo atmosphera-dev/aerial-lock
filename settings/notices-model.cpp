@@ -1,4 +1,5 @@
 #include "notices-model.h"
+#include "common/acquisition-outcome.h"
 #include "sources-controller.h"
 #include "systemd-controller.h"
 #include "status-model.h"
@@ -63,6 +64,13 @@ void NoticesModel::sample()
         const auto row = entry.toMap();
         if (!row.value("problem").toBool()) continue;
         const auto id = row.value("id").toString();
+        if (!row.value("outcome").toString().isEmpty()) {
+            const auto descriptor = describeOutcome(outcomeFromId(row.value("outcome").toString()),
+                row.value("errorCode").toString(), {}, 0, false, true);
+            add("source:" + id, descriptor.title, descriptor.guidance,
+                outcomeActionId(descriptor.action), id, outcomeActionLabel(descriptor.action), "error");
+            continue;
+        }
         const auto outcome = ServiceText::classify(row.value("errorCode").toString());
         const bool retry = !status.facts().value("primaryActionId").toString().isEmpty() && row.value("canRetry").toBool();
         const auto action = ServiceText::action(outcome, retry ? "retry-source" : "open-sources");

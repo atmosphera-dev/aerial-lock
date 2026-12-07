@@ -1,4 +1,6 @@
 #include "sources-controller.h"
+#include "common/acquisition-outcome.h"
+#include <algorithm>
 #include "service-text.h"
 #include "portal-client.h"
 #include <QJsonDocument>
@@ -142,8 +144,11 @@ QVariantList SourcesController::computeRows() const
             if (localPaths.contains(id)) description += ", " + localPaths.value(id);
         }
         const auto outcome = ServiceText::classify(error);
-        const bool failing = row.value("enabled", true).toBool() && ServiceText::isProblem(outcome);
-        if (failing) description = ServiceText::reason(error);
+        const bool classified = !row.value("outcome").toString().isEmpty();
+        const auto descriptor = describeOutcome(outcomeFromId(row.value("outcome").toString()), error, {}, 0, false, true);
+        const bool failing = row.value("enabled", true).toBool()
+            && (classified ? descriptor.severity == OutcomeSeverity::Action : ServiceText::isProblem(outcome));
+        if (failing) description = classified ? descriptor.title : ServiceText::reason(error);
         row["description"] = description; row["canRetry"] = remote && failing && outcome != ServiceText::Outcome::Storage; row["problem"] = failing;
         row["pathDetail"] = !remote && !failing && localPaths.contains(row.value("id").toString());
         row["canMoveUp"] = !result.isEmpty(); row["canMoveDown"] = result.size() + 1 < entries.size();
@@ -273,6 +278,30 @@ void SourcesController::remove(const QString &id)
     list.removeAt(index); submit(list, editBase(), id, false);
 }
 void SourcesController::retry(const QString &id) { if (checkReason().isEmpty() && !refresh) { actionProblem.clear(); refresh = service.refreshSources({id}); emit changed(); } }
+QStringList SourcesController::validatedOutcomeRetryScope(const QVariantList &current, QStringList scope)
+{
+    scope.removeDuplicates();
+    for (const auto &id : scope) {
+        if (id.isEmpty()) return {};
+        const auto found = std::find_if(current.cbegin(), current.cend(), [&](const QVariant &value) {
+            const auto row = value.toMap();
+            return row.value("id") == id && row.value("enabled").toBool()
+                && (row.value("type") == "apple" || row.value("type") == "community");
+        });
+        if (found == current.cend()) return {};
+    }
+    return scope;
+}
+bool SourcesController::runOutcomeRetry(const QString &action, const QStringList &scope)
+{
+    if (!checkReason().isEmpty() || pending || refresh) return false;
+    const auto ids = validatedOutcomeRetryScope(service.snapshot().sources, scope);
+    if (ids.isEmpty()) return false;
+    actionProblem.clear();
+    refresh = action == "retry-check" ? service.refreshSources(ids) : service.acquire(ids);
+    emit changed();
+    return refresh != 0;
+}
 void SourcesController::beginReorder(const QString &id)
 {
     if (busy()) return;

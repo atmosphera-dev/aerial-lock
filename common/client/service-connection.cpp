@@ -5,6 +5,7 @@
 #include <QDBusVariant>
 #include <QJsonDocument>
 #include <QTimer>
+#include <QPointer>
 #include <array>
 #include <utility>
 
@@ -238,7 +239,11 @@ void ServiceConnection::sample()
         const auto user = QJsonDocument::fromJson(reply.argumentAt<0>().toUtf8(), &userError);
         const auto effective = QJsonDocument::fromJson(reply.argumentAt<1>().toUtf8(), &effectiveError);
         if (userError.error || effectiveError.error || !user.isObject() || !effective.isObject()) { fail(localError("InvalidReply"), Settings); return; }
-        staged.user = user.object(); staged.effective = effective.object(); staged.revision = reply.argumentAt<2>(); settled(Settings);
+        staged.user = user.object(); staged.effective = effective.object(); staged.revision = reply.argumentAt<2>();
+        // Publish these inputs only with the same verified snapshot as the
+        // effective config and the facts the UI formats with them.
+        staged.formats = FormatSettings(staged.effective.value("formats").toObject());
+        settled(Settings);
     });
     if (needed & Facts) watch(bus.asyncCall(propertyCall(owner, Path, Service), 5000), [this, epoch](const QDBusMessage &message) {
         if (epoch != generation) return;
@@ -416,6 +421,20 @@ quint64 ServiceConnection::setPaused(bool paused) { return mutate("SetPaused", {
 quint64 ServiceConnection::acquire(const QStringList &sources, const QVariantMap &options) { return mutate("Acquire", {sources, options}); }
 quint64 ServiceConnection::refreshSources(const QStringList &sources) { return mutate("Refresh", {sources}); }
 quint64 ServiceConnection::clearActivity() { return mutate("ClearActivity", {}); }
+void ServiceConnection::listActivity(qulonglong before, uint limit, QObject *lifetime,
+                                      std::function<void(QVariantList, QString)> complete)
+{
+    if (!ready() || !published.activityAvailable) { complete({}, localError("Unavailable")); return; }
+    const QPointer<QObject> live(lifetime);
+    const auto epoch = generation;
+    watch(client->ListActivity(before, limit), [this, epoch, live, complete = std::move(complete)](const QDBusMessage &message) {
+        if (!live) return;
+        if (epoch != generation) { complete({}, localError("OwnerChanged")); return; }
+        const QDBusPendingReply<SourceList> reply(message);
+        if (reply.isError()) complete({}, reply.error().name());
+        else complete(unpack(QVariant::fromValue(reply.value())).toList(), {});
+    });
+}
 quint64 ServiceConnection::prune(bool dryRun) { return mutate("Prune", {dryRun}); }
 quint64 ServiceConnection::cancel(const QDBusObjectPath &job) { return mutate("Cancel", {QVariant::fromValue(job)}); }
 }

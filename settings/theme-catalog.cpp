@@ -1,4 +1,5 @@
 #include "theme-catalog.h"
+#include "viewfinder-fonts.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -24,8 +25,13 @@ void ThemeCatalog::sample()
     const auto paths = service.snapshot().properties.value("Paths").toMap();
     const auto bundleRoot = paths.value("bundle").toString(), config = paths.value("config").toString();
     if (bundleRoot.isEmpty() || config.isEmpty()) return;
-    if (bundle == bundleRoot + "/Themes" && user == QFileInfo(config).absolutePath() + "/themes") return;
+    const bool bundleChanged = bundle != bundleRoot + "/Themes";
+    if (!bundleChanged && user == QFileInfo(config).absolutePath() + "/themes") return;
     bundle = bundleRoot + "/Themes"; user = QFileInfo(config).absolutePath() + "/themes";
+    if (bundleChanged) {
+        fonts = readClockFontCatalogue(bundleRoot);
+        emit clockFontsChanged();
+    }
     QMap<QString, QString> files;
     for (const auto &root : {bundle, user}) for (const auto &name : QDir(root).entryList({"*.qml"}, QDir::Files, QDir::Name)) files[name] = root;
     QStringList order{"Macintosh.qml", "Windows7.qml", "MaterialYou.qml", "Enfield.qml", "Clockwork.qml"};

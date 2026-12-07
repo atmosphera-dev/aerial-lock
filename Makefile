@@ -331,7 +331,7 @@ $(OBJDIR)/job_adaptor.o: $(OBJDIR)/job_adaptor.cpp $(OBJDIR)/job_adaptor.h $(OBJ
 $(OBJDIR)/job-object.o: companion/job-object.cpp companion/job-object.h $(OBJDIR)/job_adaptor.h $(OBJDIR)/job-object.moc
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I. -I$(OBJDIR) -c companion/job-object.cpp $$(pkg-config --cflags Qt6Core Qt6DBus) -o $@
 
-$(CLIENT_ARCHIVE): common/client/CMakeLists.txt $(wildcard common/client/*.cpp common/client/*.h) common/config-document.cpp common/config-document.h common/acquisition-outcome.cpp common/acquisition-outcome.h common/dbus-types.h dbus/org.aeriallock.Aerial1.xml dbus/org.aeriallock.Aerial1.Job1.xml $(OBJDIR)/native-config
+$(CLIENT_ARCHIVE): common/client/CMakeLists.txt $(wildcard common/client/*.cpp common/client/*.h) common/config-document.cpp common/config-document.h common/format-settings.cpp common/format-settings.h common/acquisition-outcome.cpp common/acquisition-outcome.h common/dbus-types.h dbus/org.aeriallock.Aerial1.xml dbus/org.aeriallock.Aerial1.Job1.xml $(OBJDIR)/native-config
 	cmake -S common/client -B "$(CLIENT_BUILD)" -G Ninja -DCMAKE_CXX_COMPILER="$(CMAKE_CXX_COMPILER)" -DCMAKE_CXX_COMPILER_LAUNCHER="$(CMAKE_CXX_LAUNCHER)" -DCMAKE_CXX_FLAGS="$(CMAKE_CXX_ARGUMENTS) $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS)"
 	cmake --build "$(CLIENT_BUILD)" -j2
 

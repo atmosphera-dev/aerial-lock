@@ -154,6 +154,37 @@ public:
             reply(method == "EnableUnitFiles" ? QVariantList{true, QVariant::fromValue(changes)} : QVariantList{QVariant::fromValue(changes)});
             auto signal = QDBusMessage::createSignal("/org/freedesktop/systemd1", m.interface(), "UnitFilesChanged"); bus.send(signal);
         } else if (method == "Reload") reply();
+        else if (method == "StartTransientUnit") {
+            const auto unit = a.value(0).toString();
+            calls << unit;
+            const auto properties = qvariant_cast<QDBusArgument>(a.value(2));
+            const auto auxiliary = qvariant_cast<QDBusArgument>(a.value(3));
+            if (!unit.startsWith("aerial-lock-settings-") || !unit.endsWith(".service") || a.value(1).toString() != "fail"
+                || properties.currentSignature() != "a(sv)" || auxiliary.currentSignature() != "a(sa(sv))") {
+                bus.send(m.createErrorReply(QDBusError::InvalidArgs, "Unexpected transient lock unit")); return true;
+            }
+            QVariantMap values;
+            properties.beginArray();
+            while (!properties.atEnd()) {
+                QString name; QDBusVariant value;
+                properties.beginStructure(); properties >> name >> value; properties.endStructure();
+                values[name] = value.variant();
+            }
+            properties.endArray();
+            const auto execs = qvariant_cast<QDBusArgument>(values.value("ExecStart"));
+            if (execs.currentSignature() != "a(sasb)" || values.value("CollectMode") != "inactive-or-failed"
+                || values.value("UnsetEnvironment").toStringList() != QStringList{"AERIAL_LOCK_SHELL"}) {
+                bus.send(m.createErrorReply(QDBusError::InvalidArgs, "Unexpected lock options")); return true;
+            }
+            execs.beginArray(); execs.beginStructure();
+            QString command; QStringList arguments; bool ignore = true;
+            execs >> command >> arguments >> ignore; execs.endStructure();
+            const bool one = execs.atEnd(); execs.endArray();
+            if (!one || !command.startsWith('/') || !command.endsWith("/bin/aerial-lock") || arguments != QStringList{command} || ignore) {
+                bus.send(m.createErrorReply(QDBusError::InvalidArgs, "Unexpected lock command")); return true;
+            }
+            reply({QVariant::fromValue(QDBusObjectPath("/org/freedesktop/systemd1/job/1"))});
+        }
         else if (method == "StartUnit" || method == "RestartUnit") {
             if (a[1].toString() != "replace") { bus.send(m.createErrorReply("org.aeriallock.Test.InvalidMode", "replace required")); return true; }
             const auto unit = a[0].toString(); const uint number = ++serial;
@@ -189,6 +220,23 @@ struct PeerProcess {
 class DesktopTest : public QObject {
     Q_OBJECT
 private slots:
+    void lockNowUsesTransientUnit()
+    {
+        SystemdController controller(QDBusConnection::sessionBus());
+        QVERIFY(!controller.lockReason().isEmpty());
+        controller.lockNow();
+        QVERIFY(!controller.locking());
+        PeerProcess peer; QVERIFY(peer.ready());
+        QTRY_VERIFY(controller.available());
+        controller.lockNow();
+        QVERIFY(controller.locking());
+        controller.lockNow();
+        QTRY_VERIFY(!controller.locking());
+        QVERIFY2(controller.lockReason().isEmpty(), qPrintable(controller.lockReason()));
+        QCOMPARE(peer.calls().count("StartTransientUnit"), 1);
+        QVERIFY(peer.calls().contains(QString("aerial-lock-settings-%1-1.service").arg(QCoreApplication::applicationPid())));
+    }
+
     void failedOpenDoesNotNotifyWindowClosed()
     {
         Test::Fixture fixture; QVERIFY(fixture.start());

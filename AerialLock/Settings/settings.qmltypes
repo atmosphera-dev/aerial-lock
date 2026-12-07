@@ -28,6 +28,25 @@ Module {
         Property { name: "systemd"; type: "Aerial::Settings::SystemdController"; isPointer: true; isReadonly: true }
         Property { name: "about"; type: "QVariantMap"; isReadonly: true }
         Property { name: "tray"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "viewfinder"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "formats"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "clockFontChoices"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "activityAvailable"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "activityMore"; type: "bool"; isReadonly: true; notify: "changed" }
+        Method { name: "activity"; type: "QVariantMap"; Parameter { name: "filter"; type: "QString" } }
+        Method { name: "loadMoreActivity" }
+        Method { name: "clearActivity" }
+        Method { name: "retryActivitySource"; Parameter { name: "source"; type: "QString" } }
+        Method {
+            name: "performOutcomeAction"
+            Parameter { name: "action"; type: "QString" }
+            Parameter { name: "scope"; type: "QStringList" }
+        }
+        Method { name: "themePreview"; type: "QVariantMap"; Parameter { name: "theme"; type: "QString" } Parameter { name: "at"; type: "QDateTime" } }
+        Method { name: "clockFontFile"; type: "QUrl"; Parameter { name: "relative"; type: "QString" } }
+        Method { name: "clockFontSample"; type: "QString"; Parameter { name: "at"; type: "QDateTime" } }
+        Method { name: "setClockFont"; Parameter { name: "theme"; type: "QString" } Parameter { name: "family"; type: "QString" } }
+        Method { name: "setStorageLimitGb"; type: "bool"; Parameter { name: "gb"; type: "QString" } }
         Signal { name: "trayChanged" }
         Signal { name: "trayChangeRequested"; Parameter { name: "on"; type: "bool" } }
         Method { name: "showTray"; Parameter { name: "on"; type: "bool" } }
@@ -120,6 +139,8 @@ Module {
         exports: ["AerialLock.Settings/ThemeCatalog 1.0"]
         isCreatable: false
         Property { name: "rows"; type: "QVariantList"; isReadonly: true }
+        Property { name: "clockFonts"; type: "QVariantList"; isReadonly: true; notify: "clockFontsChanged" }
+        Signal { name: "clockFontsChanged" }
         Signal { name: "changed" }
     }
     Component {

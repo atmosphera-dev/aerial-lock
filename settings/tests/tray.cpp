@@ -317,7 +317,7 @@ private slots:
             const auto reply = request(newOwner, "/MenuBar", "com.canonical.dbusmenu", "GetProperty", {item(index).id, "label"});
             return reply.type() == QDBusMessage::ReplyMessage ? qdbus_cast<QDBusVariant>(reply.arguments().first()).variant().toString() : QString();
         };
-        QTRY_COMPARE(label(2), QString("Check service status"));
+        QTRY_COMPARE(label(2), QString("Open About"));
         QCOMPARE(label(3), QString("Review settings"));
         QSaveFile repair(f.paths.config); QVERIFY(repair.open(QIODevice::WriteOnly)); repair.write("{\"sources\":[],\"acquisition\":{\"automatic\":{\"enabled\":false}}}"); QVERIFY(repair.commit());
         QTRY_COMPARE(status(), QString("Active"));

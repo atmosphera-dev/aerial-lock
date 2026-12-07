@@ -9,6 +9,9 @@ namespace Aerial {
 class FormatSettings {
 public:
     explicit FormatSettings(const QJsonObject &formats = {});
+    const QString &regionChoice() const { return region; }
+    const QString &clockChoice() const { return clock; }
+    const QString &sizeChoice() const { return sizes; }
     QLocale effectiveLocale() const { return locale; }
     bool use12Hour() const;
     QString hoursText(QTime time, bool padded = false) const;
@@ -22,7 +25,7 @@ public:
     QString bytesText(quint64 value, const QString &sizes = {}) const;
 private:
     QString timePattern() const;
+    QString region, clock, sizes;
     QLocale locale;
-    QString clock, sizes;
 };
 }

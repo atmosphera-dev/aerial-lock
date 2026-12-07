@@ -18,6 +18,7 @@ foreach(kind IN ITEMS companion job)
 endforeach()
 add_library(aerial-client STATIC ${proxies} client-support.cpp blocking-client.cpp service-connection.cpp
     client-support.h blocking-client.h service-connection.h "${AERIAL_CLIENT_SOURCE}/common/config-document.cpp"
+    "${AERIAL_CLIENT_SOURCE}/common/format-settings.cpp"
     "${AERIAL_CLIENT_SOURCE}/common/acquisition-outcome.cpp")
 set_target_properties(aerial-client PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 target_include_directories(aerial-client PUBLIC "${AERIAL_CLIENT_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}")

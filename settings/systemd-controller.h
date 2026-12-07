@@ -16,6 +16,8 @@ class SystemdController : public QObject {
     Q_PROPERTY(QVariantMap idle READ idle NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QVariantMap operationErrors READ operationErrors NOTIFY changed)
+    Q_PROPERTY(QString lockReason READ lockReason NOTIFY changed)
+    Q_PROPERTY(bool locking READ locking NOTIFY changed)
 public:
     explicit SystemdController(QDBusConnection bus, QObject *parent = nullptr, int operationTimeoutMs = 30000);
     bool available() const { return connected; }
@@ -29,6 +31,9 @@ public:
     void setIdleWritesPending(bool pending);
     Q_INVOKABLE void operate(const QString &unit, const QString &operation);
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void lockNow();
+    QString lockReason() const;
+    bool locking() const { return !lockUnit.isEmpty(); }
 signals:
     void changed();
     void operationFinished(const QString &unit, const QString &operation, bool success);
@@ -62,6 +67,8 @@ private:
     void checkRecovery(const QString &unit, quint64 serial);
     QDBusConnection bus;
     QString owner, problem, problemUnit;
+    QString lockUnit, lockError;
+    quint64 lockSerial = 0;
     QVariantMap states;
     QMap<QString, Operation> operations;
     QVariantMap problemsByUnit;

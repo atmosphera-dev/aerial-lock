@@ -1,5 +1,6 @@
 #pragma once
 #include "client-support.h"
+#include "common/format-settings.h"
 #include <QDBusConnection>
 #include <QDBusPendingCall>
 #include <QSet>
@@ -16,6 +17,7 @@ class ServiceConnection : public QObject {
 public:
     struct Snapshot {
         QJsonObject user, effective;
+        FormatSettings formats{};
         QString revision;
         QVariantMap properties;
         QVariantList sources, jobs, clips, activity;
@@ -42,6 +44,8 @@ public:
     quint64 prune(bool dryRun);
     quint64 cancel(const QDBusObjectPath &job);
     quint64 clearActivity();
+    void listActivity(qulonglong before, uint limit, QObject *lifetime,
+                      std::function<void(QVariantList, QString)> complete);
 signals:
     void changed();
     void mutationFinished(quint64 intent, const QVariant &result, const QString &errorName);

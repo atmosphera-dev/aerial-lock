@@ -1,112 +1,28 @@
 #include "cache-controller.h"
+#include "activity-model.h"
 #include "../common/format-settings.h"
 #include "service-text.h"
-#include <QSet>
-#include <QDateTime>
-#include <algorithm>
 #include <limits>
-#include <tuple>
+#include <sys/statvfs.h>
+#include <QFile>
+#include <QRegularExpression>
 
 namespace Aerial::Settings {
 namespace {
-QString localTime(const QVariant &seconds)
+constexpr qint64 GB = 1000000000;
+constexpr qint64 TB = 1000 * GB;
+QString outcome(const QVariantMap &result, bool preview, const FormatSettings &format)
 {
-    return seconds.toLongLong() > 0 ? QDateTime::fromSecsSinceEpoch(seconds.toLongLong()).toLocalTime().toString("ddd h:mm AP") : "Not yet";
-}
-QString outcome(const QVariantMap &result, bool preview)
-{
-    return (preview ? "Can remove " : "Removed ") + CacheController::bytes(result.value("removedBytes").toULongLong())
-        + " in " + result.value("removedFiles").toString() + " files."
+    return (preview ? "Can remove " : "Removed ") + format.bytesText(result.value("removedBytes").toULongLong())
+        + " in " + format.numberText(result.value("removedFiles").toUInt()) + " files."
         + (result.value("protected").toBool() ? " Videos in use are protected." : " Videos in use stay.");
 }
-QString sumBytes(qulonglong a, qulonglong b)
+QString sumBytes(qulonglong a, qulonglong b, const FormatSettings &format)
 {
-    if (b <= std::numeric_limits<qulonglong>::max() - a) return CacheController::bytes(a + b);
-    // Aggregates beyond uint64 are already in the decimal-GB display range.
-    return QString::number(double((static_cast<long double>(a) + b) / 1000000000.L), 'f', 1) + " GB";
-}
-struct ActivityEvent {
-    QVariantMap job, details;
-    QString path, kind, state, reason;
-    qlonglong completed;
-    int downloaded;
-
-    explicit ActivityEvent(const QVariant &entry) : job(entry.toMap()), details(job.value("Details").toMap()),
-        path(job.value("path").toString()), kind(job.value("Kind").toString()), state(job.value("State").toString()),
-        reason(job.value("ErrorCode").toString()), completed(details.value("finishedAt").toLongLong()), downloaded(details.value("downloaded").toInt()) {}
-
-    bool terminal() const
-    {
-        return !job.value("Cancellable").toBool() && (state == "succeeded" || state == "failed" || state == "deferred" || state == "cancelled");
-    }
-    bool automaticNoWork() const
-    {
-        // Some older no-work receipts were marked failed. CacheFull alone is
-        // ambiguous: only the typed deferred automatic receipt is healthy.
-        if (kind != "automatic") return false;
-        if (state == "succeeded" || reason == "NoRemoteSources" || reason == "NoEligibleAssets") return true;
-        const auto disposition = outcome();
-        return state == "deferred" && (disposition == ServiceText::Outcome::Ready || disposition == ServiceText::Outcome::Waiting
-            || reason == "CacheTooSmall");
-    }
-    bool visibleOutcome() const
-    {
-        // Opening a confirmation is a preview, not a cleanup performed.
-        const bool preview = kind == "prune" && state == "succeeded" && details.value("dryRun").toBool();
-        return terminal() && !preview && (downloaded || !automaticNoWork());
-    }
-    ServiceText::Outcome outcome() const { return ServiceText::classify(reason, kind == "automatic" && state == "deferred"); }
-    bool groupable() const { return kind == "automatic" && !downloaded; }
-    QVariantList identity() const
-    {
-        return {kind, state, reason, job.value("SourceId"), job.value("AssetId"), job.value("AssetKey"),
-            details.value("sources"), details.value("errors")};
-    }
-};
-
-QPair<QString, QString> publishedClips(const ActivityEvent &event)
-{
-    QString summary = QString("Downloaded %1 videos").arg(event.downloaded);
-    QStringList titles;
-    QMap<QString, QString> sources;
-    for (const auto &value : event.details.value("downloadedClips").toList()) {
-        const auto clip = value.toMap();
-        const auto title = clip.value("title").toString();
-        if (!title.isEmpty()) titles << title;
-        sources.insert(clip.value("sourceId").toString(), clip.value("sourceName").toString());
-    }
-    // Old receipts have the count, but did not record every title or source.
-    if (titles.size() == event.downloaded) {
-        if (sources.size() > 1) summary += " from multiple sources";
-        else if (!sources.first().isEmpty()) summary += " from " + sources.first();
-    }
-    if (titles.isEmpty()) {
-        const auto title = event.details.value("assetTitle").toString();
-        if (!title.isEmpty()) titles << "Last recorded title: " + title;
-    }
-    return {summary, titles.join('\n')};
-}
-
-QVariantMap activityRow(const ActivityEvent &event)
-{
-    const auto clips = event.details.value("downloadedClips").toList();
-    const auto published = event.downloaded == 1 && clips.size() == 1 ? clips.first().toMap() : QVariantMap{};
-    const auto title = published.value("title", event.details.value("assetTitle")).toString();
-    const auto source = published.value("sourceName", event.details.value("sourceName")).toString();
-    const auto outcome = event.outcome();
-    const bool completedDownload = event.downloaded && event.automaticNoWork();
-    const bool failed = !completedDownload && (event.state == "failed" || ServiceText::isProblem(outcome));
-    const auto action = failed ? ServiceText::action(outcome, event.kind == "prune" ? "open-about" : "open-sources") : QString();
-    const auto subject = !title.isEmpty() ? title : event.kind == "refresh" ? QString("Check sources")
-        : event.kind == "prune" ? QString("Clean up storage") : QString("Download videos");
-    const auto message = failed && !event.reason.isEmpty() ? ServiceText::reason(event.reason) : QString();
-    const auto state = ServiceText::state(completedDownload ? QString("succeeded") : event.state);
-    const bool multiple = event.downloaded > 1;
-    const auto [label, clipTitles] = multiple ? publishedClips(event) : qMakePair(subject, QString());
-    return {{"title", label}, {"source", multiple ? QString() : source}, {"clipTitles", clipTitles},
-        {"outcome", message}, {"error", failed}, {"path", event.path}, {"state", state},
-        {"actionId", action}, {"actionLabel", ServiceText::actionLabel(action)}, {"sourceId", event.job.value("SourceId")},
-        {"count", 1}, {"completedAt", event.completed}, {"time", localTime(event.completed)}, {"glyph", failed ? "alert" : "checkcircle"}};
+    if (b <= std::numeric_limits<qulonglong>::max() - a) return format.bytesText(a + b);
+    const auto unit = format.bytesParts(std::numeric_limits<qulonglong>::max()).second;
+    const long double divisor = unit == "GiB" ? (1ULL << 30) : 1000000000ULL;
+    return format.numberText(double((static_cast<long double>(a) + b) / divisor), 1) + ' ' + unit;
 }
 }
 CacheController::CacheController(Client::ServiceConnection &service, QObject *parent) : QObject(parent), service(service), statusProjection(service)
@@ -129,12 +45,65 @@ QString CacheController::bytes(qulonglong value)
 {
     return Aerial::FormatSettings().bytesText(value);
 }
+QVariantList CacheController::storageChoices()
+{
+    QVariantList values;
+    for (qint64 gb : {2, 5, 10, 20, 50, 100, 200, 500, 1000}) values << gb * GB;
+    return values;
+}
+
+QString CacheController::storageSize(quint64 value, const FormatSettings &format)
+{
+    if (value >= TB)
+        return format.numberText(double(value) / TB, value % TB ? 1 : 0) + " TB";
+    return format.bytesText(value, "decimal");
+}
+
+std::optional<qint64> CacheController::storageLimitBytes(const QString &decimalGb)
+{
+    static const QRegularExpression digits("\\A[0-9]+\\z");
+    const auto trimmed = decimalGb.trimmed();
+    if (!digits.match(trimmed).hasMatch()) return std::nullopt;
+    bool ok = false;
+    const auto gb = trimmed.toLongLong(&ok);
+    if (!ok || gb < 1 || gb > std::numeric_limits<qint64>::max() / GB) return std::nullopt;
+    return gb * GB;
+}
+
+std::optional<quint64> CacheController::cacheDriveFree(const QString &path)
+{
+    struct statvfs stats{};
+    if (path.isEmpty() || statvfs(QFile::encodeName(path).constData(), &stats) != 0 || !stats.f_frsize)
+        return std::nullopt;
+    return quint64(stats.f_bavail) * stats.f_frsize;
+}
+
+QVariantMap CacheController::driveFacts(std::optional<quint64> available, bool usageKnown,
+    quint64 usage, quint64 limit, const FormatSettings &format)
+{
+    if (!available) return {};
+    const auto amount = storageSize(*available, format);
+    const bool cannotFit = usageKnown && limit > usage && limit - usage > *available;
+    return {{"cacheDriveFree", QVariant::fromValue(*available)},
+        {"driveFreeText", tr("%1 free on this drive").arg(amount)},
+        {"driveWarning", cannotFit
+            ? tr("This drive has room for about %1 more. Videos stop downloading when the drive is full.").arg(amount) : QString()}};
+}
+
+QVariantMap CacheController::driveFacts(quint64 limit) const
+{
+    const auto &snapshot = service.snapshot();
+    const auto &properties = snapshot.properties;
+    return driveFacts(driveAvailable, properties.value("UsageKnown").toBool(),
+                      properties.value("ManagedBytes").toULongLong(), limit, snapshot.formats);
+}
 QVariantMap CacheController::transfer() const
 {
     return StatusModel::transfer(service.snapshot());
 }
-QVariantMap CacheController::storageFacts(const QVariantMap &p)
+QVariantMap CacheController::storageFacts(const QVariantMap &p, const FormatSettings &format)
 {
+    const auto bytes = [&format](qulonglong value) { return format.bytesText(value); };
     const auto managed = p.value("ManagedBytes").toULongLong();
     const auto partial = qMin(managed, p.value("PartialBytes").toULongLong());
     const auto reserved = p.value("ReservedBytes").toULongLong(), limit = p.value("MaxBytes").toULongLong();
@@ -145,7 +114,7 @@ QVariantMap CacheController::storageFacts(const QVariantMap &p)
     const auto remaining = managed <= limit ? limit - managed : 0ULL;
     const bool over = managed > limit || reserved > remaining;
     const auto free = over ? 0ULL : remaining - reserved;
-    const auto overage = !over ? QString() : managed > limit ? sumBytes(managed - limit, reserved) : bytes(reserved - remaining);
+    const auto overage = !over ? QString() : managed > limit ? sumBytes(managed - limit, reserved, format) : bytes(reserved - remaining);
     const bool known = p.value("UsageKnown").toBool();
     const long double denominator = qMax(static_cast<long double>(limit), used);
     QVariantList segments, legend;
@@ -174,35 +143,11 @@ QVariantList CacheController::activity() const
 }
 QVariantList CacheController::projectActivity(QVariantList jobs)
 {
-    QList<ActivityEvent> events;
-    for (const auto &job : jobs) {
-        ActivityEvent event(job);
-        if (event.visibleOutcome()) events << std::move(event);
-    }
-    std::sort(events.begin(), events.end(), [](const ActivityEvent &a, const ActivityEvent &b) {
-        return std::tie(a.completed, a.path) > std::tie(b.completed, b.path);
-    });
-    QVariantList result;
-    QSet<QString> seen;
-    QVariantList previous;
-    for (const auto &event : events) {
-        if (!event.path.isEmpty() && seen.contains(event.path)) continue;
-        if (!event.path.isEmpty()) seen.insert(event.path);
-        const auto identity = event.groupable() ? event.identity() : QVariantList{};
-        if (!identity.isEmpty() && identity == previous) {
-            auto row = result.last().toMap();
-            row["count"] = row.value("count").toInt() + 1;
-            result.last() = row;
-        } else {
-            result << activityRow(event);
-            previous = identity;
-        }
-    }
-    return result;
+    return ActivityModel::projectJobs(std::move(jobs));
 }
 QVariantMap CacheController::cleanup() const
 {
-    return {{"state", cleanupState}, {"visible", cleanupVisible}, {"message", pruneResult.isEmpty() ? QString() : outcome(pruneResult, preview)}, {"error", problem}};
+    return {{"state", cleanupState}, {"visible", cleanupVisible}, {"message", pruneResult.isEmpty() ? QString() : outcome(pruneResult, preview, service.snapshot().formats)}, {"error", problem}};
 }
 QString CacheController::actionReason() const
 {
@@ -233,6 +178,7 @@ void CacheController::confirmCleanup() { if (cleanupVisible && cleanupState == "
 void CacheController::dismissCleanup() { if (cleanupVisible) { cleanupVisible = false; emit changed(); } }
 void CacheController::sampled()
 {
+    driveAvailable = cacheDriveFree(service.snapshot().properties.value("Paths").toMap().value("cache").toString());
     if (!jobPath.isEmpty()) {
         if (service.uniqueOwner() != jobOwner) {
             jobPath.clear(); cleanupState = "error"; problem = "The service changed while cleaning up. Check Recent activity before trying again.";

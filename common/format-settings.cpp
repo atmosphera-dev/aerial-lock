@@ -37,8 +37,8 @@ QString withoutYear(QString pattern)
 }
 
 FormatSettings::FormatSettings(const QJsonObject &formats)
-    : locale(selectedLocale(formats.value("region").toString())), clock(formats.value("clock").toString()),
-      sizes(formats.value("sizes").toString()) {}
+    : region(formats.value("region").toString()), clock(formats.value("clock").toString("system")),
+      sizes(formats.value("sizes").toString("decimal")), locale(selectedLocale(region)) {}
 
 bool FormatSettings::use12Hour() const
 {

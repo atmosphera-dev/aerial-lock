@@ -25,7 +25,14 @@ public:
     Q_INVOKABLE void confirmCleanup();
     Q_INVOKABLE void dismissCleanup();
     static QString bytes(qulonglong value);
-    static QVariantMap storageFacts(const QVariantMap &properties);
+    static QVariantMap storageFacts(const QVariantMap &properties, const FormatSettings &format = FormatSettings());
+    static std::optional<quint64> cacheDriveFree(const QString &path);
+    static QVariantMap driveFacts(std::optional<quint64> available, bool usageKnown,
+                                  quint64 usage, quint64 limit, const FormatSettings &format);
+    static QVariantList storageChoices();
+    static QString storageSize(quint64 value, const FormatSettings &format);
+    static std::optional<qint64> storageLimitBytes(const QString &decimalGb);
+    QVariantMap driveFacts(quint64 limit) const;
     static QVariantList projectActivity(QVariantList jobs);
 signals:
     void changed();
@@ -40,5 +47,6 @@ private:
     QVariantMap pruneResult;
     bool preview = true;
     bool cleanupVisible = false;
+    std::optional<quint64> driveAvailable;
 };
 }

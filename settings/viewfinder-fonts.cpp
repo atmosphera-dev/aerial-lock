@@ -4,19 +4,23 @@
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonObject>
 #include <QSet>
 
 namespace Aerial::Settings {
+QVariantList readClockFontCatalogue(const QString &bundle)
+{
+    if (bundle.isEmpty()) return {};
+    QFile file(bundle + "/Themes/fonts/catalog.json");
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 32 * 1024) return {};
+    return QJsonDocument::fromJson(file.readAll()).array().toVariantList();
+}
+
 void registerViewfinderFonts(const QString &bundle)
 {
     const QDir fonts(bundle + "/Themes/fonts");
-    QFile catalogue(fonts.filePath("catalog.json"));
-    if (!catalogue.open(QIODevice::ReadOnly) || catalogue.size() > 32 * 1024) return;
     static QSet<QString> loaded;
-    const auto entries = QJsonDocument::fromJson(catalogue.readAll()).array();
-    for (const auto &value : entries) {
-        const auto entry = value.toObject();
+    for (const auto &value : readClockFontCatalogue(bundle)) {
+        const auto entry = value.toMap();
         const auto family = entry.value("family").toString();
         const auto file = entry.value("file").toString();
         QStringList paths;

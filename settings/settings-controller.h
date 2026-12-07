@@ -7,6 +7,9 @@
 #include "systemd-controller.h"
 #include "theme-catalog.h"
 #include "notices-model.h"
+#include "activity-model.h"
+#include "poster-provider.h"
+#include "transfer-rate.h"
 #include <QObject>
 #include <QVariantMap>
 #include <optional>
@@ -33,6 +36,11 @@ class SettingsController : public QObject {
     Q_PROPERTY(Aerial::Settings::SystemdController *systemd READ systemd CONSTANT)
     Q_PROPERTY(QVariantMap about READ about NOTIFY changed)
     Q_PROPERTY(QVariantMap tray READ tray NOTIFY trayChanged)
+    Q_PROPERTY(QVariantMap formats READ formats NOTIFY changed)
+    Q_PROPERTY(QVariantMap clockFontChoices READ clockFontChoices NOTIFY changed)
+    Q_PROPERTY(QVariantMap viewfinder READ viewfinder NOTIFY changed)
+    Q_PROPERTY(bool activityAvailable READ activityAvailable NOTIFY changed)
+    Q_PROPERTY(bool activityMore READ activityMore NOTIFY changed)
 public:
     enum Page { OverviewPage = 0, SourcesPage, DownloadsPage, LockPage, AboutPage };
     Q_ENUM(Page)
@@ -60,6 +68,23 @@ public:
     QVariantMap about() const;
     QVariantMap tray() const { return trayState; }
     QVariantMap serviceProperties() const { return service.snapshot().properties; }
+    QVariantMap formats() const;
+    QVariantMap clockFontChoices() const;
+    const FormatSettings &formatSettings() const { return service.snapshot().formats; }
+    QVariantMap viewfinder() const;
+    std::shared_ptr<PosterIndex> posterIndex() const { return posters; }
+    bool activityAvailable() const { return service.snapshot().activityAvailable; }
+    bool activityMore() const { return moreActivity && !loadingActivity && !history.isEmpty(); }
+    Q_INVOKABLE QVariantMap activity(const QString &filter = {}) const;
+    Q_INVOKABLE void loadMoreActivity();
+    Q_INVOKABLE void clearActivity();
+    Q_INVOKABLE void retryActivitySource(const QString &source);
+    Q_INVOKABLE void performOutcomeAction(const QString &action, const QStringList &scope);
+    Q_INVOKABLE QVariantMap themePreview(const QString &theme, const QDateTime &at) const;
+    Q_INVOKABLE void setClockFont(const QString &theme, const QString &family);
+    Q_INVOKABLE QUrl clockFontFile(const QString &relative) const;
+    Q_INVOKABLE QString clockFontSample(const QDateTime &at) const;
+    Q_INVOKABLE bool setStorageLimitGb(const QString &gb);
     void setTrayState(const QVariantMap &state) { if (trayState != state) { trayState = state; emit trayChanged(); } }
     Q_INVOKABLE void showTray(bool on) { emit trayChangeRequested(on); }
     Q_INVOKABLE void setColor(const QString &color);
@@ -84,11 +109,14 @@ signals:
     void trayChanged();
     void trayChangeRequested(bool on);
 private:
+    FormatSettings previewFormats() const;
     struct Edit { QString key; QVariant value; EditBase base; };
     struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
     EditBase editBase(const QString &key) const;
     bool overlaps(const Edit &edit) const;
     QString enqueueEdit(const QString &key, const QVariant &value, EditBase base);
+    QString clockFont(const QString &theme) const;
+    QJsonObject projectedDetails() const;
     QVariantMap projectEdit(const QString &key) const;
     QVariantMap fallbackBackgroundControl(const QVariantMap &descriptor) const;
     void imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error);
@@ -99,6 +127,7 @@ private:
     void observeWallpaperMode();
     void dispatchEdit();
     void observeIdleWrites();
+    void sampleViewfinder();
     Client::ServiceConnection &service;
     PortalClient portalClient;
     SourcesController sourceController;
@@ -107,6 +136,14 @@ private:
     SystemdController systemdController;
     NoticesModel noticesModel;
     StillImageResolver wallpaper;
+    ClipsModel clips;
+    TransferRate rate;
+    std::shared_ptr<PosterIndex> posters = std::make_shared<PosterIndex>();
+    QString historyOwner;
+    QVariantList newestHistory, history;
+    quint64 activityEpoch = 0, clearingActivity = 0;
+    bool moreActivity = false, loadingActivity = false;
+    QString activityError;
     bool desktopWallpaperSelected = false;
     quint64 imageRequest = 0;
     EditBase imageRequestBase;

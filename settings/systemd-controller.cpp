@@ -3,7 +3,24 @@
 #include "common/client/client-support.h"
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QDBusMetaType>
+#include <QDBusVariant>
+#include <QCoreApplication>
 #include <QTimer>
+#include <tuple>
+
+using LockUnitProperty = std::tuple<QString, QDBusVariant>;
+using LockUnitProperties = QList<LockUnitProperty>;
+using LockCommand = std::tuple<QString, QStringList, bool>;
+using LockCommands = QList<LockCommand>;
+using LockAuxiliaryUnit = std::tuple<QString, LockUnitProperties>;
+using LockAuxiliaryUnits = QList<LockAuxiliaryUnit>;
+Q_DECLARE_METATYPE(LockUnitProperty)
+Q_DECLARE_METATYPE(LockUnitProperties)
+Q_DECLARE_METATYPE(LockCommand)
+Q_DECLARE_METATYPE(LockCommands)
+Q_DECLARE_METATYPE(LockAuxiliaryUnit)
+Q_DECLARE_METATYPE(LockAuxiliaryUnits)
 
 namespace Aerial::Settings {
 namespace {
@@ -43,6 +60,7 @@ void SystemdController::ownerChanged(const QString &, const QString &, const QSt
 void SystemdController::adopt(const QString &next)
 {
     ++generation; owner = next; connected = false; states.clear(); samples.clear();
+    if (!lockUnit.isEmpty()) { lockUnit.clear(); lockError = "The user manager changed while starting the lock screen."; }
     problemsByUnit.clear(); recoveryByUnit.clear(); problemUnit.clear();
     const auto previous = operations; operations.clear();
     for (auto it = previous.begin(); it != previous.end(); ++it) emit operationFinished(it.key(), it->kind, false);
@@ -58,7 +76,7 @@ void SystemdController::subscribe()
             QTimer::singleShot(1000, this, [this, epoch] { if (epoch == generation && !connected && !owner.isEmpty()) subscribe(); });
             return;
         }
-        connected = true; problem.clear(); refresh();
+        connected = true; problem.clear(); refresh(); emit changed();
     });
 }
 void SystemdController::call(const QString &method, const QVariantList &arguments, std::function<void(const QDBusMessage &)> complete)
@@ -68,6 +86,43 @@ void SystemdController::call(const QString &method, const QVariantList &argument
     watch(this, bus.asyncCall(request, 15000), [this, epoch, complete = std::move(complete)](const QDBusMessage &message) { if (epoch == generation) complete(message); });
 }
 void SystemdController::refresh() { if (connected) for (const auto &unit : allowed) sample(unit); }
+
+QString SystemdController::lockReason() const
+{
+    if (!available()) return "Lock now needs the systemd user manager.";
+    return lockError;
+}
+
+void SystemdController::lockNow()
+{
+    if (!available() || locking()) return;
+    qDBusRegisterMetaType<LockUnitProperty>();
+    qDBusRegisterMetaType<LockUnitProperties>();
+    qDBusRegisterMetaType<LockCommand>();
+    qDBusRegisterMetaType<LockCommands>();
+    qDBusRegisterMetaType<LockAuxiliaryUnit>();
+    qDBusRegisterMetaType<LockAuxiliaryUnits>();
+    const auto command = QStringLiteral(AERIAL_SETTINGS_LOCK_COMMAND);
+    QStringList environment;
+    for (const auto *key : {"WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID", "HYPRLAND_INSTANCE_SIGNATURE",
+                           "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS"})
+        if (qEnvironmentVariableIsSet(key)) environment << QString::fromLatin1(key) + '=' + qEnvironmentVariable(key);
+    const LockUnitProperties properties{
+        {"ExecStart", QDBusVariant(QVariant::fromValue(LockCommands{{command, {command}, false}}))},
+        {"Environment", QDBusVariant(environment)}, {"UnsetEnvironment", QDBusVariant(QStringList{"AERIAL_LOCK_SHELL"})},
+        {"CollectMode", QDBusVariant(QString("inactive-or-failed"))}, {"Description", QDBusVariant(QString("aerial-lock session lock"))}
+    };
+    lockError.clear();
+    lockUnit = QString("aerial-lock-settings-%1-%2.service").arg(QCoreApplication::applicationPid()).arg(++lockSerial);
+    call("StartTransientUnit", {lockUnit, "fail", QVariant::fromValue(properties), QVariant::fromValue(LockAuxiliaryUnits{})},
+        [this](const QDBusMessage &message) {
+            const QDBusPendingReply<QDBusObjectPath> reply(message);
+            if (reply.isError()) lockError = "Couldn't start the lock screen: " + reply.error().name().section('.', -1);
+            lockUnit.clear();
+            emit changed();
+        });
+    emit changed();
+}
 void SystemdController::callOperation(const QString &unit, const QString &method, const QVariantList &arguments, std::function<void(const QDBusMessage &)> complete)
 {
     if (!operations.contains(unit)) return;

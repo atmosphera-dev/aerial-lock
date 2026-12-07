@@ -1,5 +1,8 @@
 #include "fixture.h"
 #include "service-text.h"
+#include "theme-preview.h"
+#include "viewfinder-fonts.h"
+#include <QBuffer>
 #include <QSaveFile>
 #include <QDBusReply>
 #include <QDBusPendingCallWatcher>
@@ -29,6 +32,249 @@ const QString interval = "acquisition.checkIntervalSeconds";
 class ModelTest : public QObject {
     Q_OBJECT
 private slots:
+    void storageDriveAndLimit()
+    {
+        const quint64 gb = 1000000000;
+        QVariantList expected;
+        for (const auto value : {2, 5, 10, 20, 50, 100, 200, 500, 1000}) expected << qint64(value * gb);
+        QCOMPARE(CacheController::storageChoices(), expected);
+        QCOMPARE(CacheController::storageLimitBytes("300"), std::optional<qint64>(300 * gb));
+        for (const auto *bad : {"", "0", "-1", "2.5", "9223372037", "NaN"})
+            QVERIFY(!CacheController::storageLimitBytes(bad).has_value());
+        const FormatSettings format({{"region", "en_US"}});
+        const auto fact = [&](quint64 limit, bool known = true) {
+            return CacheController::driveFacts(1400 * gb, known, 50 * gb, limit, format);
+        };
+        QCOMPARE(fact(1450 * gb).value("driveFreeText").toString(), "1.4 TB free on this drive");
+        QVERIFY(fact(1450 * gb).value("driveWarning").toString().isEmpty());
+        QVERIFY(fact(1450 * gb + 1).value("driveWarning").toString().contains("1.4 TB more"));
+        QVERIFY(fact(1450 * gb + 1, false).value("driveWarning").toString().isEmpty());
+        QVERIFY(CacheController::driveFacts(std::nullopt, true, 50 * gb, 100 * gb, format).isEmpty());
+        QTemporaryDir path;
+        QVERIFY(path.isValid() && CacheController::cacheDriveFree(path.path()).has_value());
+        QVERIFY(!CacheController::cacheDriveFree(path.filePath("missing")).has_value());
+    }
+
+    void viewfinderProjection()
+    {
+        const auto now = QDateTime(QDate(2026, 12, 7), QTime(20, 5));
+        const auto at = now.toSecsSinceEpoch();
+        ClipsModel inventory;
+        inventory.sample({QVariantMap{{"key", "old"}, {"sourceId", "a"}, {"completedAt", at - 10}, {"posterPath", "/somewhere"}},
+                          QVariantMap{{"key", "new"}, {"sourceId", "a"}, {"completedAt", at}, {"name", "New film"}}});
+        QCOMPARE(inventory.newest().value("key").toString(), "new");
+        QCOMPARE(inventory.newestBySource().value("a").toMap().value("key").toString(), "old");
+        QCOMPARE(inventory.readyBySource().value("a").toUInt(), 2u);
+        const QVariantList records{
+            QVariantMap{{"kind", "check"}, {"firstAt", at - 60}, {"lastAt", at}, {"count", 3}, {"manifestChanged", true}},
+            QVariantMap{{"kind", "download"}, {"firstAt", at - 86400}, {"lastAt", at - 86400}, {"count", 1},
+                {"clips", QVariantList{QVariantMap{{"key", "old"}, {"name", "Older film"}, {"bytes", 1024}}}}}};
+        const FormatSettings formats({{"region", "en_US"}, {"clock", "12"}, {"sizes", "binary"}});
+        const auto projection = ActivityModel::project(records, inventory, formats, {}, now);
+        const auto groups = projection.value("groups").toList();
+        QCOMPARE(groups.size(), 2);
+        QCOMPARE(groups.first().toMap().value("label").toString(), "Today");
+        QCOMPARE(groups.last().toMap().value("label").toString(), "Yesterday");
+        const auto check = groups.first().toMap().value("rows").toList().first().toMap();
+        QCOMPARE(check.value("detail").toString(), "Catalogue updated");
+        QCOMPARE(check.value("repeat").toString(),
+                 "3 times since " + QLocale("en_US").toString(QTime(20, 4), QLocale::ShortFormat));
+        const auto downloads = ActivityModel::project(records, inventory, formats, "download", now).value("groups").toList();
+        QCOMPARE(downloads.size(), 1);
+        const auto row = downloads.first().toMap().value("rows").toList().first().toMap().value("clips").toList().first().toMap();
+        QCOMPARE(row.value("poster").toString(), "image://posters/old");
+        QCOMPARE(row.value("sizeText").toString(), "1.0 KiB");
+        const auto theme = ThemePreview::build(AERIAL_SETTINGS_TEST_SOURCE, {}, formats,
+            now, "Macintosh.qml", inventory.newest(), QUrl("file:///wallpaper.png"));
+        QVERIFY(!theme.value("inputEnabled").toBool());
+        QCOMPARE(theme.value("clock").toMap().value("timeText").toString(),
+                 QLocale("en_US").toString(QTime(20, 5), QLocale::ShortFormat));
+        QCOMPARE(theme.value("clipName").toString(), "New film");
+        QCOMPARE(theme.value("backdrop").toUrl(), QUrl("file:///wallpaper.png"));
+        QVERIFY(ThemePreview::build(AERIAL_SETTINGS_TEST_SOURCE, {}, formats, now, "../evil.qml", {}, {}).isEmpty());
+        QCOMPARE(readClockFontCatalogue(AERIAL_SETTINGS_TEST_SOURCE).size(), 16);
+        QVERIFY(readClockFontCatalogue(QString()).isEmpty());
+    }
+    void previewProjectsCaptionAndPlacementWithoutReResolvingMetadata()
+    {
+        const QJsonObject details{{"name", QJsonObject{{"show", false}, {"position", "bottom-left"}}},
+            {"caption", QJsonObject{{"show", true}, {"position", "top-right"}}}};
+        const QJsonObject settings{{"lockScreen", QJsonObject{{"details", details}}}};
+        const QVariantMap clip{{"name", "Fixture film"}, {"posterCaption", "A bend in the river"}};
+        const auto preview = ThemePreview::build(AERIAL_SETTINGS_TEST_SOURCE, settings, FormatSettings{},
+            QDateTime(QDate(2026, 12, 7), QTime(12, 58)), "Macintosh.qml", clip, {});
+        QCOMPARE(preview.value("poi").toMap().value("text").toString(), "A bend in the river");
+        QCOMPARE(preview.value("details").toMap(), details.toVariantMap());
+    }
+
+    void clockPickerProjectsChoicesAndLocale()
+    {
+        Fixture fixture; QVERIFY(fixture.start());
+        auto &settings = *fixture.controller;
+        QCOMPARE(settings.themes()->clockFonts().size(), 16);
+        QCOMPARE(settings.clockFontChoices().value("Windows7.qml").toString(), QString());
+        fixture.cli({"config", "set", "formats.region", "\"en_US\""});
+        fixture.cli({"config", "set", "formats.clock", "\"12\""});
+        const auto reference = QDateTime(QDate(2026, 12, 7), QTime(12, 58));
+        const FormatSettings twelve({{"region", "en_US"}, {"clock", "12"}});
+        QTRY_COMPARE(settings.clockFontSample(reference), twelve.timeText(reference.time()));
+        fixture.cli({"config", "set", "formats.clock", "\"24\""});
+        const FormatSettings twentyFour({{"region", "en_US"}, {"clock", "24"}});
+        QTRY_COMPARE(settings.clockFontSample(reference), twentyFour.timeText(reference.time()));
+        settings.setClockFont("Windows7.qml", "Inter");
+        QCOMPARE(settings.clockFontChoices().value("Windows7.qml").toString(), "Inter");
+        QCOMPARE(settings.clockFontChoices().value("Macintosh.qml").toString(), QString());
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+    }
+
+    void previewProjectsPendingAndQueuedEdits()
+    {
+        Fixture fixture; QVERIFY(fixture.start());
+        auto &settings = *fixture.controller;
+        fixture.cli({"config", "set", "formats.clock", "\"24\""});
+        QTRY_COMPARE(settings.formats().value("clock").toString(), QString("24"));
+        const QDateTime at(QDate(2026, 12, 7), QTime(20, 5));
+        const auto preview = [&](const QString &theme = "Macintosh.qml") { return settings.themePreview(theme, at); };
+        settings.setClockFont("Macintosh.qml", "Inter"); // in flight
+        settings.edit("formats.region", "en_US");
+        settings.edit("formats.clock", "12");
+        settings.edit("powerActions.enabled", true);
+        settings.edit("lockScreen.details.name.position", "top-right");
+        settings.edit("lockScreen.details.name.show", false); // queued behind the font
+        settings.edit("lockScreen.details.caption.position", "center");
+        QVERIFY(settings.hasUnsavedEdits());
+        QCOMPARE(settings.formats().value("clock").toString(), QString("24"));
+        const auto projected = preview();
+        const auto clock = projected.value("clock").toMap();
+        QCOMPARE(clock.value("now").toDateTime(), at);
+        QVERIFY(clock.value("use12Hour").toBool());
+        QCOMPARE(clock.value("timeText").toString(), QLocale("en_US").toString(at.time(), QLocale::ShortFormat));
+        QCOMPARE(settings.clockFontSample(at), clock.value("timeText").toString());
+        QVERIFY(projected.value("powerEnabled").toBool());
+        QCOMPARE(projected.value("clockFonts").toMap().value("Macintosh").toString(), QString("Inter"));
+        QVERIFY(preview("Windows7.qml").value("clockFonts").toMap().value("Windows7").toString().isEmpty());
+        const auto details = projected.value("details").toMap();
+        QCOMPARE(details.value("name").toMap().value("position").toString(), QString("top-right"));
+        QCOMPARE(details.value("caption").toMap().value("position").toString(), QString("center"));
+        QVERIFY(!details.value("name").toMap().value("show").toBool() && details.value("caption").toMap().value("show").toBool());
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        settings.setClockFont("Macintosh.qml", "");
+        QVERIFY(settings.hasUnsavedEdits());
+        QVERIFY(preview().value("clockFonts").toMap().value("Macintosh").toString().isEmpty());
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+    }
+
+    void retainedFormatsFollowOnlyVerifiedSettings()
+    {
+        Fixture fixture; QVERIFY(fixture.start());
+        auto &service = *fixture.service;
+        auto &settings = *fixture.controller;
+        fixture.cli({"config", "set", "formats.region", "\"en_US\""});
+        fixture.cli({"config", "set", "formats.sizes", "\"binary\""});
+        fixture.cli({"config", "set", "formats.clock", "\"24\""});
+        QTRY_COMPARE(settings.formats().value("clock").toString(), QString("24"));
+        QVERIFY(service.ready());
+        const auto readback = QJsonDocument::fromJson(fixture.cli({"config", "show", "--json"})).object();
+        QCOMPARE(readback.value("formats").toObject().value("clock").toString(), QString("24"));
+
+        const auto evening = QDateTime(QDate(2026, 12, 7), QTime(20, 5));
+        const auto clock = [&] { return settings.themePreview("Macintosh.qml", evening).value("clock").toMap(); };
+        const auto upcoming = [&] { return QDateTime::fromSecsSinceEpoch(service.snapshot().properties.value("NextCheck").toLongLong()); };
+        QTRY_VERIFY(upcoming() > QDateTime::currentDateTime());
+        const auto oldSchedule = upcoming().toString("HH:mm");
+        const auto oldLimit = settings.viewfinder().value("limit").toString();
+        QVERIFY(oldLimit.endsWith(" GiB"));
+        QVERIFY(settings.cache()->facts().value("usage").toString().contains(oldLimit));
+        QCOMPARE(settings.viewfinder().value("nextCheck").toString(), oldSchedule);
+        QCOMPARE(clock().value("timeText").toString(), QString("20:05"));
+        QVERIFY(clock().value("meridiem").toString().isEmpty());
+
+        const auto oldOwner = service.uniqueOwner();
+        const auto oldRevision = service.snapshot().revision;
+        bool sawOutage = false, sawTransientFormat = false;
+        connect(&settings, &SettingsController::changed, &settings, [&] {
+            const bool retained = !service.ready();
+            sawOutage |= retained;
+            const auto shownClock = settings.formats().value("clock").toString();
+            sawTransientFormat |= shownClock != (service.snapshot().revision == oldRevision ? "24" : "12");
+            if (retained) sawTransientFormat |= shownClock != "24" || clock().value("timeText") != "20:05"
+                || settings.viewfinder().value("nextCheck") != oldSchedule || settings.viewfinder().value("limit") != oldLimit;
+        });
+        fixture.daemon.terminate(); QVERIFY(fixture.daemon.waitForFinished(5000));
+        QTRY_VERIFY(settings.reconnecting());
+        QVERIFY(sawOutage);
+        QCOMPARE(service.snapshot().revision, oldRevision);
+        QCOMPARE(settings.formats().value("clock").toString(), QString("24"));
+
+        // A different on-disk preference is not published until a new owner
+        // verifies it. Keep the original 24-hour override throughout the outage.
+        auto changed = readback;
+        changed["formats"] = QJsonObject{{"region", "en_US"}, {"clock", "12"}, {"sizes", "decimal"}};
+        QSaveFile config(fixture.paths.config); QVERIFY(config.open(QIODevice::WriteOnly));
+        QVERIFY(config.write(QJsonDocument(changed).toJson()) > 0); QVERIFY(config.commit());
+        QCOMPARE(settings.formats().value("clock").toString(), QString("24"));
+        fixture.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {});
+        QVERIFY(fixture.daemon.waitForStarted());
+        QTRY_VERIFY(service.ready() && service.uniqueOwner() != oldOwner);
+        QVERIFY(service.snapshot().revision != oldRevision);
+        QCOMPARE(settings.formats().value("clock").toString(), QString("12"));
+        QCOMPARE(clock().value("timeText").toString(), QLocale("en_US").toString(evening.time(), QLocale::ShortFormat));
+        QCOMPARE(clock().value("meridiem").toString(), QLocale("en_US").pmText());
+        QTRY_VERIFY(upcoming() > QDateTime::currentDateTime());
+        QCOMPARE(settings.viewfinder().value("nextCheck").toString(), QLocale("en_US").toString(upcoming().time(), QLocale::ShortFormat));
+        const auto newLimit = settings.viewfinder().value("limit").toString();
+        QVERIFY(newLimit.endsWith(" GB"));
+        QVERIFY(settings.cache()->facts().value("usage").toString().contains(newLimit));
+        QVERIFY(!sawTransientFormat);
+    }
+
+    void rollingTransferRate()
+    {
+        qint64 time = 100;
+        TransferRate rate([&time] { return time; });
+        rate.sample("job", 100);
+        QVERIFY(!rate.timeLeft(300));
+        time += 1000;
+        rate.sample("job", 200);
+        QCOMPARE(rate.rate(), 100.0);
+        QCOMPARE(*rate.timeLeft(310), 2u);
+        time += 300;
+        rate.sample("job", 200);
+        QCOMPARE(rate.rate(), 100.0);
+        time += 5001;
+        QCOMPARE(rate.rate(), 0.0);
+        QVERIFY(!rate.timeLeft(310));
+        rate.sample("another", 200);
+        QCOMPARE(*rate.timeLeft(200), 0u);
+        QVERIFY(!rate.timeLeft(0));
+    }
+
+    void posterOwnership()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QVERIFY(QDir(root.path()).mkdir("posters"));
+        const QString key(64, QLatin1Char('f'));
+        const auto cache = root.filePath("managed-v1");
+        const auto path = root.filePath("posters/" + key + ".jpg");
+        QImage poster(40, 20, QImage::Format_RGB32);
+        poster.fill(Qt::red);
+        QVERIFY(poster.save(path, "JPEG"));
+        auto index = std::make_shared<PosterIndex>();
+        PosterProvider provider(index);
+        index->update(cache, {QVariantMap{{"key", key}, {"posterPath", root.filePath("different.jpg")}}});
+        QVERIFY(provider.requestImage(key, nullptr, {}).isNull());
+        index->update(cache, {QVariantMap{{"key", key}, {"posterPath", path}}});
+        QSize size;
+        QCOMPARE(provider.requestImage(key, &size, {20, 20}).size(), QSize(20, 10));
+        QCOMPARE(size, poster.size());
+        QVERIFY(provider.requestImage("../" + key, nullptr, {}).isNull());
+        const auto moved = root.filePath("other.jpg");
+        QVERIFY(QFile::rename(path, moved));
+        QVERIFY(QFile::link(moved, path));
+        QVERIFY(provider.requestImage(key, nullptr, {}).isNull());
+    }
+
     void activityUsesHumanTextAndJobIdentity()
     {
         const QVariantMap first{{"path", "/jobs/one"}, {"Kind", "acquire"}, {"State", "failed"}, {"ErrorCode", "NoRemoteSources"},
@@ -194,6 +440,56 @@ private slots:
         QVERIFY(facts.value("attention").toBool());
         QCOMPARE(facts.value("primaryActionId").toString(), "open-sources");
     }
+    void statusSeverityComesFromPublishedOutcome()
+    {
+        Client::ServiceConnection::Snapshot snapshot;
+        snapshot.properties = {{"State", "error"}, {"DeferReason", "Timeout"}, {"Outcome", "waiting"}};
+        QVERIFY(!StatusModel::project(snapshot).value("attention").toBool());
+        snapshot.properties["Outcome"] = "connection-failed";
+        QVERIFY(StatusModel::project(snapshot).value("attention").toBool());
+        QCOMPARE(StatusModel::project(snapshot).value("primaryActionId").toString(), "fetch-videos-again");
+        snapshot.properties["OutcomeOperation"] = "observation";
+        QCOMPARE(StatusModel::project(snapshot).value("primaryActionId").toString(), "retry-check");
+        snapshot.properties["Outcome"] = "cache-full";
+        snapshot.properties["ReadyClips"] = 2;
+        const auto status = StatusModel::project(snapshot);
+        QVERIFY(!status.value("attention").toBool());
+        QCOMPARE(status.value("statusHeading").toString(), QString("Storage full: 2 videos ready"));
+    }
+    void legacyActivityIsNotAnIncident()
+    {
+        const auto now = QDateTime(QDate(2026, 12, 7), QTime(18, 5));
+        const auto at = now.toSecsSinceEpoch();
+        const QVariantList records{
+            QVariantMap{{"kind", "problem"}, {"reason", "Timeout"}, {"actionId", "retry"}, {"firstAt", at}, {"lastAt", at}, {"count", 3}},
+            QVariantMap{{"kind", "problem"}, {"outcome", "connection-failed"}, {"operation", "refresh"},
+                {"scope", QStringList{"a", "b"}}, {"sourceNames", QStringList{"Apple TV", "Renamed source"}},
+                {"firstAt", now.addDays(-1).toSecsSinceEpoch()}, {"lastAt", at}, {"count", 38}}};
+        const FormatSettings formats({{"region", "en_US"}, {"clock", "12"}});
+        const auto projected = ActivityModel::project(records, ClipsModel{}, formats, {}, now);
+        const auto rows = projected.value("recent").toList();
+        QCOMPARE(projected.value("problems").toString(), "1");
+        QCOMPARE(rows.at(0).toMap().value("severity").toString(), "normal");
+        QVERIFY(rows.at(0).toMap().value("actionId").toString().isEmpty());
+        const auto incident = rows.at(1).toMap();
+        QCOMPARE(incident.value("source").toString(), "Apple TV, Renamed source");
+        QCOMPARE(incident.value("actionId").toString(), "retry-check");
+        QCOMPARE(incident.value("scope").toStringList(), (QStringList{"a", "b"}));
+        QVERIFY(incident.value("repeat").toString().startsWith("38 times since "));
+        QVERIFY(incident.value("repeat").toString().contains(formats.effectiveLocale().toString(now.addDays(-1).date(), QLocale::ShortFormat)));
+    }
+    void outcomeRetryRequiresTheWholeEligibleScope()
+    {
+        const QVariantList sources{
+            QVariantMap{{"id", "apple"}, {"enabled", true}, {"type", "apple"}},
+            QVariantMap{{"id", "community"}, {"enabled", true}, {"type", "community"}},
+            QVariantMap{{"id", "local"}, {"enabled", true}, {"type", "folder"}},
+            QVariantMap{{"id", "off"}, {"enabled", false}, {"type", "community"}}};
+        QCOMPARE(SourcesController::validatedOutcomeRetryScope(sources, {"apple", "community", "apple"}),
+                 (QStringList{"apple", "community"}));
+        for (const auto &unavailable : {"removed", "local", "off", ""})
+            QVERIFY(SourcesController::validatedOutcomeRetryScope(sources, {"apple", unavailable}).isEmpty());
+    }
     void statusFacts()
     {
         Client::ServiceConnection::Snapshot snapshot;
@@ -239,6 +535,10 @@ private slots:
         QVERIFY(QJsonDocument::fromJson(fixture.cli({"config", "show", "--json"})).object().value("acquisition").toObject().value("automatic").toObject().value("enabled").toBool());
         QSignalSpy navigation(&settings, &SettingsController::pageRequested);
         settings.dispatchAction("open-sources"); QCOMPARE(navigation.takeFirst().first().toString(), QString("sources"));
+        settings.performOutcomeAction("retry-check", {"removed-source"});
+        QCOMPARE(navigation.takeFirst().first().toString(), QString("sources"));
+        settings.performOutcomeAction("fetch-videos-again", {"removed-source", "another-removed-source"});
+        QCOMPARE(navigation.takeFirst().first().toString(), QString("sources"));
         settings.dispatchAction("open-downloads"); QCOMPARE(navigation.takeFirst().first().toString(), QString("downloads"));
         settings.sources()->begin(); settings.sources()->field("name", "Unsaved source");
         const auto about = settings.about();
@@ -255,7 +555,8 @@ private slots:
         QCOMPARE(settings.about().value("paths"), about.value("paths"));
         QTRY_VERIFY(!fixture.service->errorName().isEmpty());
         QVERIFY(!settings.diagnostic().contains(fixture.service->errorName().section('.', -1)));
-        QCOMPARE(settings.statusModel()->facts().value("primaryActionId").toString(), QString("fetch-videos"));
+        QCOMPARE(settings.statusModel()->facts().value("primaryActionId").toString(), QString("open-sources"));
+        settings.dispatchAction("open-sources"); QCOMPARE(navigation.takeFirst().first().toString(), QString("sources"));
         QCOMPARE(settings.cache()->actionReason(), QString("Service is reconnecting."));
         QVERIFY(settings.sources()->sheetOpen()); QCOMPARE(settings.sources()->draft().value("name").toString(), QString("Unsaved source"));
         bool serviceNotice = false;

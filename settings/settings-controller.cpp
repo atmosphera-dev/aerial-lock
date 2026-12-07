@@ -1,4 +1,5 @@
 #include "settings-controller.h"
+#include "theme-preview.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QColor>
@@ -11,7 +12,8 @@ namespace Aerial::Settings {
 namespace {
 QJsonValue leaf(QJsonObject object, const QString &key)
 {
-    const auto parts = key.split('.');
+    const auto parts = key.startsWith("lockScreen.clockFonts.")
+        ? QStringList{"lockScreen", "clockFonts", key.mid(22)} : key.split('.');
     QJsonValue value(object);
     for (const auto &part : parts) value = value.toObject().value(part);
     return value;
@@ -27,12 +29,14 @@ QString shortError(const QString &error)
     if (error.endsWith(".InvalidSetting")) return "The service rejected this value. Correct it and try again.";
     return "Couldn't save: " + error.section('.', -1) + ".";
 }
+QString themeId(const QString &theme) { return theme.endsWith(".qml") ? theme.chopped(4) : theme; }
 QString settingPath(const QString &key) { return key == "automatic" ? QString("acquisition.automatic.enabled") : key; }
 bool isUncertainReply(const QString &error)
 {
     return error.endsWith(".AcceptedResultUnavailable") || error.endsWith(".OwnerChanged") || error.endsWith(".NoReply")
         || error.endsWith(".Disconnected") || error.endsWith(".Timeout") || error.endsWith(".ServiceUnknown");
 }
+
 }
 SettingsController::SettingsController(Client::ServiceConnection &service, QObject *parent)
     : QObject(parent), service(service), portalClient(QDBusConnection::sessionBus()), sourceController(service, portalClient),
@@ -46,6 +50,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     connect(&systemdController, &SystemdController::changed, this, &SettingsController::changed);
     connect(&portalClient, &PortalClient::finished, this, &SettingsController::imageChosen);
     connect(&wallpaper, &StillImageResolver::changed, this, &SettingsController::changed);
+    connect(&themeCatalog, &ThemeCatalog::changed, this, &SettingsController::changed);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &SettingsController::refreshWallpaper);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &SettingsController::refreshWallpaper);
     connect(&portalClient, &PortalClient::finished, this, [this](quint64 id, const QString &, bool, const QString &error) {
@@ -66,17 +71,211 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     });
     connect(&service, &Client::ServiceConnection::changed, this, &SettingsController::sampled);
     connect(&service, &Client::ServiceConnection::mutationFinished, this, &SettingsController::editReplied);
+    connect(&service, &Client::ServiceConnection::mutationFinished, this, [this](quint64 id, const QVariant &, const QString &error) {
+        if (id != clearingActivity) return;
+        clearingActivity = 0;
+        if (!error.isEmpty()) activityError = "Couldn't clear activity: " + error.section('.', -1);
+        emit changed();
+    });
     connect(this, &SettingsController::changed, this, &SettingsController::unsavedEditsChanged);
     connect(&sourceController, &SourcesController::sheetOpenChanged, this, &SettingsController::unsavedEditsChanged);
     sampled();
 }
 void SettingsController::sampled()
 {
+    sampleViewfinder();
     settleEdit();
     dispatchEdit();
     observeIdleWrites();
     observeWallpaperMode();
     emit changed();
+}
+
+QVariantMap SettingsController::formats() const
+{
+    const auto &applied = formatSettings();
+    const auto now = QDateTime::currentDateTime();
+    return {{"region", applied.regionChoice()}, {"clock", applied.clockChoice()}, {"sizes", applied.sizeChoice()},
+        {"locale", applied.effectiveLocale().name()}, {"time", applied.timeText(now.time())}, {"date", applied.longDateText(now.date())},
+        {"number", applied.numberText(12345.67, 2)}, {"size", applied.bytesText(7200000000ULL)}};
+}
+
+void SettingsController::sampleViewfinder()
+{
+    const auto &snapshot = service.snapshot();
+    const auto paths = snapshot.properties.value("Paths").toMap();
+    clips.sample(snapshot.clips);
+    posters->update(paths.value("cache").toString(), snapshot.clips);
+    const auto transfer = StatusModel::transfer(snapshot);
+    rate.sample(transfer.value("path").toString(), transfer.value("ReceivedBytes").toULongLong());
+    if (historyOwner == service.uniqueOwner() && newestHistory == snapshot.activity) return;
+    ++activityEpoch;
+    historyOwner = service.uniqueOwner();
+    newestHistory = snapshot.activity;
+    history = newestHistory;
+    moreActivity = history.size() == 200;
+    loadingActivity = false;
+}
+
+QVariantMap SettingsController::viewfinder() const
+{
+    const auto &snapshot = service.snapshot();
+    const auto &facts = snapshot.properties;
+    const auto &format = snapshot.formats;
+    const auto transfer = StatusModel::transfer(snapshot);
+    const auto next = QDateTime::fromSecsSinceEpoch(facts.value("NextCheck").toLongLong());
+    const auto time = next.isValid() && next > QDateTime::currentDateTime() ? format.timeText(next.time()) : QString("Soon");
+    const auto used = format.bytesParts(facts.value("ManagedBytes").toULongLong());
+    const auto seconds = transfer.value("TotalKnown").toBool() ? rate.timeLeft(transfer.value("TotalBytes").toULongLong()) : std::nullopt;
+    const auto received = transfer.value("ReceivedBytes").toULongLong();
+    const auto total = transfer.value("TotalBytes").toULongLong();
+    const auto size = transfer.value("TotalKnown").toBool() ? format.bytesText(total) : QString("unknown size");
+    const auto storage = controls().value("cache.maxBytes").toMap();
+    const auto chosenLimit = storage.value("value").toULongLong();
+    QStringList stops;
+    for (const auto &entry : storage.value("choices").toList())
+        stops.append(CacheController::storageSize(entry.toMap().value("value").toULongLong(), format));
+    return {{"newest", clips.newest()}, {"sourcePosters", clips.newestBySource()}, {"sourceCounts", clips.readyBySource()},
+        {"ready", format.numberText(facts.value("ReadyClips").toUInt())}, {"nextCheck", time}, {"stored", used.first}, {"storedUnit", used.second},
+        {"limit", format.bytesText(facts.value("MaxBytes").toULongLong())}, {"rate", rate.rate() > 0 ? format.numberText(rate.rate() / (1024 * 1024), 1) : QString()},
+        {"timeLeft", seconds ? QVariant::fromValue(*seconds) : QVariant()}, {"transferSize", format.bytesText(received) + " of " + size},
+        {"storage", CacheController::storageFacts(facts, format)}, {"storageStops", stops},
+        {"storageDrive", cacheController.driveFacts(chosenLimit)},
+        {"customStorageGb", chosenLimit >= 1000000000 && chosenLimit % 1000000000 == 0
+            ? QString::number(chosenLimit / 1000000000) : QString()},
+        {"activityError", activityError}, {"clearingActivity", clearingActivity != 0}};
+}
+
+QVariantMap SettingsController::activity(const QString &filter) const
+{ return ActivityModel::project(history, clips, formatSettings(), filter, QDateTime::currentDateTime()); }
+
+void SettingsController::loadMoreActivity()
+{
+    if (!activityMore() || !activityAvailable() || !service.ready()) return;
+    bool valid = false;
+    const auto before = history.last().toMap().value("id").toString().toULongLong(&valid);
+    if (!valid || !before) return;
+    const auto epoch = activityEpoch;
+    loadingActivity = true;
+    service.listActivity(before, 200, this, [this, epoch](QVariantList rows, QString error) {
+        if (epoch != activityEpoch) return;
+        loadingActivity = false;
+        if (error.isEmpty()) { moreActivity = rows.size() == 200; history.append(rows); }
+        activityError = error.isEmpty() ? QString() : "Couldn't load more activity: " + error.section('.', -1);
+        emit changed();
+    });
+}
+
+void SettingsController::clearActivity()
+{
+    if (!activityAvailable() || clearingActivity || !service.ready()) return;
+    activityError.clear();
+    clearingActivity = service.clearActivity();
+    emit changed();
+}
+
+void SettingsController::retryActivitySource(const QString &source)
+{
+    performOutcomeAction("retry-check", {source});
+}
+
+void SettingsController::performOutcomeAction(const QString &action, const QStringList &scope)
+{
+    if (action == "open-sources" || action == "open-about" || action == "open-downloads") {
+        emit pageRequested(action.mid(5)); return;
+    }
+    if (action == "open-cache-folder") {
+        const auto path = service.snapshot().properties.value("Paths").toMap().value("cache").toString();
+        if (path.isEmpty() || !portalClient.openFolder(path)) emit pageRequested("about");
+        return;
+    }
+    if (action == "open-configuration") {
+        QString page = "about";
+        // With a whole-file error the window only exposes Overview and About.
+        if (service.ready() && panel() == "settings") {
+            for (const auto &value : service.snapshot().properties.value("SettingsDiagnostics").toList()) {
+                const auto diagnostic = value.toMap();
+                const auto path = diagnostic.value("settingPath").toString();
+                const auto group = path.section('.', 0, 0);
+                if (group == "sources") { page = "sources"; break; }
+                if (group == "acquisition" || group == "cache") { page = "downloads"; break; }
+                if (group == "lockScreen" || group == "theme" || group == "idle" || group == "powerActions") { page = "lock"; break; }
+            }
+        }
+        emit pageRequested(page); return;
+    }
+    if (action != "retry-check" && action != "fetch-videos-again") return;
+    if (panel() == "settings" && sourceController.runOutcomeRetry(action, scope)) return;
+    emit pageRequested("sources");
+}
+
+QString SettingsController::clockFont(const QString &theme) const
+{ return projectEdit("lockScreen.clockFonts." + themeId(theme)).value("value").toString(); }
+
+QVariantMap SettingsController::clockFontChoices() const
+{
+    QVariantMap choices;
+    for (const auto &row : themeCatalog.rows()) {
+        const auto theme = row.toMap().value("name").toString();
+        choices.insert(theme, clockFont(theme));
+    }
+    return choices;
+}
+
+QString SettingsController::clockFontSample(const QDateTime &at) const
+{
+    return previewFormats().timeText(at.time());
+}
+
+void SettingsController::setClockFont(const QString &theme, const QString &family)
+{
+    if (panel() != "settings" || themeId(theme).isEmpty()) return;
+    bool present = false;
+    for (const auto &item : themeCatalog.rows()) present |= item.toMap().value("name") == theme;
+    if (!present) return;
+    const auto key = "lockScreen.clockFonts." + themeId(theme);
+    enqueueEdit(key, family.isEmpty() ? QVariant(QStringLiteral("")) : QVariant(family), editBase(key));
+}
+
+QUrl SettingsController::clockFontFile(const QString &relative) const
+{
+    if (relative.isEmpty() || relative.contains("..") || relative.startsWith('/') || !relative.endsWith(".ttf")) return {};
+    const auto bundle = service.snapshot().properties.value("Paths").toMap().value("bundle").toString();
+    return bundle.isEmpty() ? QUrl() : QUrl::fromLocalFile(bundle + "/Themes/fonts/" + relative);
+}
+
+QJsonObject SettingsController::projectedDetails() const
+{
+    const auto fact = [this](const QString &key) {
+        return QJsonValue::fromVariant(projectEdit("lockScreen.details." + key).value("value"));
+    };
+    QJsonObject details{{"enabled", fact("enabled")}, {"source", fact("source")}};
+    for (const QString &element : {QStringLiteral("name"), QStringLiteral("caption")})
+        details[element] = QJsonObject{{"show", fact(element + ".show")}, {"position", fact(element + ".position")}};
+    return details;
+}
+
+QVariantMap SettingsController::themePreview(const QString &theme, const QDateTime &at) const
+{
+    for (const auto &entry : themeCatalog.rows()) {
+        const auto row = entry.toMap();
+        if (row.value("name") == theme && row.value("user").toBool()) return {};
+    }
+    const auto &snapshot = service.snapshot();
+    const auto bundle = snapshot.properties.value("Paths").toMap().value("bundle").toString();
+    const auto fallback = fallbackBackgroundControl(projectEdit("fallbackBackground")).value("preview").toUrl();
+    auto lock = snapshot.effective.value("lockScreen").toObject();
+    lock["details"] = projectedDetails();
+    lock["clockFonts"] = QJsonObject{{themeId(theme), clockFont(theme)}};
+    const auto power = projectEdit("powerActions.enabled").value("value").toBool();
+    const QJsonObject projected{{"lockScreen", lock}, {"powerActions", QJsonObject{{"enabled", power}}}};
+    return ThemePreview::build(bundle, projected, previewFormats(), at, theme, clips.newest(), fallback);
+}
+
+FormatSettings SettingsController::previewFormats() const
+{
+    return FormatSettings({{"region", projectEdit("formats.region").value("value").toString()},
+        {"clock", projectEdit("formats.clock").value("value").toString()}});
 }
 EditBase SettingsController::editBase(const QString &key) const
 {
@@ -150,7 +349,10 @@ QVariantMap SettingsController::controls() const
         "acquisition.automatic.connectionTypes.cellular", "acquisition.automatic.connectionTypes.bluetooth", "acquisition.automatic.connectionTypes.vpn",
         "acquisition.automatic.connectionTypes.other", "acquisition.automatic.connectionTypes.unknown", "acquisition.automatic.power.ac",
         "acquisition.automatic.power.battery", "acquisition.automatic.power.unknown", "cache.maxBytes", "cache.rotationDays",
-        "theme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock"};
+        "theme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock",
+        "lockScreen.details.enabled", "lockScreen.details.name.show", "lockScreen.details.name.position",
+        "lockScreen.details.caption.show", "lockScreen.details.caption.position", "lockScreen.details.source",
+        "formats.region", "formats.clock", "formats.sizes"};
     for (const auto &key : keys) {
         const auto path = settingPath(key);
         const auto edit = projectEdit(key);
@@ -163,7 +365,8 @@ QVariantMap SettingsController::controls() const
         if (key == "acquisition.downloadSpeedLimit") choices = {choice("2 MiB/s", 2), choice("5 MiB/s (default)", 5),
             choice("10 MiB/s", 10), choice("25 MiB/s", 25), choice("Unlimited", 0)};
         if (key == "acquisition.automatic.allowedResolutions") choices = {choice("Up to 1080p", QVariantList{1080}), choice("Allow 4K", QVariantList{1080, 2160})};
-        if (key == "cache.maxBytes") for (qint64 gb : {2, 5, 10, 20, 50}) choices << choice(QString::number(gb) + " GB", gb * 1000000000LL);
+        if (key == "cache.maxBytes") for (const auto &bytes : CacheController::storageChoices())
+            choices << choice(CacheController::storageSize(bytes.toULongLong(), snapshot.formats), bytes);
         if (key == "cache.rotationDays") choices = {choice("Every day", 1), choice("Every week", 7), choice("Every month", 30), choice("Never", 0)};
         if (key == "idle.timeoutSeconds") {
             choices << choice("Never", 0);
@@ -364,7 +567,11 @@ void SettingsController::dispatchEdit()
             unresolved[edit.key] = edit.value;
             continue;
         }
-        const auto id = service.updateSettings(service.snapshot().revision, Client::settingPatch(settingPath(edit.key), QJsonValue::fromVariant(edit.value)));
+        const auto value = QJsonValue::fromVariant(edit.value);
+        const auto patch = edit.key.startsWith("lockScreen.clockFonts.")
+            ? QJsonObject{{"lockScreen", QJsonObject{{"clockFonts", QJsonObject{{edit.key.mid(22), value}}}}}}
+            : Client::settingPatch(settingPath(edit.key), value);
+        const auto id = service.updateSettings(service.snapshot().revision, patch);
         activeEdit = InFlight{edit, id, false, {}};
         break;
     }
@@ -395,6 +602,9 @@ void SettingsController::confirmDiscardAndQuit() { emit discardConfirmed(); }
 void SettingsController::dispatchAction(const QString &id, const QString &sourceId)
 {
     const auto facts = statusModel()->facts();
+    if (!id.isEmpty() && id == facts.value("outcomeAction")) {
+        performOutcomeAction(id, facts.value("outcomeScope").toStringList()); return;
+    }
     if (id == "open-sources" || id == "open-about" || id == "open-downloads") { emit pageRequested(id.mid(5)); return; }
     if (!id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
     if (!id.isEmpty() && id == facts.value("secondaryActionId")) { edit("automatic", id == "resume-downloads"); return; }
@@ -408,7 +618,8 @@ void SettingsController::dispatchAction(const QString &id, const QString &source
         const auto notice = entry.toMap();
         if (id.isEmpty() || notice.value("actionId") != id || notice.value("sourceId").toString() != sourceId) continue;
         if (!notice.value("actionReason").toString().isEmpty()) return;
-        if (id == "turn-on-idle") emit idleConfirmationRequested();
+        if (id == "retry-check" || id == "fetch-videos-again") performOutcomeAction(id, {sourceId});
+        else if (id == "turn-on-idle") emit idleConfirmationRequested();
         else if (id == "start-idle" || id == "restart-idle") systemdController.operate("aerial-idle.service", id == "start-idle" ? "start" : "restart");
         else if (id == "retry-source" && panel() == "settings") sourceController.retry(sourceId);
         return;
@@ -474,6 +685,14 @@ void SettingsController::choose(const QString &key, const QString &token)
     const auto array = QJsonDocument::fromJson(('[' + token + ']').toUtf8(), &error).array();
     if (error.error != QJsonParseError::NoError || array.size() != 1) return;
     edit(key, array.first().toVariant());
+}
+
+bool SettingsController::setStorageLimitGb(const QString &gb)
+{
+    const auto bytes = CacheController::storageLimitBytes(gb);
+    if (!bytes || panel() != "settings") return false;
+    edit("cache.maxBytes", QVariant::fromValue(*bytes));
+    return true;
 }
 void registerTypes()
 {

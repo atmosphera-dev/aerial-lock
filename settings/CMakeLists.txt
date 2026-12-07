@@ -18,8 +18,9 @@ endif()
 add_library(aerial-settings-core STATIC settings-controller.cpp settings-controller.h window-controller.cpp window-controller.h
     ../common/still-image.cpp ../common/still-image-resolver.cpp ../common/still-image-resolver.h
     sources-controller.cpp sources-controller.h cache-controller.cpp cache-controller.h theme-catalog.cpp theme-catalog.h
-    ../common/format-settings.cpp ../common/format-settings.h
     viewfinder-fonts.cpp viewfinder-fonts.h
+    activity-model.cpp activity-model.h clips-model.cpp clips-model.h poster-provider.cpp poster-provider.h
+    transfer-rate.cpp transfer-rate.h theme-preview.cpp theme-preview.h ../common/owned-directory.cpp
     portal-client.cpp portal-client.h systemd-controller.cpp systemd-controller.h
     status-model.cpp status-model.h notices-model.cpp notices-model.h appearance-bridge.cpp appearance-bridge.h
     tray-types.cpp tray-types.h menu-exporter.cpp menu-exporter.h tray-controller.cpp tray-controller.h)
@@ -40,6 +41,7 @@ file(RELATIVE_PATH settings_to_lib "${AERIAL_SETTINGS_BINDIR}" "${AERIAL_INTERAC
 file(RELATIVE_PATH settings_to_qml "${AERIAL_SETTINGS_BINDIR}" "${AERIAL_INTERACTIVE_ROOT}/qml")
 set_target_properties(aerial-settings PROPERTIES INSTALL_RPATH "$ORIGIN/${settings_to_lib}")
 target_compile_definitions(aerial-settings-core PUBLIC AERIAL_INTERACTIVE_INSTALLED_QML="${settings_to_qml}")
+target_compile_definitions(aerial-settings-core PRIVATE AERIAL_SETTINGS_LOCK_COMMAND="${AERIAL_SETTINGS_BINDIR}/aerial-lock")
 install(TARGETS aerial-settings RUNTIME DESTINATION "${AERIAL_SETTINGS_BINDIR}" COMPONENT aerial-settings)
 # Persist the exact component payload outside the build tree. Install rules
 # above have already appended their actual destinations, including module links.
