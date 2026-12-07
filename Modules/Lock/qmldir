@@ -10,6 +10,10 @@ AuthEditor AuthEditor.qml
 AuthInputSink AuthInputSink.qml
 Avatar Avatar.qml
 singleton MacintoshFonts MacintoshFonts.qml
+singleton ClockFonts ClockFonts.qml
+ClockFontFace ClockFontFace.qml
+VideoDetails VideoDetails.qml
+DetailsLayer DetailsLayer.qml
 PowerActionControls PowerActionControls.qml
 PowerActionButton PowerActionButton.qml
 PowerActionMaterial PowerActionMaterial.qml

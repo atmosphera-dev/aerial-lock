@@ -199,11 +199,19 @@ int main(int argc, char **argv)
         }
     }
     const bool hasPoster = success && poster && poster->data[0] && writeJpeg(poster, 4);
+    const auto posterPts = hasPoster ? poster->best_effort_timestamp : AV_NOPTS_VALUE;
     av_frame_free(&gray); av_frame_free(&poster);
     if (success) {
-        const QJsonObject result{{"container", QString::fromUtf8(format->iformat->name)},
+        QJsonObject result{{"container", QString::fromUtf8(format->iformat->name)},
             {"codec", QString::fromUtf8(avcodec_get_name(decoder->codec_id))}, {"width", width},
             {"height", height}, {"initialFrameDecoded", true}, {"poster", hasPoster}};
+        if (posterPts != AV_NOPTS_VALUE) {
+            const auto *video = format->streams[stream];
+            const double seconds = posterPts * av_q2d(video->time_base);
+            const double start = format->start_time != AV_NOPTS_VALUE ? double(format->start_time) / AV_TIME_BASE
+                : video->start_time != AV_NOPTS_VALUE ? video->start_time * av_q2d(video->time_base) : 0.;
+            result["posterTime"] = std::max(0., seconds - start);
+        }
         QFile output;
         const auto json = QJsonDocument(result).toJson(QJsonDocument::Compact);
         success = output.open(1, QIODevice::WriteOnly) && output.write(json) == json.size() && output.flush();

@@ -56,6 +56,35 @@ private slots:
         QCOMPARE(QFileInfo::exists(paths.config), !user.isEmpty());
     }
 
+    void themeClockFontRoundTrip()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto paths = ConfigPaths::environment(source);
+        paths.config = root.filePath("config.json");
+        ConfigRepository repository(paths);
+        const auto clockFonts = [](const ConfigDocument &document) {
+            return document.effective.value("lockScreen").toObject().value("clockFonts").toObject();
+        };
+        const auto patch = [](const QJsonObject &overrides) {
+            return QJsonObject{{"lockScreen", QJsonObject{{"clockFonts", overrides}}}};
+        };
+        QVERIFY(clockFonts(repository.document()).isEmpty());
+        QVERIFY(repository.update(repository.document().revision, patch({{"Macintosh", "Inter"}, {"Windows7", "Rubik"}})).ok());
+        const QJsonObject saved{{"Macintosh", "Inter"}, {"Windows7", "Rubik"}};
+        QCOMPARE(clockFonts(readConfig(paths)), saved);
+        QVERIFY(!repository.update(repository.document().revision, patch({{"Macintosh", "Not bundled"}})).ok());
+        QCOMPARE(clockFonts(readConfig(paths)), saved);
+        QVERIFY(repository.update(repository.document().revision, patch({{"Macintosh", QJsonValue::Null}})).ok());
+        const QJsonObject windowsOnly{{"Windows7", "Rubik"}};
+        QCOMPARE(clockFonts(readConfig(paths)), windowsOnly);
+        writeFile(paths.config, R"({"lockScreen":{"clockFonts":{"Macintosh":"Not bundled","Windows7":"Rubik"}}})");
+        const auto edited = readConfig(paths);
+        QCOMPARE(clockFonts(edited), windowsOnly);
+        QCOMPARE(edited.settingsDiagnostics.size(), 1);
+        QCOMPARE(edited.settingsDiagnostics.first().toObject().value("settingPath"), "lockScreen.clockFonts.Macintosh");
+    }
+
     void structuredDiagnostics()
     {
         QTemporaryDir root; auto paths = ConfigPaths::environment(source); paths.config = root.path() + "/config.json";

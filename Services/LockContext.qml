@@ -91,15 +91,30 @@ QtObject {
         property string date: ""
         property string timezone: ""
         property bool use12Hour: false
-        property string hours: ""
-        property string minutes: ""
+        property string hours: Qt.formatTime(now, "HH")
+        property string minutes: Qt.formatTime(now, "mm")
         property string meridiem: ""
-        property string timeText: ""
-        property string longDate: ""
+        property string timeText: hours + ":" + minutes
+        property string longDate: Qt.formatDate(now, "dddd, MMMM d")
+        property string weekday: Qt.formatDate(now, "dddd")
+        property string fontFamily: ""
+        property string fontChoice: fontFamily
+        property var fontCatalogue: []
         // d40: the wall clock itself. Themes format long dates, split
         // hours/minutes, and compute ring targets from `now` — never by
         // parsing the locale-short strings or running their own timers.
         property date now: new Date(0)
+    }
+
+    property alias details: detailsObj
+    property QtObject _detailsObj: QtObject {
+        id: detailsObj
+        property bool enabled: true
+        property bool showName: true
+        property bool showCaptions: true
+        property bool showSource: false
+        property string namePosition: "bottom-left"
+        property string captionPosition: "bottom-left"
     }
 
     property alias video: videoObj

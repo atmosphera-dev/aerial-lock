@@ -24,6 +24,12 @@ FocusScope {
     id: root
 
     required property LockContext context
+    LockModule.ClockFontFace {
+        id: clockFace
+        catalogue: root.context.clock.fontCatalogue
+        themeId: "MaterialYou"
+        requestedFamily: root.context.clock.fontChoice
+    }
     readonly property int authWriterToken: field.writerToken
     property Item backdrop: null
 
@@ -36,6 +42,11 @@ FocusScope {
         source: "fonts/google-sans/GoogleSans-VariableFont_GRAD,opsz,wght.ttf"
     }
     readonly property string uiFont: gsans.name !== "" ? gsans.name : "Roboto, Inter, sans-serif"
+    readonly property list<Item> detailsOccupied: [clockCol, quickSettingsLabel, powerArea, card]
+    readonly property var detailsCenterAnchor: ({item: quickSettingsLabel.visible ? quickSettingsLabel : card,
+        widthItem: card, side: "above", align: "center"})
+    readonly property var detailsStyle: ({family: uiFont, pixelSize: 13 * s, ink: inkDark,
+        overflowFill: cardSurface})
 
     // Lavender/plum tonal hierarchy mirroring the reference's contrast.
     // d45: when the video background yields a sensed accent color, the
@@ -118,30 +129,52 @@ FocusScope {
 
             Column {
                 spacing: -24 * root.s
-                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.right: parent.right
+                width: parent.width
                 Text {
-                    text: Qt.formatTime(root.context.clock.now, "hh")
+                    objectName: "clockHours"
+                    anchors.right: parent.right
+                    text: root.context.clock.hours
                     textFormat: Text.PlainText
-                    font.family: root.uiFont
+                    font.family: clockFace.family
                     font.pixelSize: 140 * root.s
-                    font.weight: Font.Bold
+                    font.weight: clockFace.weight
+                    font.styleName: clockFace.styleName
+                    font.variableAxes: clockFace.axes
                     color: root.inkDark
                 }
                 Text {
-                    text: Qt.formatTime(root.context.clock.now, "mm")
+                    objectName: "clockMinutes"
+                    anchors.right: parent.right
+                    text: root.context.clock.minutes
                     textFormat: Text.PlainText
-                    font.family: root.uiFont
+                    font.family: clockFace.family
                     font.pixelSize: 140 * root.s
-                    font.weight: Font.Bold
+                    font.weight: clockFace.weight
+                    font.styleName: clockFace.styleName
+                    font.variableAxes: clockFace.axes
                     color: root.inkMid
                 }
+            }
+
+            Text {
+                objectName: "clockMeridiem"
+                anchors.right: parent.right
+                text: root.context.clock.use12Hour ? root.context.clock.meridiem : ""
+                textFormat: Text.PlainText
+                visible: text.length > 0
+                color: root.inkDark
+                font.family: root.uiFont
+                font.pixelSize: 15 * root.s
+                font.bold: true
             }
 
             // The pill still sizes to its text, but only WITHIN the lane —
             // clamped and elided so no locale's date string can push the
             // structure.
             Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
+                objectName: "clockDatePill"
+                anchors.right: parent.right
                 width: Math.min(dateText.implicitWidth + 32 * root.s, parent.width)
                 height: 44 * root.s
                 radius: 22 * root.s
@@ -152,7 +185,7 @@ FocusScope {
                     width: Math.min(implicitWidth, parent.width - 24 * root.s)
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
-                    text: Qt.formatDate(root.context.clock.now, "dddd, MMM d").toUpperCase()
+                    text: root.context.clock.longDate.toUpperCase()
                     textFormat: Text.PlainText
                     font.family: root.uiFont
                     font.pixelSize: 11 * root.s
@@ -171,6 +204,7 @@ FocusScope {
             Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
 
             Text {
+                id: quickSettingsLabel
                 text: "QUICK SETTINGS"
                 visible: powerArea.visible
                 font.family: root.uiFont

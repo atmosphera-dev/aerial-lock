@@ -3,6 +3,7 @@ import QtTest
 import GlassQml
 import "../Services" as Services
 import "../Modules/Lock" as LockModule
+import "../Modules/Lock/DetailsPlacement.js" as DetailsPlacement
 
 // d44 theme fidelity: element inventory and mapped-rectangle geometry of
 // the four qylock-derived themes against the frozen inventory
@@ -30,6 +31,22 @@ Item {
         LockModule.AuthStatusCaption { fieldFontPixelSize: 16 }
     }
 
+    Component { id: detailsComponent; LockModule.DetailsLayer {} }
+    Component { id: legacyDetailsComponent; LockModule.VideoDetails { width: 160 } }
+    Component {
+        id: reservationsComponent
+        Item {
+            width: 500; height: 400
+            property alias offset: shift.y
+            readonly property list<Item> detailsOccupied: [blocker]
+            Item {
+                width: parent.width; height: 100
+                transform: Translate { id: shift }
+                Item { id: blocker; anchors.fill: parent }
+            }
+        }
+    }
+
     TestCase {
         id: tc
         name: "ThemeFidelity"
@@ -40,6 +57,350 @@ Item {
 
         readonly property var bundledThemes: ["Macintosh.qml", "Windows7.qml", "MaterialYou.qml",
                                               "Enfield.qml", "Clockwork.qml"]
+
+        function test_default_clock_faces_data() {
+            return [
+                {tag: "Macintosh", filename: "Macintosh.qml", digits: "macintoshDigits", family: "Bebas Neue", weight: Font.Normal},
+                {tag: "Windows7", filename: "Windows7.qml", digits: "clockDigits", family: "", weight: Font.DemiBold},
+                {tag: "MaterialYou", filename: "MaterialYou.qml", digits: "clockHours", family: "Google Sans", weight: Font.Bold},
+                {tag: "Enfield", filename: "Enfield.qml", digits: "clockDigits", family: "Orbitron", weight: Font.Normal},
+                {tag: "Clockwork", filename: "Clockwork.qml", digits: "hourText", family: "Outfit", weight: Font.Black}
+            ]
+        }
+
+        function test_default_clock_faces(data) {
+            load(data.filename)
+            const digits = region(data.digits).obj
+            const installed = Qt.fontFamilies()
+            const family = data.family || (installed.includes("Segoe UI") ? "Segoe UI"
+                : installed.includes("Ubuntu") ? "Ubuntu" : "sans-serif")
+            tryVerify(() => digits.font.family === family || (data.tag === "Clockwork" && digits.font.family.startsWith("Outfit ")))
+            compare(digits.font.weight, data.weight)
+            const actual = Qt.createQmlObject('import QtQuick; FontInfo {}', root)
+            actual.font = digits.font
+            const expected = Qt.createQmlObject('import QtQuick; FontInfo {}', root)
+            expected.font = Qt.font({family: family, weight: data.weight, pixelSize: digits.font.pixelSize})
+            if (data.tag === "Clockwork") tryVerify(() => actual.family.startsWith("Outfit"))
+            else tryCompare(actual, "family", data.family || expected.family)
+            actual.destroy()
+            expected.destroy()
+        }
+
+        function test_clock_formats_and_details_data() {
+            const rows = []
+            for (const filename of bundledThemes) {
+                rows.push({ tag: filename + "-12h", filename, twelve: true })
+                rows.push({ tag: filename + "-24h", filename, twelve: false })
+            }
+            return rows
+        }
+
+        function test_clock_formats_and_details(data) {
+            ctx._clockTimer.stop()
+            ctx.clock.use12Hour = data.twelve
+            ctx.clock.hours = data.twelve ? "8" : "20"
+            ctx.clock.minutes = "05"
+            ctx.clock.meridiem = data.twelve ? "م" : ""
+            ctx.clock.timeText = ctx.clock.hours + ":05" + (data.twelve ? " م" : "")
+            ctx.clock.fontCatalogue = [{family: "Bebas Neue", file: "bebasneue/BebasNeue-Regular.ttf",
+                weights: [400], clockWeight: 400, variable: false}]
+            ctx.clock.fontFamily = "Bebas Neue"
+            load(data.filename)
+            const stacked = data.filename === "MaterialYou.qml"
+            const orbital = data.filename === "Clockwork.qml"
+            const digits = region(stacked ? "clockHours" : orbital ? "hourText"
+                : data.filename === "Macintosh.qml" ? "macintoshDigits" : "clockDigits").obj
+            compare(digits.text, stacked || orbital ? ctx.clock.hours : ctx.clock.timeText)
+            const info = Qt.createQmlObject('import QtQuick; FontInfo {}', root)
+            info.font = digits.font
+            tryCompare(info, "family", "Bebas Neue")
+            info.destroy()
+            if (stacked) {
+                compare(region("clockMinutes").obj.text, "05")
+                compare(region("clockMeridiem").obj.text, ctx.clock.meridiem)
+                compare(region("clockMeridiem").obj.visible, data.twelve)
+                const edge = region("clockCol").right
+                close(region("clockHours").right, edge, "hour trailing edge")
+                close(region("clockMinutes").right, edge, "minute trailing edge")
+                close(region("clockDatePill").right, edge, "date pill trailing edge")
+                if (data.twelve) {
+                    verify(region("clockHours").w !== region("clockMinutes").w, "unequal widths exercised")
+                    close(region("clockMeridiem").right, edge, "localized meridiem trailing edge")
+                }
+            } else if (orbital) {
+                compare(region("clockMinutes").obj.text, data.twelve ? "05 م" : "05")
+            }
+        }
+
+        function test_details_surface_data() {
+            const rows = []
+            for (const filename of bundledThemes) {
+                rows.push({tag: filename + "-landscape", filename, w: 1280, h: 800})
+                rows.push({tag: filename + "-portrait", filename, w: 420, h: 720})
+            }
+            return rows
+        }
+
+        function detailsViewport(layer) {
+            const viewport = findByName(layer, "detailsViewport")
+            verify(viewport !== null, "one surface details viewport")
+            return viewport
+        }
+
+        function verifyDetailsClear(viewport, surface, occupied) {
+            tryVerify(function () {
+                const box = viewport.mapToItem(surface, 0, 0, viewport.width, viewport.height)
+                if (box.width <= 0 || box.height <= 0 || box.x < -0.01 || box.y < -0.01
+                        || box.x + box.width > surface.width + 0.01 || box.y + box.height > surface.height + 0.01)
+                    return false
+                for (let i = 0; i < occupied.length; ++i) {
+                    const item = occupied[i]
+                    if (!item.visible || item.width <= 0 || item.height <= 0)
+                        continue
+                    const obstacle = item.mapToItem(surface, 0, 0, item.width, item.height)
+                    if (box.x < obstacle.x + obstacle.width && box.x + box.width > obstacle.x
+                            && box.y < obstacle.y + obstacle.height && box.y + box.height > obstacle.y)
+                        return false
+                }
+                return true
+            }, 1000, "details viewport stays inside the surface and clear of mapped reservations")
+        }
+
+        function verifyDetailLine(line, value) {
+            tryCompare(line, "text", value)
+            tryCompare(line, "visible", value.length > 0)
+            compare(line.textFormat, Text.PlainText)
+            compare(line.wrapMode, Text.WrapAtWordBoundaryOrAnywhere)
+            compare(line.elide, Text.ElideNone)
+            verify(!line.truncated)
+            if (value)
+                verify(line.contentWidth <= line.width + 1, "rendered text fits the wrap width")
+        }
+
+        function test_details_surface(data) {
+            ctx._clockTimer.stop()
+            load(data.filename, data.w, data.h)
+            verify(findByName(theme, "videoDetails") === null, "bundled themes do not render their own details")
+            const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme: theme,
+                width: data.w, height: data.h})
+            verify(layer !== null)
+            const viewport = detailsViewport(layer)
+            const details = findByName(viewport, "videoDetails")
+            const clip = findByName(details, "videoDetailName")
+            const caption = findByName(details, "videoDetailCaption")
+            const source = findByName(details, "videoDetailSource")
+            compare(ctx.details.namePosition, "bottom-left")
+            compare(ctx.details.captionPosition, "bottom-left")
+            verify(!viewport.visible)
+
+            const multiword = "Wide inlet, looking toward the snow-covered mountains. ".repeat(8) + "<b>Literal</b>"
+            const rtl = "الجبال والبحيرة عند الغروب. ".repeat(14)
+            const unbroken = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".repeat(120)
+            ctx.video.hasVideo = true
+            ctx.video.name = multiword
+            ctx.video.sourceName = "Legacy source"
+            ctx.poi.text = rtl
+            ctx.details.showSource = true
+            const placements = ["top-left", "top-right", "bottom-left", "bottom-right", "center"]
+            for (const placement of placements) {
+                ctx.details.namePosition = placement
+                ctx.details.captionPosition = placement
+                for (const choice of ["name", "caption", "both"]) {
+                    ctx.details.showName = choice !== "caption"
+                    ctx.details.showCaptions = choice !== "name"
+                    tryCompare(viewport, "visible", true)
+                    verifyDetailLine(clip, choice !== "caption" ? multiword : "")
+                    verifyDetailLine(caption, choice !== "name" ? rtl : "")
+                    verify(!source.visible)
+                    compare(details.alignment, viewport.useAnchor && data.filename === "Clockwork.qml" ? Text.AlignLeft
+                        : placement === "center" ? Text.AlignHCenter
+                        : placement.endsWith("right") ? Text.AlignRight : Text.AlignLeft)
+                    verifyDetailsClear(viewport, layer, theme.detailsOccupied)
+                    if (data.filename === "Windows7.qml" && placement.startsWith("bottom"))
+                        verify(viewport.y + viewport.height <= region("footerBar").y)
+                }
+            }
+
+            // A shared lane stacks name above caption. Two independent lanes
+            // both avoid theme reservations and are disjoint from each other.
+            const secondary = findByName(layer, "detailsViewportSecondary")
+            verify(secondary)
+            verify(!secondary.visible)
+            tryVerify(() => clip.y + clip.height <= caption.y)
+            ctx.video.name = "Wide inlet"
+            ctx.details.namePosition = "top-right"
+            for (const position of ["bottom-left", "center"]) {
+                ctx.details.captionPosition = position
+                tryCompare(secondary, "visible", true)
+                verifyDetailLine(clip, "Wide inlet")
+                verifyDetailLine(caption, "")
+                const otherCaption = findByName(secondary, "videoDetailCaption")
+                verifyDetailLine(otherCaption, rtl)
+                verify(otherCaption.lineCount > 1)
+                const obstacles = Array.from(theme.detailsOccupied)
+                verifyDetailsClear(viewport, layer, obstacles.concat(secondary))
+                verifyDetailsClear(secondary, layer, obstacles.concat(viewport))
+            }
+
+            // Force a real overflow, then prove that its end can be reached,
+            // auth doesn't lose focus and a playback caption change resets it.
+            ctx.video.name = ""
+            ctx.poi.text = unbroken
+            tryCompare(viewport, "overflowing", true)
+            verifyDetailLine(clip, "")
+            verifyDetailLine(caption, unbroken)
+            verify(caption.lineCount > 1)
+            verify(viewport.clip)
+            verify(viewport.interactive)
+            verifyDetailsClear(viewport, layer, theme.detailsOccupied)
+            theme.focusInput()
+            viewport.contentY = viewport.contentHeight - viewport.height
+            tryCompare(viewport, "atYEnd", true)
+            keyClick(Qt.Key_A)
+            tryCompare(ctx.auth.input, "text", "a")
+            verify(!viewport.activeFocus)
+            ctx.poi.text = "Next caption"
+            tryCompare(viewport, "atYBeginning", true)
+            verifyDetailLine(caption, "Next caption")
+
+            // The authored power/auth geometry changes during a lock; stay
+            // clear even as panels grow, stack or start a failure animation.
+            ctx.auth.status = multiword
+            ctx.auth.isError = true
+            ctx.power.status = "A synthetic power confirmation message with enough words to wrap."
+            ctx.power.pendingAction = "powerOff"
+            ctx.power.confirmationRequired = true
+            for (const placement of placements) {
+                ctx.details.captionPosition = placement
+                verifyDetailsClear(viewport, layer, theme.detailsOccupied)
+            }
+            ctx.power.confirmationRequired = false
+            ctx.power.enabled = false
+            verifyDetailsClear(viewport, layer, theme.detailsOccupied)
+
+            ctx.poi.text = ""
+            tryCompare(viewport, "visible", false)
+            ctx.poi.text = "Another caption"
+            ctx.details.enabled = false
+            tryCompare(viewport, "visible", false)
+            ctx.details.enabled = true
+            ctx.video.hasVideo = false
+            tryCompare(viewport, "visible", false)
+        }
+
+        function test_details_track_ancestor_translation() {
+            const scene = createTemporaryObject(reservationsComponent, root)
+            verify(scene !== null)
+            ctx.video.hasVideo = true
+            ctx.video.name = "Clip"
+            ctx.details.namePosition = "top-left"
+            const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme: scene,
+                width: scene.width, height: scene.height})
+            verify(layer !== null)
+            const viewport = detailsViewport(layer)
+            tryCompare(viewport, "visible", true)
+            compare(viewport.y, 100 + layer.surface.gap)
+            scene.offset = 300
+            tryCompare(viewport, "y", layer.surface.inset)
+            verifyDetailsClear(viewport, layer, scene.detailsOccupied)
+            scene.offset = 0
+            tryCompare(viewport, "y", 100 + layer.surface.gap)
+            verifyDetailsClear(viewport, layer, scene.detailsOccupied)
+        }
+
+        function test_anchored_details_data() {
+            const rows = []
+            for (const [w, h] of [[420, 720], [1280, 800], [1920, 1080], [2560, 1440]]) {
+                rows.push({tag: `Clockwork-${w}x${h}`, w, h, material: false})
+                rows.push({tag: `MaterialYou-${w}x${h}`, w, h, material: true})
+            }
+            return rows
+        }
+
+        function test_anchored_details(data) {
+            ctx._clockTimer.stop()
+            ctx.clock.now = new Date(2026, 11, 10, 10, 8, 30)
+            ctx.clock.use12Hour = true
+            ctx.clock.hours = "10"
+            ctx.clock.minutes = "08"
+            ctx.clock.meridiem = "AM"
+            ctx.clock.longDate = "Dec 10, 2026"
+            ctx.clock.weekday = "Thursday"
+            ctx.video.hasVideo = true
+            ctx.details.showName = false
+            ctx.details.captionPosition = "center"
+            load(data.material ? "MaterialYou.qml" : "Clockwork.qml", data.w, data.h)
+            const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme,
+                width: data.w, height: data.h})
+            const viewport = detailsViewport(layer)
+            const details = findByName(viewport, "videoDetails")
+            const caption = findByName(details, "videoDetailCaption")
+            const short = "The reflection of the sun along the coast of Iran"
+            const long = "The evening light traces the coast of Iran as a quiet sea reflects the last of the sun."
+            for (const power of data.material ? [false, true, false] : [false]) {
+                ctx.power.enabled = power
+                ctx.poi.text = short
+                tryCompare(viewport, "visible", true)
+                verifyDetailLine(caption, short)
+                tryVerify(() => viewport.contentHeight === Math.ceil(caption.contentHeight) + layer.padding * 2)
+                const widthItem = region(data.material ? "card" : "dateColumn").obj
+                // The authored right column always puts QUICK SETTINGS first when enabled.
+                const item = power ? theme.detailsOccupied[1] : widthItem
+                if (data.w === 420) {
+                    tryVerify(() => {
+                        const lane = DetailsPlacement.detailsZone(layer.surface, layer.reserved, "center", viewport.blockSize())
+                        const fallback = DetailsPlacement.placeDetails(layer.surface, lane, "center", viewport.contentHeight)
+                        return Math.abs(viewport.x - fallback.x) < 0.01 && Math.abs(viewport.y - fallback.y) < 0.01
+                            && Math.abs(viewport.height - fallback.height) < 0.01 && Math.abs(viewport.width - fallback.width) < 0.01
+                    })
+                    compare(details.alignment, Text.AlignHCenter)
+                } else {
+                    const widthRect = () => widthItem.mapToItem(layer, 0, 0, widthItem.width, widthItem.height)
+                    const anchorRect = () => item.mapToItem(layer, 0, 0, item.width, item.height)
+                    const fixedEdge = () => data.material ? anchorRect().y - layer.padding
+                        : anchorRect().y + anchorRect().height + layer.padding
+                    const actualEdge = () => data.material ? viewport.y + viewport.height : viewport.y
+                    tryVerify(() => Math.abs(actualEdge() - fixedEdge()) < 0.01, 1000, "viewport attaches to the mapped item")
+                    close(viewport.x, widthRect().x, "columns share their left edge")
+                    close(viewport.width, widthRect().width, "columns share their width")
+                    compare(details.alignment, data.material ? Text.AlignHCenter : Text.AlignLeft)
+                    verifyAnchoredCaptionAlignment(caption, layer, widthRect(), data.material)
+                    const shortHeight = viewport.height
+                    ctx.poi.text = long
+                    verifyDetailLine(caption, long)
+                    tryVerify(() => viewport.height > shortHeight)
+                    close(actualEdge(), fixedEdge(), "growth preserves the attached edge")
+                    verifyAnchoredCaptionAlignment(caption, layer, widthRect(), data.material)
+                }
+                verifyDetailsClear(viewport, layer, theme.detailsOccupied)
+            }
+        }
+
+        function verifyAnchoredCaptionAlignment(caption, layer, anchor, centered) {
+            if (centered) {
+                compare(caption.effectiveHorizontalAlignment, Text.AlignHCenter)
+                close(caption.mapToItem(layer, caption.width / 2, 0).x,
+                    anchor.x + anchor.width / 2, "caption text and card share a centreline")
+            } else {
+                compare(caption.effectiveHorizontalAlignment, Text.AlignLeft)
+                close(caption.mapToItem(layer, 0, 0).x, anchor.x, "caption text and date share a left edge")
+            }
+            verify(caption.mapToItem(layer, caption.width, 0).x <= anchor.x + anchor.width + 0.01,
+                "caption text stays within the anchor width")
+        }
+
+        function test_legacy_details_source() {
+            ctx.video.hasVideo = true
+            ctx.video.sourceName = "Legacy source"
+            ctx.details.showSource = true
+            const details = createTemporaryObject(legacyDetailsComponent, root, {context: ctx})
+            verify(details !== null)
+            verifyDetailLine(findByName(details, "videoDetailSource"), "Legacy source")
+            const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme: details,
+                width: 1280, height: 800})
+            verify(layer !== null)
+            verify(!detailsViewport(layer).visible, "a caller with no declarations remains in charge")
+        }
 
         function test_hidden_caret_stops_data() {
             return [{tag: "enfield", filename: "Enfield.qml"},

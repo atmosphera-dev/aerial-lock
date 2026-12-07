@@ -30,6 +30,15 @@ FocusScope {
 
     readonly property real s: Math.max(1, height) / 768
     readonly property string uiFont: "Segoe UI, Ubuntu, sans-serif"
+    // The clock and power controls live inside the entire taskbar band.
+    readonly property list<Item> detailsOccupied: [loginPanel, bottomBar]
+    readonly property var detailsStyle: ({family: uiFont, pixelSize: 14 * s})
+    LockModule.ClockFontFace {
+        id: clockFace
+        catalogue: root.context.clock.fontCatalogue
+        themeId: "Windows7"
+        requestedFamily: root.context.clock.fontChoice
+    }
 
     function focusInput() {
         if (context.power.confirmationRequired) powerRow.focusFirst()
@@ -341,11 +350,14 @@ FocusScope {
             spacing: 12 * root.s
 
             Text {
-                text: Qt.formatTime(root.context.clock.now, "h:mm AP")
+                objectName: "clockDigits"
+                text: root.context.clock.timeText
                 textFormat: Text.PlainText
-                font.family: root.uiFont
+                font.family: clockFace.family
                 font.pixelSize: 18 * root.s
-                font.weight: Font.DemiBold
+                font.weight: clockFace.weight
+                font.styleName: clockFace.styleName
+                font.variableAxes: clockFace.axes
                 color: "white"
                 style: Text.Raised
                 styleColor: "#80000000"
@@ -359,7 +371,7 @@ FocusScope {
                 Rectangle { anchors.right: parent.right; width: 1 * root.s; height: parent.height; color: "#40ffffff" }
             }
             Text {
-                text: Qt.formatDate(root.context.clock.now, "dddd, MMMM d")
+                text: root.context.clock.longDate
                 textFormat: Text.PlainText
                 font.family: root.uiFont
                 font.pixelSize: 14 * root.s

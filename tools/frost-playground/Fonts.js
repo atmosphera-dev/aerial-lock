@@ -1,4 +1,5 @@
 .pragma library
+.import "../../Modules/Lock/ClockFonts.js" as Shared
 
 const steps = [100, 200, 300, 400, 500, 600, 700, 800, 900]
 const styles = ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"]
@@ -69,15 +70,11 @@ function availableFamilies(loaded) {
 }
 
 function snapWeight(requested, weights) {
-    // Ascending weights resolve ties toward the lighter face.
-    return weights.reduce((closest, weight) => Math.abs(requested - weight) < Math.abs(requested - closest)
-        ? weight : closest)
+    return Shared.snapWeight(requested, weights)
 }
 
 function styleName(entry, weight) {
-    // Some static fonts advertise Thin/ExtraLight as OS/2 250/275. Use the
-    // actual style name to select that file, at its advertised CSS weight.
-    return entry.explicitStyle ? styles[steps.indexOf(weight)] : ""
+    return Shared.styleName(entry, weight)
 }
 
 function parseFeatures(text) {

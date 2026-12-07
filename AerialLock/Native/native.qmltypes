@@ -11,6 +11,11 @@ Module {
             Parameter { name: "now"; type: "QDateTime" }
             Parameter { name: "config"; type: "QVariantMap" }
         }
+        Method {
+            name: "clockFontCatalog"
+            type: "QVariantList"
+            Parameter { name: "url"; type: "QUrl" }
+        }
     }
     Component {
         name: "Aerial::StillImageResolver"

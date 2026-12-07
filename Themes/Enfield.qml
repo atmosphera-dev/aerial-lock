@@ -36,12 +36,20 @@ FocusScope {
     focus: true
 
     readonly property real s: Math.max(1, height) / 768
+    readonly property list<Item> detailsOccupied: [clockCol, loginPanel, footerSeparator, footerBar, powerRow]
+    readonly property var detailsStyle: ({pixelSize: 14 * s, ink: mistWhite})
 
     FontLoader {
         id: orbitron
         source: "fonts/orbitron/Orbitron-VariableFont_wght.ttf"
     }
     readonly property string uiFont: orbitron.name !== "" ? orbitron.name : "sans-serif"
+    LockModule.ClockFontFace {
+        id: clockFace
+        catalogue: root.context.clock.fontCatalogue
+        themeId: "Enfield"
+        requestedFamily: root.context.clock.fontChoice
+    }
 
     // d45: the sakura accent tier follows the video's sensed accent color
     // (user-directed: not always red). Lightness relations are preserved;
@@ -161,12 +169,15 @@ FocusScope {
         spacing: 6 * root.s
 
         Text {
-            text: Qt.formatTime(root.context.clock.now, "HH:mm")
+            objectName: "clockDigits"
+            text: root.context.clock.timeText
             textFormat: Text.PlainText
             color: root.mistWhite
-            font.family: root.uiFont
+            font.family: clockFace.family
             font.pixelSize: 80 * root.s
-            font.weight: Font.Light
+            font.weight: clockFace.weight
+            font.styleName: clockFace.styleName
+            font.variableAxes: clockFace.axes
         }
 
         Row {
@@ -185,7 +196,7 @@ FocusScope {
                 }
             }
             Text {
-                text: Qt.formatDate(root.context.clock.now, "dddd, MMMM d").toUpperCase()
+                text: root.context.clock.longDate.toUpperCase()
                 textFormat: Text.PlainText
                 color: root.sakuraPink
                 font.family: root.uiFont

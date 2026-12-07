@@ -27,6 +27,13 @@ full license text).
 - **License:** SIL Open Font License 1.1 (`fonts/bebasneue/OFL.txt`)
 - **SHA-256 (`BebasNeue-Regular.ttf`):** `08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73`
 
+## Additional clock font choices
+
+Albert Sans, Barlow Condensed, Chakra Petch, Exo 2, IBM Plex Sans, Inter,
+Manrope, Noto Sans, Poppins, Quicksand, Raleway, Rubik, and Urbanist are
+distributed under the SIL Open Font License 1.1. The source and checksum
+for every shipped file are recorded in each family's `NOTICE`.
+
 ## MaterialYou.qml — MIT notice
 
 The upstream `themes/material-you/metadata.desktop` declares

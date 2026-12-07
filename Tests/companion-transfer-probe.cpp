@@ -526,6 +526,7 @@ private slots:
         worker.start(open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC));
         QTRY_COMPARE(done.size(), 1);
         QVERIFY(worker.result().value("poster").toBool());
+        QCOMPARE(worker.result().value("posterTime").toDouble(-1.), 0.3);
         QVERIFY(worker.poster().size() <= maximumPosterBytes);
         const auto image = QImage::fromData(worker.poster(), "jpeg");
         QCOMPARE(image.width(), posterExtent);

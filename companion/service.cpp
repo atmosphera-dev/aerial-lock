@@ -5,6 +5,7 @@
 #include "transfer-queue.h"
 #include "policy-monitor.h"
 #include "../common/content-snapshot.h"
+#include "../common/clip-details.h"
 #include "companion_adaptor.h"
 #include "service.moc"
 #include <QDBusMessage>
@@ -296,10 +297,13 @@ SourceList CompanionService::ListClips()
         const auto entry = value.toObject();
         const auto detail = entry.value("details").toObject();
         const auto key = entry.value("key").toString();
+        const auto poster = cache->posterFile(key);
+        const auto at = entry.value("probe").toObject().value("posterTime").toDouble(-1.);
         result.append(QVariantMap{{"key", key}, {"sourceId", entry.value("sourceId").toString()},
             {"sourceName", detail.value("sourceName").toString()}, {"name", detail.value("name").toString()},
             {"completedAt", entry.value("completedAt").toInteger()}, {"bytes", qulonglong(entry.value("bytes").toInteger())},
-            {"height", uint(entry.value("height").toInt())}, {"posterPath", cache->posterFile(key)}});
+            {"height", uint(entry.value("height").toInt())}, {"posterPath", poster},
+            {"posterCaption", poster.isEmpty() ? QString() : captionAt(detail.value("captions").toArray(), at)}});
     }
     return result;
 }

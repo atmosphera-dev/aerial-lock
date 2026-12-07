@@ -1,9 +1,8 @@
 # Playground font candidates
 
 The 16 bundled clock families use the SIL Open Font License 1.1.
-Google Sans and Orbitron reuse [product font files](../../../Themes/ATTRIBUTION.md)
-with their own source and checksum notices; Orbitron has a marked zero.
-All other files are loaded only by the playground.
+The playground uses symlinks to the [product font files](../../../Themes/ATTRIBUTION.md).
+Orbitron has a marked zero.
 
 | Font | Upstream release or pinned directory | Default zero at 600 / 700 |
 | --- | --- | --- |

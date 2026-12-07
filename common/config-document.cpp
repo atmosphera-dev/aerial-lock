@@ -103,6 +103,14 @@ QJsonObject normalize(QJsonObject candidate, const QJsonObject &defaults, const 
                       const QString &prefix, Diagnostics &errors)
 {
     const auto properties = spec.value("properties").toObject();
+    const auto additional = spec.value("additionalProperties").toObject();
+    if (!additional.isEmpty()) {
+        for (const auto &key : candidate.keys()) {
+            if (properties.contains(key) || matches(candidate.value(key), additional)) continue;
+            invalidLeaves(additional, prefix.isEmpty() ? key : prefix + "." + key, errors);
+            candidate.remove(key);
+        }
+    }
     for (auto it = properties.begin(); it != properties.end(); ++it) {
         const auto key = it.key();
         const auto field = it.value().toObject();
@@ -183,13 +191,15 @@ QJsonArray normalizeSources(const QJsonArray &list, const QJsonObject &spec, Dia
 void patchErrors(const QJsonObject &patch, const QJsonObject &spec, const QString &prefix, QStringList &errors)
 {
     const auto properties = spec.value("properties").toObject();
+    const auto additional = spec.value("additionalProperties").toObject();
     for (auto it = patch.begin(); it != patch.end(); ++it) {
         const auto path = prefix.isEmpty() ? it.key() : prefix + "." + it.key();
-        if (!properties.contains(it.key())) { errors.append(path + ": unknown setting"); continue; }
-        if (it.value().isNull()) continue;
         const auto field = properties.value(it.key()).toObject();
-        if (!matches(it.value(), field)) { errors.append(path + ": invalid value"); continue; }
-        if (field.value("type") == "object") patchErrors(it.value().toObject(), field, path, errors);
+        if (field.isEmpty() && additional.isEmpty()) { errors.append(path + ": unknown setting"); continue; }
+        if (it.value().isNull()) continue;
+        const auto entrySpec = field.isEmpty() ? additional : field;
+        if (!matches(it.value(), entrySpec)) { errors.append(path + ": invalid value"); continue; }
+        if (entrySpec.value("type") == "object") patchErrors(it.value().toObject(), entrySpec, path, errors);
         if (path == "sources") {
             QStringList sourceErrors;
             QJsonArray structured;

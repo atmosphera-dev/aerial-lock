@@ -68,4 +68,20 @@ QString resolveCategory(const QJsonObject &metadata, const QJsonObject &strings,
     const auto category = metadata.value("categoryNames").toObject().value(ids.first().toString()).toObject();
     return resolveName(category, strings, locale, {});
 }
+
+QString captionAt(const QJsonArray &resolved, double seconds)
+{
+    if (!std::isfinite(seconds) || seconds < 0.) return {};
+    QString text;
+    double at = -1.;
+    for (const auto &entry : resolved) {
+        const auto cue = entry.toObject();
+        const auto cueTime = cue.value("at").toDouble(-1.);
+        if (cueTime >= 0. && cueTime <= seconds && cueTime >= at) {
+            at = cueTime;
+            text = cue.value("text").toString();
+        }
+    }
+    return text;
+}
 }

@@ -42,12 +42,22 @@ FocusScope {
 
     readonly property real s: Math.max(1, height) / 768
     readonly property real marginR: 80 * s
+    readonly property list<Item> detailsOccupied: [wheelGlass, indicatorPill, hourText, minuteText,
+        dateCol, loginPanel, actionsRow]
+    readonly property var detailsCenterAnchor: ({item: dateCol, widthItem: dateCol, side: "below", align: "left"})
+    readonly property var detailsStyle: ({pixelSize: 14 * s})
 
     FontLoader {
         id: outfitFont
         source: "fonts/outfit/Outfit-Black.ttf"
     }
     readonly property string uiFont: outfitFont.name !== "" ? outfitFont.name : "sans-serif"
+    LockModule.ClockFontFace {
+        id: clockFace
+        catalogue: root.context.clock.fontCatalogue
+        themeId: "Clockwork"
+        requestedFamily: root.context.clock.fontChoice
+    }
 
     // White-based secondary ink keeps a slight hierarchy against the clock.
     readonly property color mainText: "#ffffff"
@@ -265,9 +275,26 @@ FocusScope {
             anchors.right: indicatorPill.left
             anchors.rightMargin: 40 * root.s
             anchors.verticalCenter: parent.verticalCenter
-            text: Qt.formatTime(root.context.clock.now, "HH")
+            text: root.context.clock.hours
             font.pixelSize: Math.trunc(110 * root.s)
-            font.weight: Font.Black
+            font.family: clockFace.family
+            font.weight: clockFace.weight
+            font.styleName: clockFace.styleName
+            font.variableAxes: clockFace.axes
+        }
+
+        ClockShadowText {
+            id: minuteText
+            objectName: "clockMinutes"
+            anchors.top: hourText.bottom
+            anchors.horizontalCenter: hourText.horizontalCenter
+            text: root.context.clock.minutes + (root.context.clock.meridiem ? " " + root.context.clock.meridiem : "")
+            font.family: clockFace.family
+            font.pixelSize: Math.round(18 * root.s)
+            font.weight: clockFace.weight
+            font.styleName: clockFace.styleName
+            font.variableAxes: clockFace.axes
+            color: root.secondaryText
         }
 
         // Date / weekday, right of the pill (below it in narrow mode).
@@ -281,7 +308,7 @@ FocusScope {
             Item { width: 1; height: root.narrowOrbital ? 24 * root.s : 0 }
             ClockShadowText {
                 objectName: "clockDate"
-                text: Qt.formatDate(root.context.clock.now, "dd MMM yyyy").toUpperCase()
+                text: root.context.clock.longDate.toUpperCase()
                 textFormat: Text.PlainText
                 font.family: root.uiFont
                 font.pixelSize: 13 * root.s
@@ -290,7 +317,7 @@ FocusScope {
             }
             ClockGlassText {
                 objectName: "clockWeekday"
-                text: Qt.formatDate(root.context.clock.now, "dddd").toUpperCase()
+                text: root.context.clock.weekday.toUpperCase()
                 font.pixelSize: Math.trunc(18 * root.s)
                 font.letterSpacing: 8 * root.s
             }

@@ -445,7 +445,7 @@ install: all
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
-	install -m 644 Modules/Lock/MacintoshFonts.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	cd Modules/Lock && install -m 644 MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionMaterial.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes"
@@ -458,20 +458,13 @@ install: all
 	install -m 644 Themes/previews/Macintosh.png Themes/previews/Windows7.png Themes/previews/MaterialYou.png Themes/previews/Enfield.png Themes/previews/Clockwork.png "$(DESTDIR)$(DATADIR)/Themes/previews/"
 	# d44 font bundles + attribution/notices (OFL 1.1; see Themes/ATTRIBUTION.md)
 	install -m 644 Themes/ATTRIBUTION.md "$(DESTDIR)$(DATADIR)/Themes/"
-	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts/bebasneue"
-	install -m 644 Themes/fonts/bebasneue/BebasNeue-Regular.ttf Themes/fonts/bebasneue/OFL.txt Themes/fonts/bebasneue/NOTICE "$(DESTDIR)$(DATADIR)/Themes/fonts/bebasneue/"
-	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts/google-sans"
-	install -m 644 "Themes/fonts/google-sans/GoogleSans-VariableFont_GRAD,opsz,wght.ttf" "$(DESTDIR)$(DATADIR)/Themes/fonts/google-sans/"
-	install -m 644 Themes/fonts/google-sans/OFL.txt "$(DESTDIR)$(DATADIR)/Themes/fonts/google-sans/"
-	install -m 644 Themes/fonts/google-sans/NOTICE "$(DESTDIR)$(DATADIR)/Themes/fonts/google-sans/"
-	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts/orbitron"
-	install -m 644 Themes/fonts/orbitron/Orbitron-VariableFont_wght.ttf "$(DESTDIR)$(DATADIR)/Themes/fonts/orbitron/"
-	install -m 644 Themes/fonts/orbitron/OFL.txt "$(DESTDIR)$(DATADIR)/Themes/fonts/orbitron/"
-	install -m 644 Themes/fonts/orbitron/NOTICE "$(DESTDIR)$(DATADIR)/Themes/fonts/orbitron/"
-	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts/outfit"
-	install -m 644 Themes/fonts/outfit/Outfit-Black.ttf "$(DESTDIR)$(DATADIR)/Themes/fonts/outfit/"
-	install -m 644 Themes/fonts/outfit/OFL.txt "$(DESTDIR)$(DATADIR)/Themes/fonts/outfit/"
-	install -m 644 Themes/fonts/outfit/NOTICE "$(DESTDIR)$(DATADIR)/Themes/fonts/outfit/"
+	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts"
+	install -m 644 Themes/fonts/catalog.json "$(DESTDIR)$(DATADIR)/Themes/fonts/"
+	set -e; for dir in Themes/fonts/*/; do \
+		target="$(DESTDIR)$(DATADIR)/$$dir"; \
+		install -d "$$target"; \
+		install -m 644 "$$dir"*.ttf "$${dir}OFL.txt" "$${dir}NOTICE" "$$target"; \
+	done
 	install -m 644 Services/qmldir "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/Logger.qml "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/ConfigStore.qml "$(DESTDIR)$(DATADIR)/Services/"

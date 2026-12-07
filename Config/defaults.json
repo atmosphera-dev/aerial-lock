@@ -1,6 +1,14 @@
 {
   "language": "en",
   "formats": { "region": "", "clock": "system", "sizes": "decimal" },
+  "lockScreen": {
+    "clockFonts": {},
+    "details": {
+      "enabled": true, "source": false,
+      "name": { "show": true, "position": "bottom-left" },
+      "caption": { "show": true, "position": "bottom-right" }
+    }
+  },
   "backgroundColor": "#000000",
   "fallbackBackground": {"mode": "desktop", "imagePath": ""},
   "theme": "Macintosh.qml",

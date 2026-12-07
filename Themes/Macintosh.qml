@@ -23,6 +23,9 @@ FocusScope {
     // A caller may supply a visual treatment; the locker uses these defaults.
     property var clockAppearance: ({})
     readonly property alias clockPixelSize: digits.font.pixelSize
+    readonly property list<Item> detailsOccupied: [clockGlass, loginPanel]
+    readonly property var detailsStyle: ({family: LockModule.ClockFonts.dateFamily,
+        pixelSize: Math.max(12, Math.round(vmin * 0.022))})
 
     focus: true
 
@@ -83,11 +86,11 @@ FocusScope {
                 objectName: "macintoshDate"
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: text.length > 0
-                text: (root.clockAppearance.showDate ?? true) ? Qt.formatDate(root.context.clock.now, "dddd, MMMM d") : ""
+                text: (root.clockAppearance.showDate ?? true) ? root.context.clock.longDate : ""
                 textFormat: Text.PlainText
                 renderType: Text.CurveRendering
                 color: clockGlass.contentColor
-                font.family: LockModule.MacintoshFonts.dateFamily
+                font.family: LockModule.ClockFonts.dateFamily
                 font.pixelSize: Math.round(Math.min(root.vmin * 0.034, 36))
             }
 
@@ -95,15 +98,15 @@ FocusScope {
                 id: digits
                 objectName: "macintoshDigits"
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: Qt.formatTime(root.context.clock.now, "hh:mm")
+                text: root.context.clock.timeText
                 textFormat: Text.PlainText
                 renderType: Text.CurveRendering
                 color: clockGlass.contentColor
-                font.family: root.clockAppearance.fontFamily ?? LockModule.MacintoshFonts.clockFamily
+                font.family: root.clockAppearance.fontFamily ?? clockFace.family
                 font.pixelSize: root.clockAppearance.fontPixelSize ?? root.defaultClockSize()
-                font.weight: root.clockAppearance.fontWeight ?? Font.Normal
-                font.styleName: root.clockAppearance.fontStyleName ?? ""
-                font.variableAxes: root.clockAppearance.fontAxes ?? ({})
+                font.weight: root.clockAppearance.fontWeight ?? clockFace.weight
+                font.styleName: root.clockAppearance.fontStyleName ?? clockFace.styleName
+                font.variableAxes: root.clockAppearance.fontAxes ?? clockFace.axes
                 font.features: root.clockAppearance.fontFeatures ?? ({})
             }
 
@@ -114,10 +117,19 @@ FocusScope {
         }
     }
 
+    LockModule.ClockFontFace {
+        id: clockFace
+        catalogue: root.context.clock.fontCatalogue
+        themeId: "Macintosh"
+        useThemeFace: !root.clockAppearance.fontFamily
+        requestedFamily: useThemeFace ? root.context.clock.fontChoice : ""
+    }
+
     // Bottom cluster: name, compact field, status — one centered column;
     // every row shares the column's centerline. (d45: no avatar — the
     // userpic read poorly; user-directed removal.)
     Column {
+        id: loginPanel
         objectName: "macintoshLogin"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom

@@ -1,0 +1,18 @@
+[
+  {"family":"Urbanist","file":"urbanist/Urbanist[wght].ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":true,"clockWeight":600},
+  {"family":"Albert Sans","file":"albertsans/AlbertSans[wght].ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":true,"clockWeight":600},
+  {"family":"Poppins","file":"poppins/Poppins-Regular.ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":false,"clockWeight":600},
+  {"family":"Quicksand","file":"quicksand/Quicksand[wght].ttf","weights":[300,400,500,600,700],"variable":true,"clockWeight":600},
+  {"family":"Rubik","file":"rubik/Rubik[wght].ttf","weights":[300,400,500,600,700,800,900],"variable":true,"clockWeight":600},
+  {"family":"Barlow Condensed","file":"barlowcondensed/BarlowCondensed-Regular.ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":false,"clockWeight":600},
+  {"family":"Bebas Neue","file":"bebasneue/BebasNeue-Regular.ttf","weights":[400],"variable":false,"clockWeight":400},
+  {"family":"Chakra Petch","file":"chakrapetch/ChakraPetch-Regular.ttf","weights":[200,300,400,500,600,700],"variable":false,"clockWeight":600},
+  {"family":"Exo 2","file":"exo2/Exo2[wght].ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":true,"clockWeight":600},
+  {"family":"Orbitron","file":"orbitron/Orbitron-VariableFont_wght.ttf","weights":[400,500,600,700,800,900],"variable":true,"clockWeight":400},
+  {"family":"Raleway","file":"raleway/Raleway[wght].ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":true,"clockWeight":600},
+  {"family":"Google Sans","file":"google-sans/GoogleSans-VariableFont_GRAD,opsz,wght.ttf","weights":[400,500,600,700],"variable":true,"clockWeight":700},
+  {"family":"Inter","file":"inter/InterVariable.ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":true,"clockWeight":600},
+  {"family":"IBM Plex Sans","file":"ibmplexsans/IBMPlexSansVariable.ttf","weights":[100,200,300,400,500,600,700],"variable":true,"clockWeight":600},
+  {"family":"Manrope","file":"manrope/ManropeVariable.ttf","weights":[200,300,400,500,600,700,800],"variable":true,"clockWeight":600},
+  {"family":"Noto Sans","file":"notosans/NotoSans[wdth,wght].ttf","weights":[100,200,300,400,500,600,700,800,900],"variable":true,"clockWeight":600}
+]

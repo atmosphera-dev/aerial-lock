@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import AerialLock.Native
+import "ClockFonts.js" as ClockFontLogic
 import Quickshell.Wayland
 import "../../Services"
 import "../../Services/ClipCaptions.js" as ClipCaptions
@@ -199,6 +200,8 @@ Scope {
     // non-existent property") — aliases carry no static group type. Bind
     // via Binding elements instead.
     Formats { id: formats }
+    readonly property var clockFontCatalogue: formats.clockFontCatalog(Qt.resolvedUrl("../../Themes/fonts/catalog.json"))
+    readonly property var detailSettings: root.config.data.lockScreen?.details ?? ({})
     readonly property var formattedClock: formats.clockParts(lockContext.clock.now, root.config.data.formats || ({}))
     Binding { target: lockContext.clock; property: "use12Hour"; value: root.formattedClock.use12Hour }
     Binding { target: lockContext.clock; property: "hours"; value: root.formattedClock.hours }
@@ -206,6 +209,23 @@ Scope {
     Binding { target: lockContext.clock; property: "meridiem"; value: root.formattedClock.meridiem }
     Binding { target: lockContext.clock; property: "timeText"; value: root.formattedClock.timeText }
     Binding { target: lockContext.clock; property: "longDate"; value: root.formattedClock.longDate }
+    Binding { target: lockContext.clock; property: "weekday"; value: root.formattedClock.weekday }
+    Binding { target: lockContext.clock; property: "fontCatalogue"; value: root.clockFontCatalogue }
+    Binding { target: lockContext.clock; property: "fontFamily"; value: root.clockFontFamily() }
+    Binding { target: lockContext.clock; property: "fontChoice"; value: root.clockFontChoice }
+    Binding { target: lockContext.details; property: "enabled"; value: root.detailSettings.enabled ?? true }
+    Binding { target: lockContext.details; property: "showName"; value: root.detailSettings.name?.show ?? true }
+    Binding { target: lockContext.details; property: "showCaptions"; value: root.detailSettings.caption?.show ?? true }
+    Binding { target: lockContext.details; property: "showSource"; value: root.detailSettings.source ?? false }
+    Binding { target: lockContext.details; property: "namePosition"; value: root.detailSettings.name?.position ?? "bottom-left" }
+    Binding { target: lockContext.details; property: "captionPosition"; value: root.detailSettings.caption?.position ?? "bottom-left" }
+
+    readonly property string clockFontChoice: ClockFontLogic.choiceForTheme(
+        root.config.data.lockScreen?.clockFonts ?? ({}), root.config.data.theme ?? "")
+    function clockFontFamily(): string {
+        return ClockFontLogic.resolve(root.config.data.lockScreen?.clockFonts ?? ({}),
+                                     root.config.data.theme ?? "", root.clockFontCatalogue)
+    }
 
     LockContext {
         id: lockContext
@@ -693,7 +713,7 @@ Scope {
                 onSubmitRequested: lockContext.auth.submit()
             }
 
-            // Scene order: solid window, still/cover, presented video, theme.
+            // Scene order: solid window, still/cover, presented video, theme, details.
             // The cover stays above the initializing player without hiding
             // its render item. It also exists when the Loader is inactive.
             Rectangle {
@@ -765,6 +785,13 @@ Scope {
                         root.logger.w("aerial-lock", "video background unavailable — using fallback background")
                     lockSurface.register()
                 }
+            }
+
+            DetailsLayer {
+                anchors.fill: parent
+                z: 1
+                context: lockContext
+                theme: root.selectedSurface?.surface === lockSurface ? themeHost.detailsTheme : null
             }
 
             // Stop playback before shell.qml tears the lock tree down on

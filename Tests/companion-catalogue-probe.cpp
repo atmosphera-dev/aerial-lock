@@ -185,6 +185,16 @@ private slots:
         const QJsonArray community{QJsonObject{{"at", 2}, {"text", "Community prose"}}};
         QCOMPARE(resolveCaptions(QJsonObject{{"pointsOfInterest", QJsonObject{{"2", "Community prose"}}}}, {}, {}, true), community);
     }
+    void posterCaptionUsesLatestCueAtTime()
+    {
+        const QJsonArray cues{QJsonObject{{"at", 12.5}, {"text", "Second"}},
+                              QJsonObject{{"at", 2.}, {"text", "First"}}};
+        QCOMPARE(captionAt(cues, -1.), "");
+        QCOMPARE(captionAt(cues, 1.99), "");
+        QCOMPARE(captionAt(cues, 2.), "First");
+        QCOMPARE(captionAt(cues, 12.49), "First");
+        QCOMPARE(captionAt(cues, 12.5), "Second");
+    }
 };
 
 QTEST_APPLESS_MAIN(CatalogueProbe)

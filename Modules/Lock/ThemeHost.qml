@@ -23,6 +23,7 @@ Item {
     readonly property bool usingFallback: internal.presentation === "fallback"
     readonly property bool settled: internal.presentation !== "background"
     readonly property var preferredTopics: internal.topics
+    readonly property Item detailsTheme: internal.useTheme ? candidate.themeItem : null
     // Declarative focus is subject to the same authority boundary as the
     // focus callback. Displaying a mirror must not focus its native editor.
     readonly property bool editorActive: settled && context.auth.input.activeWriter >= 0
