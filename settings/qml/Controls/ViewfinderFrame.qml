@@ -7,6 +7,7 @@ Item {
     property url source
     property int bracketSize: 26
     property bool clouds: false
+    readonly property bool showingFallback: poster.status !== Image.Ready
     default property alias hud: overlay.data
     implicitHeight: 230
     Item {
@@ -17,7 +18,7 @@ Item {
             maskEnabled: true
             maskSource: Rectangle { width: root.width; height: root.height; radius: 12; layer.enabled: true; visible: false }
         }
-        HorizonArt { anchors.fill: parent; visible: poster.status !== Image.Ready; clouds: root.clouds }
+        HorizonArt { anchors.fill: parent; visible: root.showingFallback; clouds: root.clouds }
         Image { id: poster; anchors.fill: parent; source: root.source; fillMode: Image.PreserveAspectCrop; asynchronous: true }
         Rectangle {
             anchors.fill: parent
@@ -33,6 +34,7 @@ Item {
         model: 4
         Item {
             required property int index
+            visible: root.bracketSize > 0
             readonly property bool rightCorner: index % 2 === 1
             readonly property bool bottomCorner: index > 1
             width: root.bracketSize; height: root.bracketSize

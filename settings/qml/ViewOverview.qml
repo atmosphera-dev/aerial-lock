@@ -1,0 +1,169 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import AerialLock.Settings
+import "Controls" as VF
+
+ViewPage {
+    id: root
+    required property SettingsController controller
+    signal openActivity()
+    readonly property var facts: controller.statusModel.facts
+    readonly property var view: controller.viewfinder
+    readonly property var applied: controller.controls
+    readonly property var newest: view.newest ?? ({})
+    readonly property bool downloading: facts.downloading ?? false
+    readonly property string primary: facts.primaryActionId ?? ""
+    readonly property bool outcomeAction: (facts.outcomeAction ?? "") !== ""
+    readonly property var recent: view.recent ?? []
+
+    VF.ViewfinderFrame {
+        objectName: "viewfinderHero"
+        Layout.fillWidth: true
+        Layout.preferredHeight: root.compact ? 190 : 300
+        source: root.newest.poster ?? ""
+        RowLayout {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: quality.left
+            anchors.rightMargin: 8
+            spacing: 10
+            Rectangle { objectName: "viewfinderLed"; implicitWidth: 10; implicitHeight: 10; radius: 5; color: root.downloading ? VF.Viewfinder.rec : VF.Viewfinder.ok }
+            VF.Readout {
+                objectName: "viewfinderStatus"
+                Layout.fillWidth: true; text: root.facts.headline ?? ""; color: "white"; font.pixelSize: 20
+                Accessible.description: root.downloading ? root.facts.source ?? "" : ""
+            }
+        }
+        Rectangle {
+            id: quality
+            anchors.top: parent.top
+            anchors.right: parent.right
+            width: qualityText.implicitWidth + 18
+            height: 28
+            radius: 6
+            color: "transparent"
+            border.color: "#ccffffff"
+            VF.Readout { id: qualityText; anchors.centerIn: parent; text: root.applied["acquisition.automatic.allowedResolutions"]?.on ? "4K" : "1080p"; color: "white"; font.pixelSize: 16 }
+        }
+        RowLayout {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: 12
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.alignment: Qt.AlignBottom
+                spacing: 0
+                VF.Txt {
+                    Layout.fillWidth: true; color: "#e6ffffff"; font.pixelSize: 13
+                    text: root.newest.name ? "Newest video, from " + root.newest.sourceName
+                        : root.downloading ? "The picture appears when this download finishes" : "Drawn art until the first video arrives"
+                }
+                VF.Readout {
+                    objectName: "viewfinderHeroTitle"
+                    Layout.fillWidth: true; color: "white"; font.pixelSize: root.compact ? 36 : 56
+                    text: root.newest.name || (root.downloading ? root.view.transferTitle : "Your aerials start here")
+                }
+            }
+            ColumnLayout {
+                objectName: "viewfinderProgress"
+                visible: root.downloading && root.facts.progressKnown
+                Layout.preferredWidth: root.compact ? 96 : 240
+                Layout.alignment: Qt.AlignBottom
+                spacing: 4
+                VF.Readout { objectName: "viewfinderPercent"; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; text: root.view.percent ?? ""; color: "white"; font.pixelSize: root.compact ? 28 : 40 }
+                VF.TickMeter { objectName: "viewfinderTicks"; Layout.fillWidth: true; ticks: root.compact ? 16 : 44; fraction: root.facts.progress ?? 0 }
+            }
+        }
+    }
+    ViewReadouts {
+        objectName: "viewfinderReadouts"
+        Layout.fillWidth: true
+        digitSize: root.compact ? 34 : 44
+        Accessible.description: root.view.storage?.storageDescription ?? ""
+        values: [
+            {value: root.view.ready, label: "videos ready"},
+            {value: root.view.nextCheck, label: "next check"},
+            {value: root.facts.usageKnown ? root.view.stored : "", label: root.facts.usageKnown ? "of " + root.view.limit + " used" : "usage unavailable"}
+        ].concat(root.compact ? [] : [{value: root.view.rate || "0", label: root.view.rateLabel}])
+    }
+    GridLayout {
+        Layout.fillWidth: true
+        columns: root.compact ? 1 : 2
+        columnSpacing: 16
+        rowSpacing: 16
+        VF.Panel {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 300
+            Layout.fillHeight: true
+            implicitHeight: shutterLane.implicitHeight + 40
+            ColumnLayout {
+                id: shutterLane
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 13
+                VF.Shutter {
+                    objectName: "viewDownload"
+                    Layout.fillWidth: true
+                    text: root.downloading ? "Stop download" : root.primary === "fetch-videos" ? "Download now" : root.facts.primaryActionLabel ?? "Download now"
+                    detail: root.downloading ? root.view.transferSize : root.outcomeAction ? root.facts.detail : root.view.downloadFrom
+                    stopping: root.downloading
+                    enabled: root.primary !== "" && (root.outcomeAction || root.controller.cache.actionReason.length === 0)
+                    Accessible.description: root.outcomeAction ? detail : root.controller.cache.actionReason || detail
+                    onClicked: root.controller.dispatchAction(root.primary)
+                }
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: VF.Viewfinder.line }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        VF.Txt { Layout.fillWidth: true; text: "Automatic downloads"; weight: Font.DemiBold }
+                        VF.Txt { Layout.fillWidth: true; text: "Next check " + (root.view.nextCheck ?? ""); color: VF.Viewfinder.ink2; font.pixelSize: 13 }
+                    }
+                    VF.Switch {
+                        objectName: "viewAutomatic"
+                        Accessible.name: "Automatic downloads"
+                        checked: root.applied.automatic?.on ?? false
+                        enabled: root.controller.panel === "settings"
+                        onToggled: root.controller.edit("automatic", checked)
+                    }
+                }
+                VF.Txt { Layout.fillWidth: true; text: root.controller.downloadObservation; color: VF.Viewfinder.ink2; font.pixelSize: 13 }
+            }
+        }
+        VF.Panel {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 452
+            Layout.fillHeight: true
+            implicitHeight: historyLane.implicitHeight + 24
+            ColumnLayout {
+                id: historyLane
+                anchors.fill: parent
+                anchors.margins: 14
+                spacing: 0
+                RowLayout {
+                    Layout.fillWidth: true
+                    VF.Readout { Layout.fillWidth: true; text: "Recent activity" }
+                    VF.Button { objectName: "openViewActivity"; kind: "quiet"; small: true; glyph: "history"; text: "Open Activity"; onClicked: root.openActivity() }
+                }
+                VF.Txt { Layout.fillWidth: true; visible: root.recent.length === 0; text: root.controller.activityAvailable ? "Nothing yet. Downloads and checks appear here." : "Restart the service to see activity"; color: VF.Viewfinder.ink2 }
+                Repeater {
+                    model: root.recent
+                    ViewActivityRow {
+                        required property int index
+                        required property var modelData
+                        Layout.fillWidth: true
+                        record: modelData
+                        viewport: root.contentItem as Flickable
+                        divider: index + 1 < root.recent.length
+                        onActionRequested: (action, scope) => root.controller.performOutcomeAction(action, scope)
+                    }
+                }
+                Item { Layout.fillHeight: true }
+            }
+        }
+    }
+}

@@ -201,6 +201,9 @@ add_test(NAME settings-tray-discovery COMMAND "${Python3_EXECUTABLE}" "${CMAKE_C
 add_executable(settings-units-probe "${AERIAL_LOCK_SOURCE}/settings/tests/units.cpp")
 target_link_libraries(settings-units-probe PRIVATE aerial-settings-core aerial-settings-resources Qt6::Test)
 add_test(NAME settings-qml COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-quick-probe>" -input "${AERIAL_LOCK_SOURCE}/settings/tests" -import "${AERIAL_LOCK_SOURCE}")
+# The staged pages mutate durable history. Give this suite a separate bus and
+# profile so prior QuickTest scenarios cannot contribute terminal receipts.
+add_test(NAME settings-viewfinder-qml COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-quick-probe>" -input "${AERIAL_LOCK_SOURCE}/settings/viewfinder-tests" -import "${AERIAL_LOCK_SOURCE}")
 add_test(NAME settings-fixture-cleanup COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-settings-fixture-cleanup.py")
 endif()
 add_test(NAME auth-handoff-driver

@@ -130,6 +130,14 @@ QVariantMap SettingsController::viewfinder() const
     const auto received = transfer.value("ReceivedBytes").toULongLong();
     const auto total = transfer.value("TotalBytes").toULongLong();
     const auto size = transfer.value("TotalKnown").toBool() ? format.bytesText(total) : QString("unknown size");
+    const auto limit = leaf(snapshot.effective, "acquisition.downloadSpeedLimit").toInt();
+    QStringList enabledSources;
+    for (const auto &item : snapshot.effective.value("sources").toArray()) {
+        const auto source = item.toObject();
+        const auto type = source.value("type").toString();
+        if ((type == "apple" || type == "community") && source.value("enabled").toBool(true)) enabledSources.append(source.value("name").toString());
+    }
+    const auto percent = total && received < total ? double(received) / double(total) * 100 : total ? 100.0 : 0.0;
     const auto storage = controls().value("cache.maxBytes").toMap();
     const auto chosenLimit = storage.value("value").toULongLong();
     QStringList stops;
@@ -139,11 +147,15 @@ QVariantMap SettingsController::viewfinder() const
         {"ready", format.numberText(facts.value("ReadyClips").toUInt())}, {"nextCheck", time}, {"stored", used.first}, {"storedUnit", used.second},
         {"limit", format.bytesText(facts.value("MaxBytes").toULongLong())}, {"rate", rate.rate() > 0 ? format.numberText(rate.rate() / (1024 * 1024), 1) : QString()},
         {"timeLeft", seconds ? QVariant::fromValue(*seconds) : QVariant()}, {"transferSize", format.bytesText(received) + " of " + size},
+        {"transferTitle", transfer.value("Details").toMap().value("assetTitle", "Downloading video")},
+        {"percent", format.numberText(percent) + "%"},
+        {"rateLabel", limit > 0 ? "MiB/s, limit " + format.numberText(limit) : QString("MiB/s, unlimited")},
+        {"downloadFrom", enabledSources.size() == 1 ? "One video from " + enabledSources.first() : QString("One video from your sources")},
         {"storage", CacheController::storageFacts(facts, format)}, {"storageStops", stops},
         {"storageDrive", cacheController.driveFacts(chosenLimit)},
         {"customStorageGb", chosenLimit >= 1000000000 && chosenLimit % 1000000000 == 0
             ? QString::number(chosenLimit / 1000000000) : QString()},
-        {"activityError", activityError}, {"clearingActivity", clearingActivity != 0}};
+        {"recent", activity().value("recent")}, {"activityError", activityError}, {"clearingActivity", clearingActivity != 0}};
 }
 
 QVariantMap SettingsController::activity(const QString &filter) const

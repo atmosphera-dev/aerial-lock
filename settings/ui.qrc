@@ -26,6 +26,11 @@
 <file>qml/Controls/StateLayer.qml</file>
 <file>qml/Controls/Icon.qml</file>
 <file>qml/Main.qml</file>
+<file>qml/ViewPage.qml</file>
+<file>qml/ViewReadouts.qml</file>
+<file>qml/ViewActivityRow.qml</file>
+<file>qml/ViewOverview.qml</file>
+<file>qml/ViewActivity.qml</file>
 <file>qml/Insets.qml</file>
 <file>qml/Shell.qml</file>
 <file>qml/Sidebar.qml</file>

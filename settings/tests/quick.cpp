@@ -22,6 +22,7 @@ public:
     std::unique_ptr<QPointingDevice> unrelatedTouch{QTest::createTouchDevice()};
     QPointer<QQuickWindow> touchWindow;
     QPointer<const QPointingDevice> touchDevice;
+    std::optional<Aerial::Client::ServiceConnection::Snapshot> overviewFixtureBackup;
     SourceRows referenceRows{this};
     QAbstractItemModel *referenceSources() { return &referenceRows; }
     QString fixtureDirectory() const { return fixture.root.path(); }
@@ -79,6 +80,29 @@ public:
         auto snapshot = fixture.service->snapshot();
         snapshot.properties = properties; snapshot.jobs = jobs;
         return StatusModel::project(snapshot);
+    }
+    Q_INVOKABLE void publishOverviewFixture(const QVariantMap &properties, const QVariantList &jobs,
+                                            const QVariantList &records, bool activityAvailable)
+    {
+        // This observer fixture substitutes a coherent client snapshot, not a
+        // QML projection. Click/CLI, history publication and reconnection use
+        // the unmodified private bus path in their own cases.
+        auto &snapshot = const_cast<Aerial::Client::ServiceConnection::Snapshot &>(fixture.service->snapshot());
+        if (!overviewFixtureBackup) overviewFixtureBackup = snapshot;
+        snapshot = *overviewFixtureBackup;
+        for (auto it = properties.cbegin(); it != properties.cend(); ++it) snapshot.properties.insert(it.key(), it.value());
+        snapshot.jobs = jobs;
+        snapshot.activity = records;
+        snapshot.activityAvailable = activityAvailable;
+        emit fixture.service->changed();
+    }
+    Q_INVOKABLE void restoreOverviewFixture()
+    {
+        if (!overviewFixtureBackup) return;
+        auto &snapshot = const_cast<Aerial::Client::ServiceConnection::Snapshot &>(fixture.service->snapshot());
+        snapshot = std::move(*overviewFixtureBackup);
+        overviewFixtureBackup.reset();
+        emit fixture.service->changed();
     }
     Q_INVOKABLE bool resizeSurface(QObject *object, int width, int height)
     {
@@ -255,6 +279,26 @@ public:
         return "data:image/png;base64," + QString::fromLatin1(png.readAll().toBase64());
     }
     Q_INVOKABLE void stopService() { fixture.daemon.terminate(); if (!fixture.daemon.waitForFinished(5000)) qFatal("fixture did not stop"); }
+    Q_INVOKABLE void seedHistory()
+    {
+        stopService();
+        const auto now = QDateTime::currentDateTime();
+        const auto path = fixture.paths.state + "/activity/" + now.date().toString("yyyy-MM") + ".json";
+        if (!QDir().mkpath(QFileInfo(path).absolutePath())) qFatal("history fixture directory failed");
+        QSaveFile file(path);
+        const auto seconds = now.toSecsSinceEpoch();
+        const QJsonArray rows{QJsonObject{{"id", "1"}, {"kind", "check"}, {"outcome", "catalogue-checked"}, {"severity", "info"}, {"open", false},
+            {"firstAt", seconds}, {"lastAt", seconds}, {"count", 1}, {"scope", QJsonArray{"fixture"}}, {"events", QJsonArray{"fixture-check"}},
+            {"sourceIds", QJsonArray{"fixture"}}, {"sourceNames", QJsonArray{"Fixture source"}}, {"manifestChanged", true}, {"clips", QJsonArray{}}}};
+        if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(QJsonObject{{"schema", 1}, {"records", rows}}).toJson()) < 0
+            || !file.commit()) qFatal("history fixture publication failed");
+        startService();
+    }
+    Q_INVOKABLE bool historyEmpty()
+    {
+        const auto history = QJsonDocument::fromJson(fixture.cli({"activity", "--json"}));
+        return history.isArray() && history.array().isEmpty();
+    }
     Q_INVOKABLE void startService() { fixture.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {}); if (!fixture.daemon.waitForStarted()) qFatal("fixture did not start"); }
     Q_INVOKABLE void breakConfig()
     {
