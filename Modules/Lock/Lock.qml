@@ -198,6 +198,15 @@ Scope {
     // under qmllint but the runtime rejects it ("Cannot assign to
     // non-existent property") — aliases carry no static group type. Bind
     // via Binding elements instead.
+    Formats { id: formats }
+    readonly property var formattedClock: formats.clockParts(lockContext.clock.now, root.config.data.formats || ({}))
+    Binding { target: lockContext.clock; property: "use12Hour"; value: root.formattedClock.use12Hour }
+    Binding { target: lockContext.clock; property: "hours"; value: root.formattedClock.hours }
+    Binding { target: lockContext.clock; property: "minutes"; value: root.formattedClock.minutes }
+    Binding { target: lockContext.clock; property: "meridiem"; value: root.formattedClock.meridiem }
+    Binding { target: lockContext.clock; property: "timeText"; value: root.formattedClock.timeText }
+    Binding { target: lockContext.clock; property: "longDate"; value: root.formattedClock.longDate }
+
     LockContext {
         id: lockContext
 

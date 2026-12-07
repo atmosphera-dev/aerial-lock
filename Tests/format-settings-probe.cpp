@@ -1,0 +1,66 @@
+#include "../common/format-settings.h"
+#include <QTest>
+
+using Aerial::FormatSettings;
+
+class FormatSettingsProbe : public QObject {
+    Q_OBJECT
+private slots:
+    void localClocks()
+    {
+        QCOMPARE(FormatSettings().effectiveLocale(), QLocale::system());
+        const QTime time(20, 5);
+        const FormatSettings us({{"region", "en_US"}});
+        const FormatSettings gb({{"region", "en_GB"}});
+        const FormatSettings de({{"region", "de_DE"}});
+        const FormatSettings ja({{"region", "ja-JP"}});
+        QVERIFY(us.use12Hour());
+        QCOMPARE(us.hoursText(time), "8");
+        QCOMPARE(us.hoursText(time, true), "08");
+        QCOMPARE(us.minutesText(time), "05");
+        QCOMPARE(us.meridiemText(time), us.effectiveLocale().pmText());
+        QCOMPARE(us.timeText(time), us.effectiveLocale().toString(time, QLocale::ShortFormat));
+        QVERIFY(!gb.use12Hour());
+        QVERIFY(!de.use12Hour());
+        QVERIFY(!ja.use12Hour());
+        QCOMPARE(gb.timeText(time), "20:05");
+        QCOMPARE(de.meridiemText(time), "");
+        QCOMPARE(ja.hoursText(time), "20");
+        const FormatSettings force24({{"region", "en_US"}, {"clock", "24"}});
+        const FormatSettings force12({{"region", "ja_JP"}, {"clock", "12"}});
+        QCOMPARE(force24.timeText(time), "20:05");
+        QCOMPARE(force24.meridiemText(time), "");
+        QCOMPARE(force12.hoursText(QTime(0, 2)), "12");
+        QCOMPARE(force12.meridiemText(time), ja.effectiveLocale().pmText());
+        QVERIFY(force12.timeText(time).startsWith(force12.meridiemText(time)));
+    }
+
+    void datesAndSizes()
+    {
+        const QDate date(2026, 12, 6);
+        const FormatSettings us({{"region", "en_US"}});
+        const FormatSettings gb({{"region", "en_GB"}});
+        const FormatSettings de({{"region", "de_DE"}});
+        const FormatSettings ja({{"region", "ja_JP"}, {"sizes", "binary"}});
+        QCOMPARE(us.longDateText(date), "Sunday, December 6");
+        QCOMPARE(gb.longDateText(date), "Sunday, 6 December");
+        QCOMPARE(de.longDateText(date), "Sonntag, 6. Dezember");
+        QVERIFY(!ja.longDateText(date).contains("2026"));
+        QVERIFY(ja.longDateText(date).contains(QStringLiteral("12\u67086\u65e5")));
+        QCOMPARE(us.dayLabel(date, date), "Today");
+        QCOMPARE(us.dayLabel(date.addDays(-1), date), "Yesterday");
+        QCOMPARE(us.dayLabel(date.addDays(-2), date), us.longDateText(date.addDays(-2)));
+        QCOMPARE(de.numberText(1024.5, 1), "1.024,5");
+        QCOMPARE(us.bytesText(999), "999 bytes");
+        QCOMPARE(us.bytesText(1000), "1.0 kB");
+        QCOMPARE(us.bytesText(1000000), "1.0 MB");
+        QCOMPARE(de.bytesText(7200000000), "7,2 GB");
+        QCOMPARE(ja.bytesText(1024), "1.0 KiB");
+        QCOMPARE(ja.bytesText(1024 * 1024), "1.0 MiB");
+        QCOMPARE(ja.bytesParts(1ULL << 30).second, "GiB");
+        QCOMPARE(ja.bytesText(1000, "decimal"), "1.0 kB");
+    }
+};
+
+QTEST_APPLESS_MAIN(FormatSettingsProbe)
+#include "format-settings-probe.moc"

@@ -2,6 +2,11 @@
   "type": "object",
   "properties": {
     "language": {"type": "string"},
+    "formats": {"type": "object", "properties": {
+      "region": {"type": "string"},
+      "clock": {"type": "string", "enum": ["system", "12", "24"]},
+      "sizes": {"type": "string", "enum": ["decimal", "binary"]}
+    }},
     "backgroundColor": {"type": "string"},
     "fallbackBackground": {"type": "object", "properties": {
       "mode": {"type": "string", "enum": ["solid", "desktop", "image"]},

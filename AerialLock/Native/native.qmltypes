@@ -2,6 +2,17 @@ import QtQuick.tooling 1.2
 
 Module {
     Component {
+        name: "Aerial::Formats"
+        prototype: "QObject"
+        exports: ["AerialLock.Native/Formats 1.0"]
+        Method {
+            name: "clockParts"
+            type: "QVariantMap"
+            Parameter { name: "now"; type: "QDateTime" }
+            Parameter { name: "config"; type: "QVariantMap" }
+        }
+    }
+    Component {
         name: "Aerial::StillImageResolver"
         prototype: "QObject"
         exports: ["AerialLock.Native/StillImageResolver 1.0"]

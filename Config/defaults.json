@@ -1,5 +1,6 @@
 {
   "language": "en",
+  "formats": { "region": "", "clock": "system", "sizes": "decimal" },
   "backgroundColor": "#000000",
   "fallbackBackground": {"mode": "desktop", "imagePath": ""},
   "theme": "Macintosh.qml",

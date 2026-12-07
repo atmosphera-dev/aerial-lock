@@ -64,11 +64,28 @@ ShellRoot {
         }
         onLoaded: sequence.start()
     }
+    function checkClockFormat(lock: LockModule.Lock): bool {
+        const original = cfg.data
+        lock.context.clock.now = new Date(2026, 11, 6, 20, 5)
+        cfg.data = Object.assign({}, original, {formats: {region: "en_US", clock: "12"}})
+        const twelve = lock.context.clock.use12Hour && lock.context.clock.hours === "8"
+                       && lock.context.clock.minutes === "05" && lock.context.clock.meridiem === "PM"
+        cfg.data = Object.assign({}, original, {formats: {region: "de_DE", clock: "24"}})
+        const twentyFour = !lock.context.clock.use12Hour && lock.context.clock.hours === "20"
+                           && lock.context.clock.meridiem === "" && lock.context.clock.longDate === "Sonntag, 6. Dezember"
+        cfg.data = original
+        return twelve && twentyFour
+    }
     Timer {
         id: sequence
         interval: 0
         onTriggered: {
             const lock = fixture.lock
+            if (!fixture.checkClockFormat(lock)) {
+                console.error("LockContext clock did not follow formats config")
+                Qt.exit(1)
+                return
+            }
             var input = lock.context.auth.input
             var writer = input.registerWriter()
             input.claimWriter(writer)

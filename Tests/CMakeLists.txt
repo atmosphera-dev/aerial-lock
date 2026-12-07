@@ -232,6 +232,14 @@ add_test(NAME blocked-latch
             "$<TARGET_FILE:connection-loss-probe>")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/format-settings-probe.moc"
+    COMMAND Qt6::moc "${CMAKE_CURRENT_SOURCE_DIR}/format-settings-probe.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/format-settings-probe.moc"
+    DEPENDS format-settings-probe.cpp)
+add_executable(format-settings-probe format-settings-probe.cpp
+    "${AERIAL_LOCK_SOURCE}/common/format-settings.cpp" "${CMAKE_CURRENT_BINARY_DIR}/format-settings-probe.moc")
+target_include_directories(format-settings-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(format-settings-probe PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME format-settings COMMAND format-settings-probe)
 set(snapshot_sources "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp"
     "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp" "${AERIAL_LOCK_SOURCE}/common/clip-details.cpp")
 set(resolver_sources "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp"

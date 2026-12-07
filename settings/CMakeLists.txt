@@ -18,6 +18,7 @@ endif()
 add_library(aerial-settings-core STATIC settings-controller.cpp settings-controller.h window-controller.cpp window-controller.h
     ../common/still-image.cpp ../common/still-image-resolver.cpp ../common/still-image-resolver.h
     sources-controller.cpp sources-controller.h cache-controller.cpp cache-controller.h theme-catalog.cpp theme-catalog.h
+    ../common/format-settings.cpp ../common/format-settings.h
     portal-client.cpp portal-client.h systemd-controller.cpp systemd-controller.h
     status-model.cpp status-model.h notices-model.cpp notices-model.h appearance-bridge.cpp appearance-bridge.h
     tray-types.cpp tray-types.h menu-exporter.cpp menu-exporter.h tray-controller.cpp tray-controller.h)

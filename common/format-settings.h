@@ -1,0 +1,28 @@
+#pragma once
+
+#include <QDateTime>
+#include <QJsonObject>
+#include <QLocale>
+#include <QPair>
+
+namespace Aerial {
+class FormatSettings {
+public:
+    explicit FormatSettings(const QJsonObject &formats = {});
+    QLocale effectiveLocale() const { return locale; }
+    bool use12Hour() const;
+    QString hoursText(QTime time, bool padded = false) const;
+    QString minutesText(QTime time) const;
+    QString meridiemText(QTime time) const;
+    QString timeText(QTime time) const;
+    QString longDateText(QDate date) const;
+    QString dayLabel(QDate date, QDate today) const;
+    QString numberText(double value, int decimals = 0) const;
+    QPair<QString, QString> bytesParts(quint64 value, const QString &sizes = {}) const;
+    QString bytesText(quint64 value, const QString &sizes = {}) const;
+private:
+    QString timePattern() const;
+    QLocale locale;
+    QString clock, sizes;
+};
+}

@@ -65,6 +65,7 @@ AUTH_OBJS := $(OBJDIR)/aerial-lock-auth.o
 EMERGENCY_OBJS := $(OBJDIR)/emergency-main.o $(OBJDIR)/emergency-wayland.o $(OBJDIR)/emergency-render.o $(OBJDIR)/emergency-input.o $(OBJDIR)/emergency-proto.o $(OBJDIR)/auth-client.o
 STILL_IMAGE_SOURCES := common/still-image.cpp common/still-image.h common/still-image-resolver.cpp common/still-image-resolver.h
 INPUT_OBJS := $(OBJDIR)/surface-input.o $(OBJDIR)/auth-context.o $(OBJDIR)/auth-client.o $(OBJDIR)/power-actions.o $(OBJDIR)/local-config.o $(OBJDIR)/local-content.o $(OBJDIR)/companion-hint.o $(SNAPSHOT_OBJS) $(OBJDIR)/still-image.o $(OBJDIR)/still-image-resolver.o $(OBJDIR)/moc-still-image-resolver.o $(CONFIG_OBJS)
+INPUT_OBJS += $(OBJDIR)/format-settings.o $(OBJDIR)/formats.o
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
 
@@ -105,7 +106,7 @@ $(OBJDIR)/native-config: force-native-config | $(OBJDIR)
 	$(file >$@.tmp,$(NATIVE_CONFIG))
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
 
-$(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS) $(AUTH_OBJS) $(EMERGENCY_OBJS) $(COMPANION_OBJS) $(CONTENT_OBJS) $(PROBE_OBJS) $(CLI_OBJS): $(OBJDIR)/native-config
+$(NATIVE_OBJS): $(OBJDIR)/native-config
 
 # Phony on purpose: the value can come from the environment, which Make
 # cannot express as a file prerequisite. The generator is sub-second, so
@@ -191,7 +192,7 @@ supervisor/aerial-lock-supervisor: $(SUPERVISOR_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(SUPERVISOR_OBJS) \
 		$$(pkg-config --libs Qt6Core Qt6DBus wayland-client)
 
-native/surface-input.moc: native/surface-input.cpp native/surface-input.h native/surface-input.json native/auth-context.h native/power-actions.h native/local-config.h native/local-content.h native/companion-client.h
+native/surface-input.moc: native/surface-input.cpp native/surface-input.h native/surface-input.json native/auth-context.h native/power-actions.h native/local-config.h native/local-content.h native/companion-client.h native/formats.h
 	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Quick) $< -o $@
 
 $(OBJDIR)/surface-input.o: native/surface-input.cpp native/surface-input.h native/surface-input.moc native/power-actions.h native/local-config.h native/local-content.h native/companion-client.h $(OBJDIR)/native-config
@@ -284,6 +285,15 @@ $(OBJDIR)/still-image-resolver.o: common/still-image-resolver.cpp common/still-i
 
 $(OBJDIR)/local-content.moc: native/local-content.h | $(OBJDIR)
 	/usr/lib/qt6/moc $< -o $@
+
+$(OBJDIR)/formats.moc: native/formats.h | $(OBJDIR)
+	/usr/lib/qt6/moc $< -o $@
+
+$(OBJDIR)/formats.o: native/formats.cpp native/formats.h common/format-settings.h $(OBJDIR)/formats.moc
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/format-settings.o: common/format-settings.cpp common/format-settings.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
 $(OBJDIR)/local-content.o: native/local-content.cpp native/local-content.h common/content-snapshot.h $(OBJDIR)/local-content.moc $(OBJDIR)/native-config
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core) -o $@

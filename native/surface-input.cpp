@@ -7,6 +7,7 @@
 #include "local-config.h"
 #include "../common/still-image-resolver.h"
 #include "local-content.h"
+#include "formats.h"
 #include "companion-client.h"
 #include <QGenericPlugin>
 #include <qqml.h>
@@ -46,6 +47,7 @@ public:
             qmlRegisterType<LocalConfig>("AerialLock.Native", 1, 0, "LocalConfig");
             qmlRegisterType<Aerial::StillImageResolver>("AerialLock.Native", 1, 0, "StillImageResolver");
             qmlRegisterType<LocalContent>("AerialLock.Native", 1, 0, "LocalContent");
+            qmlRegisterType<Aerial::Formats>("AerialLock.Native", 1, 0, "Formats");
             qmlRegisterType<CompanionContentClient>("AerialLock.Native", 1, 0, "CompanionClient");
             new SurfaceInputFilter(qGuiApp);
             if (!qputenv("AERIAL_LOCK_SURFACE_INPUT_PID", QByteArray::number(getpid()))) ::_exit(72);

@@ -1,4 +1,5 @@
 #include "cache-controller.h"
+#include "../common/format-settings.h"
 #include "service-text.h"
 #include <QSet>
 #include <QDateTime>
@@ -126,10 +127,7 @@ CacheController::CacheController(Client::ServiceConnection &service, QObject *pa
 }
 QString CacheController::bytes(qulonglong value)
 {
-    if (value >= 1000000000ULL) return QString::number(value / 1000000000.0, 'f', 1) + " GB";
-    if (value >= 1000000ULL) return QString::number(value / 1000000.0, 'f', 1) + " MB";
-    if (value >= 1000ULL) return QString::number(value / 1000.0, 'f', 1) + " kB";
-    return QString::number(value) + " bytes";
+    return Aerial::FormatSettings().bytesText(value);
 }
 QVariantMap CacheController::transfer() const
 {

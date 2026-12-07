@@ -90,6 +90,12 @@ QtObject {
         property string time: ""
         property string date: ""
         property string timezone: ""
+        property bool use12Hour: false
+        property string hours: ""
+        property string minutes: ""
+        property string meridiem: ""
+        property string timeText: ""
+        property string longDate: ""
         // d40: the wall clock itself. Themes format long dates, split
         // hours/minutes, and compute ring targets from `now` — never by
         // parsing the locale-short strings or running their own timers.
