@@ -1,0 +1,3 @@
+singleton ClockFonts ClockFonts.qml
+ClockFontFace ClockFontFace.qml
+FontFile FontFile.qml

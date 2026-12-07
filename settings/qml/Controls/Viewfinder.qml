@@ -11,7 +11,6 @@ QtObject {
     readonly property color bg: dark ? "#101215" : "#e3e6e9"
     readonly property color panel: dark ? "#191c20" : "#f4f5f6"
     readonly property color raised: dark ? "#24282d" : "#ffffff"
-    readonly property color raisedHover: dark ? "#2d3238" : "#eef0f2"
     readonly property color line: dark ? "#30353b" : "#ccd1d6"
     readonly property color track: dark ? "#3a4047" : "#b9c0c7"
     readonly property color ink: dark ? "#eef1f3" : "#111417"

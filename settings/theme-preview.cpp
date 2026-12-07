@@ -11,7 +11,8 @@ QVariantMap ThemePreview::build(const QString &bundle, const QJsonObject &settin
     const auto details = lock.value("details").toObject();
     auto backdrop = clip.value("poster").toUrl();
     if (backdrop.isEmpty()) backdrop = fallback;
-    return {{"themeUrl", QUrl::fromLocalFile(bundle + "/Themes/" + theme)}, {"backdrop", backdrop},
+    return {{"themeUrl", QUrl::fromLocalFile(bundle + "/Themes/" + theme)}, {"theme", theme},
+        {"sceneUrl", QUrl::fromLocalFile(bundle + "/Themes/preview/Scene.qml")}, {"backdrop", backdrop},
         {"loginName", "Alex"}, {"inputEnabled", false}, {"powerEnabled", settings.value("powerActions").toObject().value("enabled").toBool()},
         {"clipName", clip.value("name")}, {"sourceName", clip.value("sourceName")}, {"hasVideo", !clip.isEmpty()},
         {"poi", QVariantMap{{"text", clip.value("posterCaption").toString()}}},

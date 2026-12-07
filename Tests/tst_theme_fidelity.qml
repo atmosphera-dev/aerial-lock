@@ -3,6 +3,7 @@ import QtTest
 import GlassQml
 import "../Services" as Services
 import "../Modules/Lock" as LockModule
+import "../Themes/preview" as Preview
 import "../Modules/Lock/DetailsPlacement.js" as DetailsPlacement
 
 // d44 theme fidelity: element inventory and mapped-rectangle geometry of
@@ -33,6 +34,7 @@ Item {
 
     Component { id: detailsComponent; LockModule.DetailsLayer {} }
     Component { id: legacyDetailsComponent; LockModule.VideoDetails { width: 160 } }
+    Component { id: previewComponent; Preview.Scene {} }
     Component {
         id: reservationsComponent
         Item {
@@ -387,6 +389,31 @@ Item {
             }
             verify(caption.mapToItem(layer, caption.width, 0).x <= anchor.x + anchor.width + 0.01,
                 "caption text stays within the anchor width")
+        }
+
+        function test_preview_details_fixture() {
+            const fixture = {theme: "Windows7.qml", themeUrl: Qt.resolvedUrl("../Themes/Windows7.qml"),
+                hasVideo: true, clipName: "Clip", sourceName: "Source",
+                details: {enabled: true, name: {show: false}, caption: {show: true, position: "top-right"}, source: true},
+                poi: {text: "Poster-time caption"}}
+            const scene = createTemporaryObject(previewComponent, root, {width: 600, height: 500, fixture})
+            verify(scene !== null)
+            tryCompare(scene, "ready", true)
+            const viewport = detailsViewport(scene)
+            tryCompare(viewport, "visible", true)
+            verify(viewport.x > scene.width / 2)
+            verify(!viewport.enabled, "preview receives no input")
+            const caption = findByName(viewport, "videoDetailCaption")
+            verifyDetailLine(caption, "Poster-time caption")
+            verify(!findByName(viewport, "videoDetailName").visible)
+            verify(!findByName(viewport, "videoDetailSource").visible)
+
+            scene.fixture = Object.assign({}, fixture, {details: {name: {show: false}, caption: {show: true, position: "bottom-left"}},
+                poi: {text: "Replacement poster caption"}})
+            verifyDetailLine(caption, "Replacement poster caption")
+            tryVerify(function () { return viewport.y > scene.height / 2 && viewport.x < scene.width / 2 })
+            scene.fixture = Object.assign({}, fixture, {poi: {text: ""}})
+            tryCompare(viewport, "visible", false)
         }
 
         function test_legacy_details_source() {

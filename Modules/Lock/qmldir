@@ -12,6 +12,7 @@ Avatar Avatar.qml
 singleton MacintoshFonts MacintoshFonts.qml
 singleton ClockFonts ClockFonts.qml
 ClockFontFace ClockFontFace.qml
+FontFile FontFile.qml
 VideoDetails VideoDetails.qml
 DetailsLayer DetailsLayer.qml
 PowerActionControls PowerActionControls.qml

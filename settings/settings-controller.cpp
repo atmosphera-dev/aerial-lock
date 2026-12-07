@@ -18,6 +18,8 @@ QJsonValue leaf(QJsonObject object, const QString &key)
     for (const auto &part : parts) value = value.toObject().value(part);
     return value;
 }
+
+QString themeId(const QString &theme) { return theme.endsWith(".qml") ? theme.chopped(4) : theme; }
 QString encoded(const QVariant &value)
 {
     return QString::fromUtf8(QJsonDocument(QJsonArray{QJsonValue::fromVariant(value)}).toJson(QJsonDocument::Compact)).mid(1).chopped(1);
@@ -29,7 +31,6 @@ QString shortError(const QString &error)
     if (error.endsWith(".InvalidSetting")) return "The service rejected this value. Correct it and try again.";
     return "Couldn't save: " + error.section('.', -1) + ".";
 }
-QString themeId(const QString &theme) { return theme.endsWith(".qml") ? theme.chopped(4) : theme; }
 QString settingPath(const QString &key) { return key == "automatic" ? QString("acquisition.automatic.enabled") : key; }
 bool isUncertainReply(const QString &error)
 {
@@ -251,6 +252,9 @@ QUrl SettingsController::clockFontFile(const QString &relative) const
     return bundle.isEmpty() ? QUrl() : QUrl::fromLocalFile(bundle + "/Themes/fonts/" + relative);
 }
 
+void SettingsController::setIdleMinutes(int minutes)
+{ edit("idle.timeoutSeconds", std::clamp(minutes, 0, 60) * 60); }
+
 QJsonObject SettingsController::projectedDetails() const
 {
     const auto fact = [this](const QString &key) {
@@ -421,6 +425,11 @@ QVariantMap SettingsController::fallbackBackgroundControl(const QVariantMap &des
     const bool wallpaperSettled = desktop && !wallpaper.pending();
     const bool wallpaperAvailable = wallpaperSettled && wallpaper.available();
     result["wallpaperAvailable"] = wallpaperAvailable;
+    if (mode == stillMode && (!image || path == stillPath) && (image || desktop)) {
+        const auto images = wallpaper.sources();
+        const auto *primary = QGuiApplication::primaryScreen();
+        if (!images.isEmpty()) result["preview"] = primary ? images.value(primary->name()) : images.first();
+    }
     result["description"] = wallpaperSettled && !wallpaperAvailable
         ? QString("No supported wallpaper found. Uses the background color.")
         : image && !path.isEmpty() ? QFileInfo(path).fileName() : QString();
@@ -429,19 +438,20 @@ QVariantMap SettingsController::fallbackBackgroundControl(const QVariantMap &des
 
 void SettingsController::observeWallpaperMode()
 {
-    const bool selected = projectEdit("fallbackBackground").value("value").toMap().value("mode") == "desktop";
-    if (desktopWallpaperSelected == selected) return;
-    desktopWallpaperSelected = selected;
-    if (selected) refreshWallpaper();
-    else wallpaper.refresh("solid", {}, {});
+    const auto fallback = projectEdit("fallbackBackground").value("value").toMap();
+    const auto mode = fallback.value("mode").toString();
+    const auto path = mode == "image" ? fallback.value("imagePath").toString() : QString();
+    if (stillMode == mode && stillPath == path) return;
+    stillMode = mode;
+    stillPath = path;
+    refreshWallpaper();
 }
 
 void SettingsController::refreshWallpaper()
 {
-    if (!desktopWallpaperSelected) return;
     QStringList names;
     for (const auto *screen : QGuiApplication::screens()) names.append(screen->name());
-    wallpaper.refresh("desktop", {}, names);
+    wallpaper.refresh(stillMode, stillPath, names);
 }
 
 void SettingsController::chooseFallbackBackground(const QString &mode)

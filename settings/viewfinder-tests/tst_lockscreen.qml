@@ -1,0 +1,422 @@
+import QtQuick
+import QtTest
+import AerialLock.SettingsTest
+import "../qml" as UI
+import "../qml/Controls" as VF
+
+Item {
+    id: root
+    width: 816
+    height: 760
+    UI.ViewLockScreen { id: lock; anchors.fill: parent; controller: Harness; live: false }
+    FontInfo {
+        id: windowsFace
+        readonly property var installed: Qt.fontFamilies()
+        font: Qt.font({family: installed.includes("Segoe UI") ? "Segoe UI"
+            : installed.includes("Ubuntu") ? "Ubuntu" : "sans-serif", weight: Font.DemiBold, pixelSize: 24})
+    }
+    TestCase {
+        name: "ViewfinderLockScreen"
+        when: windowShown
+
+        function test_details_selection_and_preview() {
+            const placement = findChild(lock, "detailsPosition_name_top-right")
+            const captionCenter = findChild(lock, "detailsPosition_caption_center")
+            const nameSwitch = findChild(lock, "detailsSwitch_name")
+            const captionSwitch = findChild(lock, "detailsSwitch_caption")
+            verify(findChild(lock, "detailsPosition_name_bottom-left").checked)
+            verify(findChild(lock, "detailsPosition_caption_bottom-right").checked)
+            verify(placement.enabled)
+            placement.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryVerify(() => Harness.saved("lockScreen.details.name.position") === "top-right")
+            compare(lock.selectedFixture.details.name.position, "top-right")
+            compare(lock.selectedFixture.details.caption.position, "bottom-right")
+
+            captionCenter.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryVerify(() => Harness.saved("lockScreen.details.caption.position") === "center")
+            compare(lock.selectedFixture.details.caption.position, "center")
+            compare(lock.selectedFixture.details.name.position, "top-right")
+            for (const [cell, key] of [[nameSwitch, "name"], [captionSwitch, "caption"]]) {
+                cell.actions[0].forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Space)
+                tryVerify(() => Harness.saved("lockScreen.details." + key + ".show") === false)
+                verify(!lock.selectedFixture.details[key].show)
+                keyClick(Qt.Key_Space)
+                tryVerify(() => Harness.saved("lockScreen.details." + key + ".show") === true)
+                const defaultPosition = key === "name" ? "bottom-left" : "bottom-right"
+                Harness.edit("lockScreen.details." + key + ".position", defaultPosition)
+                tryVerify(() => Harness.saved("lockScreen.details." + key + ".position") === defaultPosition)
+            }
+        }
+
+        function test_preview_uses_configured_fallback() {
+            const image = Harness.makePreviewImage()
+            Harness.externalEdit("fallbackBackground", JSON.stringify({mode: "image", imagePath: image}))
+            tryVerify(() => decodeURIComponent(String(lock.selectedFixture.backdrop)) === "file://" + image)
+            tryCompare(findChild(lock, "lockLivePreview"), "ready", true)
+            Harness.externalEdit("fallbackBackground.mode", '"solid"')
+            tryVerify(() => String(lock.selectedFixture.backdrop) === "")
+        }
+
+        function fontTile(choice) {
+            return findChild(lock, "clockFont_" + (choice || lock.defaultFont))
+        }
+
+        function reveal(item) {
+            verify(item, "expected a reachable control")
+            const flick = lock.contentItem
+            const y = item.mapToItem(flick.contentItem, 0, item.height / 2).y
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, y - flick.height / 2))
+            tryVerify(() => {
+                const top = item.mapToItem(lock, 0, 0)
+                return top.y >= -1 && top.y + item.height <= lock.height + 1
+            })
+        }
+
+        function chooseTheme(name) {
+            const tile = findChild(lock, "viewTheme_" + name)
+            reveal(tile)
+            mouseClick(tile)
+            tryCompare(lock, "selectedTheme", name)
+            verify(tile.selected)
+            tryVerify(() => Harness.saved("theme") === name)
+        }
+
+        function verifySelection(choice) {
+            choice = choice || lock.defaultFont
+            tryCompare(lock, "currentFont", choice)
+            for (const family of lock.fontTiles) {
+                const tile = fontTile(family)
+                compare(tile.selected, choice === family)
+                compare(tile.background.border.color, choice === family ? VF.Viewfinder.accent : VF.Viewfinder.line)
+            }
+        }
+
+        function pick(choice) {
+            const tile = fontTile(choice)
+            reveal(tile)
+            mouseClick(tile)
+            verifySelection(choice)
+            const key = "lockScreen.clockFonts." + lock.selectedTheme.replace(/\.qml$/, "")
+            const saved = !choice || choice === lock.defaultFont ? "" : choice
+            tryVerify(() => Harness.saved(key) === saved)
+            tryCompare(Harness, "hasUnsavedEdits", false)
+        }
+
+        function test_font_grid_data() {
+            // Page widths after the actual compact/regular rail (84/104 px).
+            return [{tag: "640px", width: 556, height: 480}, {tag: "920px", width: 816, height: 760}]
+        }
+
+        function test_font_grid(data) {
+            root.width = data.width
+            root.height = data.height
+            tryCompare(Harness, "panel", "settings")
+            tryVerify(() => lock.catalogue.length === 16 && lock.themes.length >= 5)
+            Harness.externalEdit("formats.region", '"en_US"')
+            Harness.externalEdit("formats.clock", '"12"')
+            tryVerify(() => Harness.formats.locale === "en_US" && Harness.formats.clock === "12")
+            verify(!lock.live)
+            tryCompare(findChild(lock, "lockLivePreview"), "ready", true)
+            // Outfit must also load in the picker without a Clockwork scene.
+            lock.visible = false
+            try {
+                Harness.edit("theme", "Clockwork.qml")
+                tryCompare(lock, "selectedTheme", "Clockwork.qml")
+                verify(!findChild(lock, "lockLivePreview").ready)
+                const outfit = fontTile("")
+                tryCompare(outfit, "faceReady", true)
+                tryVerify(() => outfit.resolvedFamily.startsWith("Outfit"))
+                compare(outfit.text, "Outfit")
+                verify(!findChild(outfit, "clockFontDefault").visible, "hidden page cannot show a label")
+                compare(outfit.face.weight, Font.Black)
+                verifySelection("")
+                tryCompare(Harness, "hasUnsavedEdits", false)
+            } finally { lock.visible = true }
+
+            chooseTheme("Windows7.qml")
+            const baseline = fontTile("")
+            compare(baseline.face.descriptor.family, "Segoe UI, Ubuntu, sans-serif")
+            compare(baseline.resolvedFamily, windowsFace.family)
+            compare(baseline.face.weight, Font.DemiBold)
+            compare(baseline.text, "System font")
+            verifySelection("")
+            const grid = findChild(lock, "clockFontGrid")
+            for (const family of lock.fontTiles) {
+                const tile = fontTile(family)
+                tryCompare(tile, "faceReady", true)
+                reveal(tile)
+                verify(tile.visible && tile.enabled)
+                const top = tile.mapToItem(grid, 0, 0)
+                verify(top.x >= -1 && top.x + tile.width <= grid.width + 1)
+                if (family !== "System font") {
+                    compare(tile.text, family)
+                    verify(tile.face.name.startsWith(family), tile.face.name + " is not " + family)
+                    tryCompare(tile, "resolvedFamily", tile.face.name)
+                }
+                for (const name of ["clockFontLabel", "clockFontSpecimen"]) {
+                    const line = findChild(tile, name)
+                    verify(line.visible && line.text.length > 0 && !line.truncated, tile.text + " " + name)
+                    verify(line.contentWidth <= line.width + 1, tile.text + " " + name)
+                    const corner = line.mapToItem(tile, 0, 0)
+                    verify(corner.x >= tile.leftPadding - 1 && corner.x + line.width <= tile.width - tile.rightPadding + 1)
+                    verify(corner.y >= tile.topPadding - 1 && corner.y + line.height <= tile.height - tile.bottomPadding + 1)
+                }
+            }
+            verify(baseline.resolvedFamily !== fontTile("Barlow Condensed").resolvedFamily)
+            compare(grid.columnsFor(320, 100, 8, 17), 3)
+            compare(grid.columnsFor(315, 100, 8, 17), 2)
+            compare(grid.columnsFor(60, 100, 8, 17), 1)
+            compare(grid.columnsFor(1000, 100, 8, 2), 2)
+            compare(grid.columns, grid.columnsFor(grid.width, grid.widestTile, grid.columnSpacing, 18))
+            verify(grid.columns > 1 && grid.columns < 8)
+            chooseTheme("Macintosh.qml")
+        }
+
+        function test_font_grid_shrinks_with_viewport() {
+            const grid = findChild(lock, "clockFontGrid")
+            const lastWidth = root.width
+            const lastHeight = root.height
+            try {
+                root.width = 816
+                root.height = 760
+                chooseTheme("MaterialYou.qml")
+                tryVerify(() => grid.columns >= 4)
+                root.width = 556
+                root.height = 480
+                tryVerify(() => {
+                    const right = grid.mapToItem(lock, grid.width, 0).x
+                    return right <= lock.width && grid.columns < 4
+                }, 5000, "Grid must fit the viewport after reducing its width, not only fit its own tiles")
+            } finally {
+                root.width = lastWidth
+                root.height = lastHeight
+                chooseTheme("Macintosh.qml")
+            }
+        }
+
+        function fontGridSnapshot(grid) {
+            return grid.children.filter(child => child.objectName.startsWith("clockFont_")).map(tile => ({
+                label: tile.text, x: tile.x, y: tile.y, width: tile.width, height: tile.height
+            }))
+        }
+
+        function test_font_grid_stays_put_across_themes_data() {
+            return test_font_grid_data()
+        }
+
+        function test_font_grid_stays_put_across_themes(data) {
+            root.width = data.width
+            root.height = data.height
+            tryVerify(() => lock.catalogue.length === 16 && lock.themes.length >= 5)
+            const defaults = [["Macintosh.qml", "Bebas Neue"], ["Clockwork.qml", "Outfit"],
+                ["Enfield.qml", "Orbitron"], ["MaterialYou.qml", "Google Sans"], ["Windows7.qml", "System font"]]
+            const grid = findChild(lock, "clockFontGrid")
+            chooseTheme(defaults[0][0])
+            const ordered = [...lock.catalogue.map(entry => entry.family), "Outfit", "System font"]
+            tryVerify(() => ordered.every(family => fontTile(family)?.faceReady))
+            tryVerify(() => grid.height === grid.implicitHeight)
+            verify(waitForRendering(grid))
+            tryVerify(() => fontGridSnapshot(grid).every(tile => tile.width > 0 && tile.height > 0))
+            const initial = fontGridSnapshot(grid)
+            const columns = grid.columns
+            const width = grid.widestTile
+            try {
+                for (const [theme, family] of [...defaults.slice(1), defaults[0]]) {
+                    chooseTheme(theme)
+                    verify(waitForRendering(grid))
+                    compare(JSON.stringify(fontGridSnapshot(grid)), JSON.stringify(initial), theme)
+                    compare(grid.columns, columns)
+                    compare(grid.widestTile, width)
+                    verifySelection(family)
+                    for (const option of ordered)
+                        compare(findChild(fontTile(option), "clockFontDefault").visible, option === family)
+                }
+                compare(initial.map(tile => tile.label), ordered)
+                compare(initial.filter(tile => tile.label === "Bebas Neue").length, 1)
+            } finally {
+                chooseTheme("Macintosh.qml")
+            }
+        }
+
+        function test_font_grid_time_does_not_change_columns() {
+            Harness.externalEdit("formats.region", '"en_US"')
+            Harness.externalEdit("formats.clock", '"12"')
+            const reference = new Date(2026, 0, 1, 12, 58)
+            tryVerify(() => Harness.formats.locale === "en_US" && Harness.formats.clock === "12")
+            compare(lock.fontReference, Harness.clockFontSample(reference))
+            verify(lock.fontReference.toLowerCase().includes("pm"))
+            const grid = findChild(lock, "clockFontGrid")
+            const width = grid.widestTile
+            const columns = grid.columns
+            const currentMinute = new Date()
+            const otherMinute = new Date(currentMinute)
+            otherMinute.setMinutes(currentMinute.getMinutes() - 1)
+            lock.fontSampleTime = otherMinute
+            compare(findChild(fontTile(""), "clockFontSpecimen").text, Harness.clockFontSample(otherMinute))
+            compare(grid.widestTile, width)
+            compare(grid.columns, columns)
+            lock.fontSampleTime = currentMinute
+            compare(findChild(fontTile(""), "clockFontSpecimen").text, Harness.clockFontSample(currentMinute))
+            compare(grid.widestTile, width)
+            compare(grid.columns, columns)
+            Harness.externalEdit("formats.clock", '"24"')
+            tryVerify(() => Harness.formats.clock === "24")
+            compare(lock.fontReference, Harness.clockFontSample(reference))
+            verify(!lock.fontReference.toLowerCase().includes("pm"))
+        }
+
+        function test_preview_and_per_theme_fonts() {
+            chooseTheme("Macintosh.qml")
+            verifySelection("")
+            pick("Outfit")
+            tryVerify(() => findChild(fontTile("Outfit"), "clockFontSpecimen").font.family.startsWith("Outfit"))
+            pick("System font")
+            pick("Inter")
+            compare(fontTile("Inter").resolvedFamily, "Inter Variable")
+            chooseTheme("Clockwork.qml")
+            verifySelection("")
+            pick("Rubik")
+            compare(Harness.saved("lockScreen.clockFonts.Macintosh"), "Inter")
+            chooseTheme("Macintosh.qml")
+            verifySelection("Inter")
+            chooseTheme("Clockwork.qml")
+            verifySelection("Rubik")
+            pick("")
+
+            Harness.externalEdit("lockScreen.clockFonts.Clockwork", '"Poppins"')
+            verifySelection("Poppins")
+            Harness.stopService()
+            tryCompare(Harness, "reconnecting", true)
+            verifySelection("Poppins")
+            Harness.startService()
+            tryCompare(Harness, "reconnecting", false)
+            verifySelection("Poppins")
+            compare(Harness.saved("lockScreen.clockFonts.Clockwork"), "Poppins")
+            Harness.externalEdit("theme", '"Macintosh.qml"')
+            tryCompare(lock, "selectedTheme", "Macintosh.qml")
+            verifySelection("Inter")
+            pick("")
+            chooseTheme("Clockwork.qml")
+            pick("")
+            chooseTheme("Macintosh.qml")
+            tryCompare(findChild(lock, "lockLivePreview"), "ready", true)
+        }
+
+        function readPreview(preview, previous = "") {
+            let frame
+            tryVerify(() => preview.ready, 5000, `${preview.objectName} scene readiness at ${Harness.previewDpr}x`)
+            const geometry = Harness.previewFrame(preview)
+            tryVerify(() => {
+                if (!preview.ready) return false
+                frame = Harness.previewFrame(preview)
+                return !!frame.digest && frame.digest !== previous
+            }, 5000, `${preview.objectName}: frame ${geometry.frameSize}, crop ${geometry.crop}, actual DPR ${geometry.dpr}; expected ${Harness.previewDpr}x`)
+            const dpr = Harness.previewDpr
+            compare(frame.dpr, dpr)
+            compare(preview.pixelSize.width, Math.ceil(preview.width * dpr))
+            compare(preview.pixelSize.height, Math.ceil(preview.height * dpr))
+            compare(Harness.previewTexturePixels(findChild(preview, "themePreviewTexture")), preview.pixelSize)
+            verify(Math.abs(frame.width - preview.pixelSize.width) <= 2)
+            verify(Math.abs(frame.height - preview.pixelSize.height) <= 2)
+            return frame.digest
+        }
+
+        function sceneryPixel(preview) {
+            return Harness.pixels(preview, [{x: 4, y: 4}])[0]
+        }
+
+        function test_preview_frame_freeze() {
+            if (!Harness.previewDpr) skip("Run this readback at 1x and 2x on the VM Wayland session")
+            verify(Harness.nativeRendering(lock), "preview readback requires native rendering")
+            const originalTime = lock.clockTime
+            const initial = new Date(2026, 3, 15, 20, 42)
+            const later = new Date(2026, 3, 15, 21, 13)
+            const cell = findChild(lock, "lockPreviewClock")
+            const toggle = cell.actions[0]
+            const hero = findChild(lock, "lockLivePreview")
+            const tile = findChild(findChild(lock, "viewTheme_Macintosh.qml"), "themeLiveThumbnail")
+            const flick = lock.contentItem
+            compare(cell.title, "Lock screen preview")
+            try {
+                verify(Harness.resizeSurface(root, 816, 760), "the native test window must contain the whole fixture at the requested scale")
+                // Use a configured fallback first, without an inventory row.
+                Harness.externalEdit("fallbackBackground", JSON.stringify({mode: "image", imagePath: Harness.makePreviewImage()}))
+                tryVerify(() => String(lock.selectedFixture.backdrop).endsWith("preview-fallback.png"))
+                verify(!lock.selectedFixture.hasVideo)
+                lock.clockTime = initial
+                lock.live = true
+                flick.contentY = 0
+                compare(cell.checked, true)
+                const liveHero = readPreview(hero)
+                const liveTile = readPreview(tile)
+                const fallbackInk = sceneryPixel(hero)
+                verify(fallbackInk.g > fallbackInk.b, "the generated green fallback is painted")
+                const scene = hero.loadedScene
+                const tileScene = tile.loadedScene
+                verify(!hero.enabled && !tile.enabled)
+                mouseClick(toggle)
+                tryCompare(cell, "checked", false)
+                compare(hero.loadedScene, scene)
+                compare(tile.loadedScene, tileScene)
+                compare(readPreview(hero), liveHero)
+                compare(readPreview(tile), liveTile)
+
+                lock.clockTime = later
+                compare(lock.sampleTime.getTime(), initial.getTime())
+                compare(readPreview(hero), liveHero)
+                compare(readPreview(tile), liveTile)
+                mouseClick(toggle)
+                tryCompare(cell, "checked", true)
+                compare(lock.sampleTime.getTime(), later.getTime())
+                const refreshedHero = readPreview(hero, liveHero)
+                const refreshedTile = readPreview(tile, liveTile)
+                mouseClick(toggle)
+                tryCompare(cell, "checked", false)
+                compare(readPreview(hero), refreshedHero)
+                compare(readPreview(tile), refreshedTile)
+
+                Harness.edit("lockScreen.details.name.show", false)
+                tryCompare(Harness, "hasUnsavedEdits", false)
+                Harness.publishPreviewClip(true)
+                tryVerify(() => String(lock.selectedFixture.backdrop).startsWith("image://posters/"))
+                const posterHero = readPreview(hero, refreshedHero)
+                readPreview(tile, refreshedTile)
+                const posterInk = sceneryPixel(hero)
+                verify(posterInk.b > posterInk.g, "the published blue poster is painted")
+                const caption = findChild(scene, "videoDetailCaption")
+                compare(caption.text, "A bend in the river")
+                verify(caption.visible && !findChild(scene, "videoDetailName").visible)
+                const viewport = findChild(scene, "detailsViewport")
+                const oldY = viewport.y
+                Harness.edit("lockScreen.details.caption.position", "top-right")
+                tryVerify(() => viewport.y < oldY)
+                const placed = readPreview(hero, posterHero)
+                Harness.setClockFont("Macintosh.qml", "Orbitron")
+                verify(Harness.hasUnsavedEdits)
+                tryVerify(() => findChild(scene, "macintoshClockFont").family.startsWith("Orbitron"))
+                const refonted = readPreview(hero, placed)
+                compare(lock.sampleTime.getTime(), later.getTime())
+                const oldWidth = hero.pixelSize.width
+                root.width = 740
+                verify(Harness.resizeSurface(root, 740, 760))
+                tryVerify(() => hero.pixelSize.width < oldWidth)
+                readPreview(hero, refonted)
+                compare(lock.sampleTime.getTime(), later.getTime())
+            } finally {
+                root.width = 816
+                lock.clockTime = originalTime
+                lock.live = false
+                Harness.publishPreviewClip(false)
+                Harness.setClockFont("Macintosh.qml", "")
+                Harness.edit("lockScreen.details.name.show", true)
+                Harness.edit("lockScreen.details.caption.position", "bottom-right")
+                Harness.chooseFallbackBackground("solid")
+                tryCompare(Harness, "hasUnsavedEdits", false)
+                Harness.releaseSurface(root)
+            }
+        }
+    }
+}

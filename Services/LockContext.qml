@@ -100,6 +100,8 @@ QtObject {
         property string fontFamily: ""
         property string fontChoice: fontFamily
         property var fontCatalogue: []
+        // Preview samples are still scenes; normal lock surfaces animate.
+        property bool animate: true
         // d40: the wall clock itself. Themes format long dates, split
         // hours/minutes, and compute ring targets from `now` — never by
         // parsing the locale-short strings or running their own timers.

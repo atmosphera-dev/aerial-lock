@@ -8,6 +8,11 @@ Module {
         isSingleton: true
         Property { name: "referenceSources"; type: "QAbstractItemModel"; isPointer: true; isReadonly: true }
         Property { name: "fixtureDirectory"; type: "QString"; isReadonly: true }
+        Property { name: "previewDpr"; type: "int"; isReadonly: true }
+        Method { name: "previewFrame"; type: "QVariantMap"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
+        Method { name: "previewTexturePixels"; type: "QSize"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
+        Method { name: "makePreviewImage"; type: "QString" }
+        Method { name: "publishPreviewClip"; Parameter { name: "present"; type: "bool" } }
         Method { name: "nativeRendering"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "iconIn"; type: "QObject"; isPointer: true; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "inkPixels"; type: "int"; Parameter { name: "item"; type: "QObject"; isPointer: true } }

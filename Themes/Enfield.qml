@@ -44,6 +44,7 @@ FocusScope {
         source: "fonts/orbitron/Orbitron-VariableFont_wght.ttf"
     }
     readonly property string uiFont: orbitron.name !== "" ? orbitron.name : "sans-serif"
+    readonly property bool previewFontsReady: clockFace.ready && (orbitron.status === FontLoader.Ready || orbitron.status === FontLoader.Error)
     LockModule.ClockFontFace {
         id: clockFace
         catalogue: root.context.clock.fontCatalogue
@@ -99,9 +100,9 @@ FocusScope {
     }
 
     // The reference's finite 18-petal population. No input interception;
-    // animations run only while the surface is shown.
+    // animations run only while the live lock surface is shown.
     Repeater {
-        model: 18
+        model: root.context.clock.animate ? 18 : 0
         delegate: Item {
             id: petal
             property real startX: Math.random() * root.width
@@ -190,7 +191,7 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 SequentialAnimation on opacity {
                     loops: Animation.Infinite
-                    running: root.visible
+                    running: root.visible && root.context.clock.animate
                     NumberAnimation { to: 0.3; duration: 1800; easing.type: Easing.InOutSine }
                     NumberAnimation { to: 1.0; duration: 1800; easing.type: Easing.InOutSine }
                 }

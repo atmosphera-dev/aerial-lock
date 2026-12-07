@@ -42,6 +42,7 @@ FocusScope {
         source: "fonts/google-sans/GoogleSans-VariableFont_GRAD,opsz,wght.ttf"
     }
     readonly property string uiFont: gsans.name !== "" ? gsans.name : "Roboto, Inter, sans-serif"
+    readonly property bool previewFontsReady: clockFace.ready && (gsans.status === FontLoader.Ready || gsans.status === FontLoader.Error)
     readonly property list<Item> detailsOccupied: [clockCol, quickSettingsLabel, powerArea, card]
     readonly property var detailsCenterAnchor: ({item: quickSettingsLabel.visible ? quickSettingsLabel : card,
         widthItem: card, side: "above", align: "center"})

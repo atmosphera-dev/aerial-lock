@@ -84,6 +84,7 @@ public:
     Q_INVOKABLE void setClockFont(const QString &theme, const QString &family);
     Q_INVOKABLE QUrl clockFontFile(const QString &relative) const;
     Q_INVOKABLE QString clockFontSample(const QDateTime &at) const;
+    Q_INVOKABLE void setIdleMinutes(int minutes);
     Q_INVOKABLE bool setStorageLimitGb(const QString &gb);
     Q_INVOKABLE QString formatNumber(double value) const { return formatSettings().numberText(value); }
     void setTrayState(const QVariantMap &state) { if (trayState != state) { trayState = state; emit trayChanged(); } }
@@ -145,7 +146,7 @@ private:
     quint64 activityEpoch = 0, clearingActivity = 0;
     bool moreActivity = false, loadingActivity = false;
     QString activityError;
-    bool desktopWallpaperSelected = false;
+    QString stillMode, stillPath;
     quint64 imageRequest = 0;
     EditBase imageRequestBase;
     QMap<QString, QString> errors;

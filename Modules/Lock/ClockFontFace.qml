@@ -1,7 +1,7 @@
 import QtQuick
 import "ClockFonts.js" as Fonts
 
-FontLoader {
+FontFile {
     id: root
 
     required property var catalogue
@@ -25,7 +25,7 @@ FontLoader {
     readonly property var axes: selected ? descriptor.axes : ({})
 
     // Resolve the system date face before registering the selected clock face.
-    source: {
+    file: {
         if (!ClockFonts.dateFamily) return ""
         if (root.selected) return Qt.resolvedUrl("../../Themes/fonts/" + root.descriptor.file)
         return root.defaultSource

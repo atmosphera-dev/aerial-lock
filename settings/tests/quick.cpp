@@ -1,20 +1,27 @@
 #include "fixture.h"
 #include "interactive-runtime.h"
+#include "poster-provider.h"
 #include <Appearance.h>
 #include <QtQuickTest/quicktest.h>
 #include <QQmlEngine>
 #include <QSaveFile>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRunnable>
 #include <QSGRendererInterface>
+#include <QSGTextureProvider>
 #include <QImage>
+#include <QCryptographicHash>
+#include <QtMath>
 #include <QTouchEvent>
 #include <QApplication>
+#include <future>
 using namespace Aerial::Settings;
 class QuickHarness : public SettingsController {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *referenceSources READ referenceSources CONSTANT)
     Q_PROPERTY(QString fixtureDirectory READ fixtureDirectory CONSTANT)
+    Q_PROPERTY(int previewDpr READ previewDpr CONSTANT)
 public:
     Aerial::Settings::Test::Fixture &fixture;
     InterActive::Appearance &appearanceState;
@@ -26,6 +33,7 @@ public:
     SourceRows referenceRows{this};
     QAbstractItemModel *referenceSources() { return &referenceRows; }
     QString fixtureDirectory() const { return fixture.root.path(); }
+    int previewDpr() const { return qEnvironmentVariableIntValue("AERIAL_PREVIEW_DPR"); }
     QuickHarness(Aerial::Settings::Test::Fixture &fixture, InterActive::Appearance &appearanceState)
         : SettingsController(*fixture.service), fixture(fixture), appearanceState(appearanceState)
     {
@@ -74,6 +82,64 @@ public:
             if (qMax(qAbs(color.red() - background.red()), qMax(qAbs(color.green() - background.green()), qAbs(color.blue() - background.blue()))) > 32) ++ink;
         }
         return ink;
+    }
+    Q_INVOKABLE QVariantMap previewFrame(QObject *object)
+    {
+        auto *item = qobject_cast<QQuickItem *>(object);
+        if (!item || !item->window()) return {};
+        const auto frame = item->window()->grabWindow();
+        const qreal dpr = frame.devicePixelRatio();
+        const auto top = item->mapToScene({0, 0}) * dpr;
+        const auto end = item->mapToScene({item->width(), item->height()}) * dpr;
+        // Compare only complete pixels inside the surface, not the clip seam.
+        const QRect crop(qCeil(top.x()), qCeil(top.y()), qFloor(end.x()) - qCeil(top.x()), qFloor(end.y()) - qCeil(top.y()));
+        if (crop.isEmpty() || !frame.rect().contains(crop))
+            return {{"dpr", dpr}, {"crop", crop}, {"frameSize", frame.size()}};
+        const auto pixels = frame.copy(crop).convertToFormat(QImage::Format_RGB32);
+        const auto hash = QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char *>(pixels.constBits()), pixels.sizeInBytes()), QCryptographicHash::Sha256);
+        return {{"digest", QString::fromLatin1(hash.toHex())}, {"dpr", dpr}, {"width", crop.width()}, {"height", crop.height()}};
+    }
+    Q_INVOKABLE QSize previewTexturePixels(QObject *object)
+    {
+        QPointer item(qobject_cast<QQuickItem *>(object));
+        if (!item || !item->window()) return {};
+        auto *window = item->window();
+        auto pixels = std::make_shared<std::promise<QSize>>();
+        auto read = pixels->get_future();
+        // The provider and its backing texture must be queried on the render thread.
+        window->scheduleRenderJob(QRunnable::create([item, pixels] {
+            auto *provider = item ? item->textureProvider() : nullptr;
+            auto *texture = provider ? provider->texture() : nullptr;
+            pixels->set_value(texture ? texture->textureSize() : QSize());
+        }), QQuickWindow::AfterRenderingStage);
+        window->update();
+        return QTest::qWaitFor([&] { return read.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }, 5000)
+            ? read.get() : QSize();
+    }
+    Q_INVOKABLE QString makePreviewImage()
+    {
+        const auto path = fixture.root.filePath("preview-fallback.png");
+        QImage image(192, 120, QImage::Format_RGB32);
+        image.fill(QColor("#396a39"));
+        if (!image.save(path)) qFatal("could not write fallback image fixture");
+        return path;
+    }
+    Q_INVOKABLE void publishPreviewClip(bool present)
+    {
+        auto &snapshot = const_cast<Aerial::Client::ServiceConnection::Snapshot &>(fixture.service->snapshot());
+        if (present) {
+            const QString key(64, QLatin1Char('a'));
+            const auto root = QFileInfo(fixture.paths.cache).absolutePath() + "/posters";
+            const auto path = root + '/' + key + ".jpg";
+            QImage image(320, 200, QImage::Format_RGB32);
+            image.fill(QColor("#1739cc"));
+            if (!QDir().mkpath(root) || !image.save(path)) qFatal("could not write poster fixture");
+            snapshot.clips = {QVariantMap{{"key", key}, {"name", "Fixture film"}, {"sourceName", "Fixture source"},
+                {"posterCaption", "A bend in the river"}, {"posterPath", path}}};
+        } else {
+            snapshot.clips.clear();
+        }
+        emit fixture.service->changed();
     }
     Q_INVOKABLE QVariantMap statusProjection(const QVariantMap &properties, const QVariantList &jobs)
     {
@@ -338,6 +404,7 @@ public slots:
         auto *appearance = engine->singletonInstance<InterActive::Appearance *>("InterActive.Foundation", "Appearance");
         if (!appearance) qFatal("missing test appearance singleton");
         auto *harness = new QuickHarness(fixture, *appearance);
+        engine->addImageProvider("posters", new PosterProvider(harness->posterIndex()));
         harness->setParent(engine);
         QQmlEngine::setObjectOwnership(harness, QQmlEngine::CppOwnership);
         engine->setProperty("aerialHarness", QVariant::fromValue<QObject *>(harness));

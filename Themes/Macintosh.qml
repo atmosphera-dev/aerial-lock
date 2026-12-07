@@ -124,6 +124,7 @@ FocusScope {
         useThemeFace: !root.clockAppearance.fontFamily
         requestedFamily: useThemeFace ? root.context.clock.fontChoice : ""
     }
+    readonly property bool previewFontsReady: clockFace.ready
 
     // Bottom cluster: name, compact field, status — one centered column;
     // every row shares the column's centerline. (d45: no avatar — the

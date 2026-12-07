@@ -46,6 +46,7 @@ Module {
         Method { name: "clockFontFile"; type: "QUrl"; Parameter { name: "relative"; type: "QString" } }
         Method { name: "clockFontSample"; type: "QString"; Parameter { name: "at"; type: "QDateTime" } }
         Method { name: "setClockFont"; Parameter { name: "theme"; type: "QString" } Parameter { name: "family"; type: "QString" } }
+        Method { name: "setIdleMinutes"; Parameter { name: "minutes"; type: "int" } }
         Method { name: "setStorageLimitGb"; type: "bool"; Parameter { name: "gb"; type: "QString" } }
         Method { name: "formatNumber"; type: "QString"; Parameter { name: "value"; type: "double" } }
         Signal { name: "trayChanged" }
@@ -162,6 +163,9 @@ Module {
         isCreatable: false
         Property { name: "available"; type: "bool"; isReadonly: true }
         Property { name: "units"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "lockReason"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "locking"; type: "bool"; isReadonly: true; notify: "changed" }
+        Method { name: "lockNow" }
         Property { name: "idle"; type: "QVariantMap"; isReadonly: true }
         Property { name: "error"; type: "QString"; isReadonly: true }
         Signal { name: "changed" }

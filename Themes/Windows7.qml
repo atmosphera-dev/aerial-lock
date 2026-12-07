@@ -33,6 +33,7 @@ FocusScope {
     // The clock and power controls live inside the entire taskbar band.
     readonly property list<Item> detailsOccupied: [loginPanel, bottomBar]
     readonly property var detailsStyle: ({family: uiFont, pixelSize: 14 * s})
+    readonly property bool previewFontsReady: clockFace.ready
     LockModule.ClockFontFace {
         id: clockFace
         catalogue: root.context.clock.fontCatalogue

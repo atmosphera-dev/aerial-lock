@@ -52,6 +52,7 @@ FocusScope {
         source: "fonts/outfit/Outfit-Black.ttf"
     }
     readonly property string uiFont: outfitFont.name !== "" ? outfitFont.name : "sans-serif"
+    readonly property bool previewFontsReady: clockFace.ready && (outfitFont.status === FontLoader.Ready || outfitFont.status === FontLoader.Error)
     LockModule.ClockFontFace {
         id: clockFace
         catalogue: root.context.clock.fontCatalogue
@@ -123,8 +124,8 @@ FocusScope {
         _snap = false
     }
 
-    Behavior on secondAngle { NumberAnimation { duration: 300; easing.type: Easing.InOutCubic; } enabled: !root._snap }
-    Behavior on minuteAngle { NumberAnimation { duration: 300; easing.type: Easing.InOutCubic; } enabled: !root._snap }
+    Behavior on secondAngle { NumberAnimation { duration: 300; easing.type: Easing.InOutCubic; } enabled: root.context.clock.animate && !root._snap }
+    Behavior on minuteAngle { NumberAnimation { duration: 300; easing.type: Easing.InOutCubic; } enabled: root.context.clock.animate && !root._snap }
 
     // ---- Reading composition ----
     // Narrow mode (compact stacking, d44 §9.1): the hour+pill group is

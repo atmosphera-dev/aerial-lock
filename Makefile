@@ -445,7 +445,7 @@ install: all
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
-	cd Modules/Lock && install -m 644 MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	cd Modules/Lock && install -m 644 MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml FontFile.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionMaterial.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes"
@@ -455,6 +455,8 @@ install: all
 	install -m 644 Themes/Enfield.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -m 644 Themes/Clockwork.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes/previews"
+	install -d "$(DESTDIR)$(DATADIR)/Themes/preview"
+	install -m 644 Themes/preview/Scene.qml "$(DESTDIR)$(DATADIR)/Themes/preview/"
 	install -m 644 Themes/previews/Macintosh.png Themes/previews/Windows7.png Themes/previews/MaterialYou.png Themes/previews/Enfield.png Themes/previews/Clockwork.png "$(DESTDIR)$(DATADIR)/Themes/previews/"
 	# d44 font bundles + attribution/notices (OFL 1.1; see Themes/ATTRIBUTION.md)
 	install -m 644 Themes/ATTRIBUTION.md "$(DESTDIR)$(DATADIR)/Themes/"
