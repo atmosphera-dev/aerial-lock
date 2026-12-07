@@ -270,6 +270,8 @@ public:
         QSaveFile repaired(fixture.paths.config); if (!repaired.open(QIODevice::WriteOnly)) qFatal("fixture config open failed"); repaired.write(validConfig); if (!repaired.commit()) qFatal("fixture publish failed");
     }
 };
+#include "viewfinder-fonts.h"
+
 class Setup : public QObject {
     Q_OBJECT
 public:
@@ -279,6 +281,7 @@ public slots:
     {
         registerTypes();
         if (!fixture.start()) qFatal("settings QML service fixture failed");
+        Aerial::Settings::registerViewfinderFonts(fixture.paths.bundle);
         qmlRegisterSingletonType<QuickHarness>("AerialLock.SettingsTest", 1, 0, "Harness", [](QQmlEngine *engine, QJSEngine *) -> QObject * {
             return engine->property("aerialHarness").value<QObject *>();
         });

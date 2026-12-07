@@ -19,6 +19,7 @@ add_library(aerial-settings-core STATIC settings-controller.cpp settings-control
     ../common/still-image.cpp ../common/still-image-resolver.cpp ../common/still-image-resolver.h
     sources-controller.cpp sources-controller.h cache-controller.cpp cache-controller.h theme-catalog.cpp theme-catalog.h
     ../common/format-settings.cpp ../common/format-settings.h
+    viewfinder-fonts.cpp viewfinder-fonts.h
     portal-client.cpp portal-client.h systemd-controller.cpp systemd-controller.h
     status-model.cpp status-model.h notices-model.cpp notices-model.h appearance-bridge.cpp appearance-bridge.h
     tray-types.cpp tray-types.h menu-exporter.cpp menu-exporter.h tray-controller.cpp tray-controller.h)
@@ -28,6 +29,8 @@ target_link_libraries(aerial-settings-core PUBLIC aerial-client Qt6::Widgets Qt6
 target_include_directories(aerial-settings-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 qt_add_resources(settings_resources ui.qrc)
 add_library(aerial-settings-resources OBJECT ${settings_resources})
+file(GLOB lucide_icons CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/qml/icons/lucide/*.svg")
+qt_add_resources(aerial-settings-resources "lucide" PREFIX "/settings" FILES ${lucide_icons} qml/icons/LICENSE-lucide.txt)
 set_target_properties(aerial-settings-resources PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(aerial-settings-resources PRIVATE Qt6::Core)
 add_executable(aerial-settings main.cpp)

@@ -10,6 +10,8 @@
 #include <QIcon>
 #include <QTextStream>
 #include <QTimer>
+#include "viewfinder-fonts.h"
+
 #ifndef AERIAL_COMPANION_DATADIR
 #define AERIAL_COMPANION_DATADIR "/usr/share/aerial-lock"
 #endif
@@ -85,6 +87,7 @@ int main(int argc, char **argv)
         });
         return app.exec();
     }
+    Aerial::Settings::registerViewfinderFonts(paths.bundle);
     Aerial::Settings::TrayController tray(settings, bus);
     const auto quitIfUnused = [&] {
         settings.setTrayKeepsAlive(tray.keepsAlive());
