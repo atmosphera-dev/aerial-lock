@@ -49,6 +49,8 @@ Module {
         Method { name: "setIdleMinutes"; Parameter { name: "minutes"; type: "int" } }
         Method { name: "setStorageLimitGb"; type: "bool"; Parameter { name: "gb"; type: "QString" } }
         Method { name: "formatNumber"; type: "QString"; Parameter { name: "value"; type: "double" } }
+        Method { name: "regions"; type: "QVariantList"; Parameter { name: "filter"; type: "QString" } }
+        Method { name: "thirdPartyNotices"; type: "QString" }
         Signal { name: "trayChanged" }
         Signal { name: "trayChangeRequested"; Parameter { name: "on"; type: "bool" } }
         Method { name: "showTray"; Parameter { name: "on"; type: "bool" } }

@@ -7,6 +7,10 @@ import "Controls" as VF
 ViewPage {
     id: root
     required property SettingsController controller
+    property Component recoveryContent
+    readonly property bool connected: controller.panel === "settings"
+    readonly property var appFacts: controller.about
+    readonly property var tray: controller.tray
     signal openActivity()
     readonly property var facts: controller.statusModel.facts
     readonly property var view: controller.viewfinder
@@ -17,8 +21,21 @@ ViewPage {
     readonly property bool outcomeAction: (facts.outcomeAction ?? "") !== ""
     readonly property var recent: view.recent ?? []
 
+    function openAppPanel(): void {
+        const flick = contentItem as Flickable
+        if (flick) flick.contentY = Math.max(0, flick.contentHeight - flick.height)
+    }
+
+    Loader {
+        objectName: "servicePanel"
+        sourceComponent: root.recoveryContent
+        visible: !root.connected && item !== null
+        Layout.fillWidth: true
+    }
+
     VF.ViewfinderFrame {
         objectName: "viewfinderHero"
+        visible: root.connected
         Layout.fillWidth: true
         Layout.preferredHeight: root.compact ? 190 : 300
         source: root.newest.poster ?? ""
@@ -80,6 +97,7 @@ ViewPage {
     }
     ViewReadouts {
         objectName: "viewfinderReadouts"
+        visible: root.connected
         Layout.fillWidth: true
         digitSize: root.compact ? 34 : 44
         Accessible.description: root.view.storage?.storageDescription ?? ""
@@ -90,6 +108,7 @@ ViewPage {
         ].concat(root.compact ? [] : [{value: root.view.rate || "0", label: root.view.rateLabel}])
     }
     GridLayout {
+        visible: root.connected
         Layout.fillWidth: true
         columns: root.compact ? 1 : 2
         columnSpacing: 16
@@ -166,4 +185,55 @@ ViewPage {
             }
         }
     }
+    VF.Panel {
+        objectName: "overviewAppPanel"
+        Layout.fillWidth: true
+        implicitHeight: appRows.implicitHeight + 32
+        ColumnLayout {
+            id: appRows
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 0
+            VF.Readout { Layout.fillWidth: true; text: qsTr("App"); font.pixelSize: 26 }
+            VF.SettingRow {
+                Layout.fillWidth: true
+                title: qsTr("Show in the tray"); glyph: "monitor"
+                detail: root.tray.error || root.tray.note || qsTr("Status and quick actions in the panel, from login")
+                VF.Switch {
+                    objectName: "overview-tray"
+                    Accessible.name: qsTr("Show tray icon")
+                    enabled: !root.tray.pending && (root.tray.available || checked)
+                    checked: root.tray.on || root.tray.persistent
+                    onToggled: {
+                        const requested = checked
+                        checked = Qt.binding(() => root.tray.on || root.tray.persistent)
+                        root.controller.showTray(requested)
+                    }
+                }
+            }
+            VF.SettingRow {
+                Layout.fillWidth: true
+                title: qsTr("Formats"); detail: root.controller.formats.summary ?? ""; glyph: "clock"
+                VF.Button { objectName: "openFormats"; text: qsTr("Change"); glyph: "sliders-horizontal"; enabled: root.connected; small: true; onClicked: formatsDrawer.open() }
+            }
+            VF.SettingRow {
+                Layout.fillWidth: true
+                title: qsTr("Settings folder"); detail: root.appFacts.errors?.config || root.appFacts.config || qsTr("Path unavailable"); glyph: "folder"
+                VF.Button { objectName: "overview-config"; text: qsTr("Open folder"); glyph: "external-link"; small: true; enabled: !!root.appFacts.config; onClicked: root.controller.dispatchAction("open-settings-folder") }
+            }
+            VF.SettingRow {
+                Layout.fillWidth: true
+                title: root.appFacts.serviceState ?? qsTr("Service not connected")
+                detail: root.appFacts.restartError || root.appFacts.serviceNote || root.appFacts.release || ""
+                glyph: "circle-check"; divider: false
+                VF.Button {
+                    objectName: "overviewRestart"
+                    text: root.appFacts.restarting ? qsTr("Restarting...") : qsTr("Restart service"); glyph: "rotate-ccw"; small: true
+                    enabled: !!root.appFacts.canRestart && !root.appFacts.restarting && !root.appFacts.restartReason
+                    onClicked: root.controller.dispatchAction("restart-service")
+                }
+            }
+        }
+    }
+    ViewFormats { id: formatsDrawer; objectName: "viewFormatsDrawer"; controller: root.controller }
 }

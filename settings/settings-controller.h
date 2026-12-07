@@ -87,6 +87,8 @@ public:
     Q_INVOKABLE void setIdleMinutes(int minutes);
     Q_INVOKABLE bool setStorageLimitGb(const QString &gb);
     Q_INVOKABLE QString formatNumber(double value) const { return formatSettings().numberText(value); }
+    Q_INVOKABLE QVariantList regions(const QString &filter) const;
+    Q_INVOKABLE QString thirdPartyNotices() const;
     void setTrayState(const QVariantMap &state) { if (trayState != state) { trayState = state; emit trayChanged(); } }
     Q_INVOKABLE void showTray(bool on) { emit trayChangeRequested(on); }
     Q_INVOKABLE void setColor(const QString &color);

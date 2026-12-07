@@ -3,6 +3,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QColor>
+#include <QFile>
+#include <QSet>
+#include <algorithm>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QQmlEngine>
@@ -96,9 +99,50 @@ QVariantMap SettingsController::formats() const
 {
     const auto &applied = formatSettings();
     const auto now = QDateTime::currentDateTime();
-    return {{"region", applied.regionChoice()}, {"clock", applied.clockChoice()}, {"sizes", applied.sizeChoice()},
-        {"locale", applied.effectiveLocale().name()}, {"time", applied.timeText(now.time())}, {"date", applied.longDateText(now.date())},
+    const auto &region = applied.regionChoice();
+    const auto locale = applied.effectiveLocale();
+    const auto name = QLocale::languageToString(locale.language()) + " (" + QLocale::territoryToString(locale.territory()) + ')';
+    const auto clock = applied.use12Hour() ? QString("12-hour") : QString("24-hour");
+    return {{"region", region}, {"clock", applied.clockChoice()}, {"sizes", applied.sizeChoice()},
+        {"locale", locale.name()}, {"localeLabel", name}, {"summary", (region.isEmpty() ? QString("System: ") : QString()) + name + ", " + clock},
+        {"time", applied.timeText(now.time())}, {"date", applied.longDateText(now.date())},
         {"number", applied.numberText(12345.67, 2)}, {"size", applied.bytesText(7200000000ULL)}};
+}
+
+QVariantList SettingsController::regions(const QString &filter) const
+{
+    static const auto rows = [] {
+        QVariantList result;
+        QSet<QString> seen;
+        for (const auto &locale : QLocale::matchingLocales(QLocale::AnyLanguage, QLocale::AnyScript, QLocale::AnyTerritory)) {
+            if (locale.language() == QLocale::C) continue;
+            const auto id = locale.name();
+            if (seen.contains(id)) continue;
+            seen.insert(id);
+            const auto title = QLocale::languageToString(locale.language()) + " (" + QLocale::territoryToString(locale.territory()) + ')';
+            result.append(QVariantMap{{"id", id}, {"title", title}, {"native", locale.nativeLanguageName()}});
+        }
+        std::sort(result.begin(), result.end(), [](const QVariant &a, const QVariant &b) {
+            return a.toMap().value("title").toString().localeAwareCompare(b.toMap().value("title").toString()) < 0;
+        });
+        return result;
+    }();
+    const auto needle = filter.trimmed();
+    if (needle.isEmpty()) return rows;
+    QVariantList result;
+    for (const auto &row : rows) {
+        const auto locale = row.toMap();
+        if (locale.value("title").toString().contains(needle, Qt::CaseInsensitive)
+            || locale.value("native").toString().contains(needle, Qt::CaseInsensitive)
+            || locale.value("id").toString().contains(needle, Qt::CaseInsensitive)) result.append(row);
+    }
+    return result;
+}
+
+QString SettingsController::thirdPartyNotices() const
+{
+    QFile file(":/settings/third-party-notices.md");
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
 void SettingsController::sampleViewfinder()
@@ -662,7 +706,7 @@ QVariantMap SettingsController::about() const
         : file.isEmpty() || file == "unknown" ? QString("The user unit state is unavailable.") : QString();
     const auto version = p.value("Version").toString();
     return {{"version", "aerial " + p.value("Version").toString() + ", interface version " + p.value("ApiVersion").toString()},
-        {"release", version.isEmpty() ? "Version unavailable" : "Version " + version}, {"state", state},
+        {"release", version.isEmpty() ? "Version unavailable" : "Version " + version}, {"releaseNumber", version}, {"state", state},
         {"serviceState", observed}, {"serviceNote", note}, {"canRestart", note.isEmpty()}, {"restarting", pending},
         {"restartReason", service.ready() ? QString() : QString("Service is reconnecting.")},
         {"restartError", note.isEmpty() ? systemdController.operationErrors().value("aerial.service").toString() : QString()},
@@ -678,6 +722,7 @@ void SettingsController::openAboutTarget(const QString &target)
         id = portalClient.openFolder(path);
     } else if (target == "legal") id = portalClient.openLink("https://aerialscreensaver.github.io/legal.html");
     else if (target == "docs") id = portalClient.openLink("https://github.com/alexindigo/aerial-lock#readme");
+    else if (target == "feedback") id = portalClient.openLink("https://github.com/alexindigo/aerial-lock/issues");
     else return;
     if (id) aboutRequests[target] = id; else aboutRequests.remove(target);
     aboutErrors[target] = id ? QString() : portalClient.error();
