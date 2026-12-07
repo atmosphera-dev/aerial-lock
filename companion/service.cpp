@@ -76,6 +76,7 @@ void CompanionService::bind(PlannerState *planner, CacheStore *store, TransferQu
         });
         connect(transfers, &TransferQueue::jobProgress, this, &CompanionService::stageProgress);
         connect(transfers, &TransferQueue::contentChanged, this, &CompanionService::publishContentChange);
+        connect(transfers, &TransferQueue::activityChanged, this, &CompanionService::ActivityChanged);
     }
     if (cache != store) {
         if (cache) disconnect(cache, &CacheStore::verifiedEntriesChanged, this, &CompanionService::publishContentChange);
@@ -108,6 +109,22 @@ QString CompanionService::deferReason() const
     if ((state && !state->valid()) || (cache && !cache->valid())) return "StorageError";
     if (!maxBytes()) return "CacheFull";
     return "Initializing";
+}
+
+QString CompanionService::currentOutcome() const
+{
+    if (queue && !queue->outcome().isEmpty()) return queue->outcome();
+    return outcomeId(classifyOutcome({{}, deferReason(), maxBytes() > 0, int(readyClips())}));
+}
+
+QStringList CompanionService::outcomeScope() const
+{
+    return queue ? canonicalOutcomeScope(queue->outcomeScope()) : QStringList{"cache"};
+}
+
+QString CompanionService::outcomeOperation() const
+{
+    return queue ? queue->outcomeOperation() : QString();
 }
 CacheUsage CompanionService::usageSnapshot() const
 {
@@ -158,6 +175,7 @@ void CompanionService::notify()
 {
     const auto usage = usageSnapshot();
     const QVariantMap properties{{"ConfigRevision", revision()}, {"State", status()}, {"DeferReason", deferReason()},
+        {"Outcome", currentOutcome()}, {"OutcomeScope", outcomeScope()}, {"OutcomeOperation", outcomeOperation()},
         {"ManagedBytes", QVariant::fromValue(qulonglong(usage.bytes))}, {"UsageKnown", usage.safe}, {"PartialBytes", QVariant::fromValue(qulonglong(usage.partial))},
         {"ReservedBytes", QVariant::fromValue(qulonglong(usage.reserved))}, {"MaxBytes", QVariant::fromValue(maxBytes())},
         {"ReadyClips", readyClips()}, {"NextCheck", QVariant::fromValue(nextCheck())}, {"Observations", observations()},
@@ -270,6 +288,76 @@ QDBusObjectPath CompanionService::Acquire(const QStringList &ids, const QVariant
     return available() ? acceptedJob(queue->acquire(ids, options.value("limit").toInt())) : jobPath({});
 }
 QDBusObjectPath CompanionService::Prune(bool dryRun) { return available() ? acceptedJob(queue->prune(dryRun)) : jobPath({}); }
+SourceList CompanionService::ListClips()
+{
+    SourceList result;
+    if (!cache) return result;
+    for (const auto &value : cache->entries()) {
+        const auto entry = value.toObject();
+        const auto detail = entry.value("details").toObject();
+        const auto key = entry.value("key").toString();
+        result.append(QVariantMap{{"key", key}, {"sourceId", entry.value("sourceId").toString()},
+            {"sourceName", detail.value("sourceName").toString()}, {"name", detail.value("name").toString()},
+            {"completedAt", entry.value("completedAt").toInteger()}, {"bytes", qulonglong(entry.value("bytes").toInteger())},
+            {"height", uint(entry.value("height").toInt())}, {"posterPath", cache->posterFile(key)}});
+    }
+    return result;
+}
+
+SourceList CompanionService::ListActivity(qulonglong before, uint limit)
+{
+    if (limit < 1 || limit > 500) {
+        if (calledFromDBus()) sendErrorReply(QDBusError::InvalidArgs, "limit must be between 1 and 500");
+        return {};
+    }
+    ActivityLog log(config.document().paths.state);
+    QMap<QString, QString> names;
+    for (const auto &sources : {config.document().defaultSources, config.document().effective.value("sources").toArray()})
+        for (const auto &value : sources) {
+            const auto source = value.toObject();
+            names[source.value("id").toString()] = source.value("name").toString();
+        }
+    SourceList result;
+    for (const auto &value : log.page(before, limit)) {
+        const auto row = value.toObject();
+        auto map = row.toVariantMap();
+        map.remove("events"); map.remove("open"); map.remove("targets"); // Local replay state is not part of the D-Bus row.
+        for (const auto field : {"sourceIds", "scope"}) {
+            QStringList strings;
+            for (const auto &item : row.value(field).toArray()) strings.append(item.toString());
+            map[field] = strings;
+        }
+        const auto snapshot = row.value("sourceNames").toArray();
+        QStringList display;
+        const auto ids = map.value("sourceIds").toStringList();
+        for (qsizetype i = 0; i < ids.size(); ++i) {
+            auto label = names.value(ids.at(i));
+            if (label.isEmpty() && i < snapshot.size() && snapshot.at(i).toString() != ids.at(i)) label = snapshot.at(i).toString();
+            display.append(label.isEmpty() ? QCoreApplication::translate("AcquisitionOutcome", "Removed source") : label);
+        }
+        map["sourceNames"] = display;
+        SourceList clips;
+        for (const auto &item : row.value("clips").toArray()) {
+            auto clip = item.toObject().toVariantMap();
+            clip["bytes"] = clip.value("bytes").toULongLong();
+            clips.append(clip);
+        }
+        map["clips"] = QVariant::fromValue(clips);
+        map["count"] = row.value("count").toVariant().toUInt();
+        map["removedCount"] = row.value("removedCount").toVariant().toUInt();
+        map["removedBytes"] = row.value("removedBytes").toVariant().toULongLong();
+        result.append(map);
+    }
+    return result;
+}
+
+void CompanionService::ClearActivity()
+{
+    ActivityLog log(config.document().paths.state);
+    if (!log.clear() && calledFromDBus()) sendErrorReply("org.aeriallock.Aerial1.Error.StorageError", "Could not clear activity");
+    emit ActivityChanged();
+}
+
 SourceList CompanionService::ListSources()
 {
     SourceList result;
@@ -277,7 +365,7 @@ SourceList CompanionService::ListSources()
     for (const auto &value : config.document().effective.value("sources").toArray()) {
         const auto source = value.toObject();
         const auto count = readyBySource.value(source.value("id").toString());
-        QString diagnostic, legacyDiagnostic; qint64 latest = -1, legacyLatest = -1, checkedAt = 0; int httpStatus = 0; uint downloads = 0;
+        QString diagnostic, legacyDiagnostic, outcomeId; qint64 latest = -1, legacyLatest = -1, checkedAt = 0; int httpStatus = 0; uint downloads = 0;
         for (const auto &value : records) {
             const auto record = value.toObject();
             const auto oldError = record.value("errors").toObject().value(source.value("id").toString());
@@ -290,6 +378,7 @@ SourceList CompanionService::ListSources()
             if (!outcome.isEmpty() && sequence > latest) {
                 latest = sequence; checkedAt = outcome.value("checkedAt").toInteger();
                 diagnostic = outcome.value("code").toString();
+                outcomeId = outcome.value("outcome").toString();
                 if (diagnostic == "Success") diagnostic.clear();
                 httpStatus = outcome.value("httpStatus").toInt();
             }
@@ -298,7 +387,7 @@ SourceList CompanionService::ListSources()
         const bool remote = source.value("type") == "apple" || source.value("type") == "community";
         // URL/path disclosure is restricted to explicit GetSettings inspection.
         result.append({{"id", source.value("id").toString()}, {"name", source.value("name").toString()},
-            {"type", source.value("type").toString()}, {"enabled", sourceEnabled(source)}, {"readyClips", count}, {"errorCode", diagnostic},
+            {"type", source.value("type").toString()}, {"enabled", sourceEnabled(source)}, {"readyClips", count}, {"errorCode", diagnostic}, {"outcome", outcomeId},
             {"httpStatus", httpStatus}, {"checkedAt", QVariant::fromValue(qulonglong(std::max<qint64>(0, checkedAt)))}, {"activeDownloads", downloads},
             {"state", !sourceEnabled(source) ? QString("disabled") : !remote ? QString("unmanaged") : count ? QString("ready") : diagnostic.isEmpty() ? status() : QString("error")}});
     }

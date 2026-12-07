@@ -236,6 +236,11 @@ private slots:
         QCOMPARE(client.snapshot().properties.value("MaxBytes").metaType().id(), int(QMetaType::ULongLong));
         QCOMPARE(client.snapshot().properties.value("MaxBytes").toULongLong(), large);
         QCOMPARE(client.snapshot().sources.size(), 1); QCOMPARE(client.snapshot().jobs.size(), 1);
+        QVERIFY(!client.snapshot().clipsAvailable);
+        QVERIFY(!client.snapshot().activityAvailable);
+        QVERIFY(client.snapshot().clips.isEmpty());
+        QVERIFY(client.snapshot().activity.isEmpty());
+        QVERIFY(client.errorName().isEmpty());
         const auto details = client.snapshot().jobs.first().toMap().value("Details").toMap();
         QCOMPARE(details.value("nested").toMap().value("bytes").toULongLong(), large);
         QCOMPARE(details.value("sourceResults").toList().first().toMap().value("bytes").toULongLong(), large);

@@ -127,7 +127,7 @@ def paths(fixture, runtime):
         "job-object.o", "job_adaptor.o", "aerialctl.o",
         "media-probe.o",
         "source-resolver.o", "catalogue-strings.o", "cache-store.o", "http-operation.o", "manifest-store.o", "local-probe.o",
-        "transfer.o", "planner-state.o", "acquisition-planner.o", "transfer-queue.o",
+        "transfer.o", "planner-state.o", "acquisition-planner.o", "transfer-queue.o", "activity-log.o", "acquisition-outcome.o",
         "emergency-main.o", "emergency-wayland.o", "emergency-render.o", "emergency-input.o", "emergency-proto.o"
     }, objects
     client_archive = tree / "build/client/libaerial-client.a"

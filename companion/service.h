@@ -25,6 +25,9 @@ class CompanionService : public QObject, protected QDBusContext {
     Q_PROPERTY(QString ConfigRevision READ revision)
     Q_PROPERTY(QString State READ status)
     Q_PROPERTY(QString DeferReason READ deferReason)
+    Q_PROPERTY(QString Outcome READ currentOutcome)
+    Q_PROPERTY(QStringList OutcomeScope READ outcomeScope)
+    Q_PROPERTY(QString OutcomeOperation READ outcomeOperation)
     Q_PROPERTY(qulonglong ManagedBytes READ managedBytes)
     Q_PROPERTY(bool UsageKnown READ usageKnown)
     Q_PROPERTY(qulonglong PartialBytes READ partialBytes)
@@ -40,13 +43,16 @@ class CompanionService : public QObject, protected QDBusContext {
 public:
     CompanionService(ConfigRepository &config, QDBusConnection bus, QObject *parent = nullptr);
     bool start();
-    uint apiVersion() const { return 1; }
+    uint apiVersion() const { return 2; }
     QString version() const;
     QString profile() const { return config.document().profile; }
     QString revision() const { return config.document().revision; }
     void bind(PlannerState *state, CacheStore *cache, TransferQueue *queue, PolicyMonitor *policy);
     QString status() const;
     QString deferReason() const;
+    QString currentOutcome() const;
+    QStringList outcomeScope() const;
+    QString outcomeOperation() const;
     qulonglong managedBytes() const;
     bool usageKnown() const;
     qulonglong partialBytes() const;
@@ -67,6 +73,9 @@ public slots:
     QDBusObjectPath Refresh(const QStringList &sourceIds);
     QDBusObjectPath Acquire(const QStringList &sourceIds, const QVariantMap &options);
     SourceList ListSources();
+    SourceList ListClips();
+    SourceList ListActivity(qulonglong before, uint limit);
+    void ClearActivity();
     QList<QDBusObjectPath> ListJobs();
     void Cancel(const QDBusObjectPath &job);
     QDBusObjectPath Prune(bool dryRun);
@@ -74,6 +83,7 @@ public slots:
 signals:
     void SettingsChanged(const QString &revision, const QStringList &paths);
     void ContentChanged(qulonglong generation);
+    void ActivityChanged();
     void JobAdded(const QDBusObjectPath &job);
 private:
     void error(const ConfigTransaction &result);

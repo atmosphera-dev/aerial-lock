@@ -49,6 +49,7 @@ void ServiceConnection::start()
         && bus.connect({}, {}, Properties, "PropertiesChanged", this, SLOT(propertiesChanged(QString,QVariantMap,QStringList,QDBusMessage)))
         && bus.connect({}, Path, Service, "SettingsChanged", this, SLOT(settingsChanged(QString,QStringList,QDBusMessage)))
         && bus.connect({}, Path, Service, "ContentChanged", this, SLOT(contentChanged(qulonglong,QDBusMessage)))
+        && bus.connect({}, Path, Service, "ActivityChanged", this, SLOT(activityChanged(QDBusMessage)))
         && bus.connect({}, Path, Service, "JobAdded", this, SLOT(jobAdded(QDBusObjectPath,QDBusMessage)))
         && bus.connect({}, {}, JobInterface, "Finished", this, SLOT(jobFinished(QString,QString,QDBusMessage)));
     bus.connect({}, "/org/freedesktop/DBus/Local", "org.freedesktop.DBus.Local", "Disconnected", this, SLOT(disconnected()));
@@ -206,7 +207,9 @@ void ServiceConnection::propertiesChanged(const QString &interface, const QVaria
 void ServiceConnection::settingsChanged(const QString &, const QStringList &, const QDBusMessage &message)
 { if (fromOwner(message)) invalidate(All); }
 void ServiceConnection::contentChanged(qulonglong, const QDBusMessage &message)
-{ if (fromOwner(message)) invalidate(Facts | Sources | Jobs); }
+{ if (fromOwner(message)) invalidate(Facts | Sources | Jobs | Clips); }
+void ServiceConnection::activityChanged(const QDBusMessage &message)
+{ if (fromOwner(message)) invalidate(Activity); }
 void ServiceConnection::jobAdded(const QDBusObjectPath &, const QDBusMessage &message)
 { if (fromOwner(message)) invalidate(Jobs | Sources | Facts); }
 void ServiceConnection::jobFinished(const QString &, const QString &, const QDBusMessage &message)
@@ -252,6 +255,26 @@ void ServiceConnection::sample()
         staged.sources = unpack(QVariant::fromValue(reply.value())).toList(); settled(Sources);
     });
     if (needed & Jobs) sampleJobs();
+    if (needed & Clips) sampleOptional(client->ListClips(), Clips);
+    if (needed & Activity) sampleOptional(client->ListActivity(0, 200), Activity);
+}
+
+void ServiceConnection::sampleOptional(const QDBusPendingCall &call, Section section)
+{
+    const auto epoch = generation;
+    watch(call, [this, epoch, section](const QDBusMessage &message) {
+        if (epoch != generation) return;
+        const QDBusPendingReply<SourceList> reply(message);
+        auto &rows = section == Clips ? staged.clips : staged.activity;
+        auto &supported = section == Clips ? staged.clipsAvailable : staged.activityAvailable;
+        supported = !reply.isError();
+        rows = supported ? unpack(QVariant::fromValue(reply.value())).toList() : QVariantList{};
+        if (reply.isError() && reply.error().type() != QDBusError::UnknownMethod) {
+            fail(reply.error().name(), section);
+            return;
+        }
+        settled(section);
+    });
 }
 void ServiceConnection::sampleJobs()
 {
@@ -392,6 +415,7 @@ quint64 ServiceConnection::updateSettings(const QString &revision, const QJsonOb
 quint64 ServiceConnection::setPaused(bool paused) { return mutate("SetPaused", {paused}); }
 quint64 ServiceConnection::acquire(const QStringList &sources, const QVariantMap &options) { return mutate("Acquire", {sources, options}); }
 quint64 ServiceConnection::refreshSources(const QStringList &sources) { return mutate("Refresh", {sources}); }
+quint64 ServiceConnection::clearActivity() { return mutate("ClearActivity", {}); }
 quint64 ServiceConnection::prune(bool dryRun) { return mutate("Prune", {dryRun}); }
 quint64 ServiceConnection::cancel(const QDBusObjectPath &job) { return mutate("Cancel", {QVariant::fromValue(job)}); }
 }

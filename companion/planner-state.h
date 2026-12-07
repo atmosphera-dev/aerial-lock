@@ -19,6 +19,8 @@ public:
     bool capacityExceeded() const { return oversized; }
     bool eligible(const QString &key) const;
     bool permanentlyFailed(const QString &key) const;
+    int failureAttempts(const QString &key) const;
+    static bool transientFailure(const QString &error, int httpStatus);
     qint64 nextAttempt(const QString &key) const;
     bool failed(const QString &key, const QString &error, int httpStatus = 0,
                 const QByteArray &retryAfter = {});

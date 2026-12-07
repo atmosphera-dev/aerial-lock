@@ -18,8 +18,9 @@ public:
         QJsonObject user, effective;
         QString revision;
         QVariantMap properties;
-        QVariantList sources, jobs;
+        QVariantList sources, jobs, clips, activity;
         bool sourcesCurrent = false;
+        bool clipsAvailable = false, activityAvailable = false;
     };
     ServiceConnection(QDBusConnection bus, ConfigPaths paths, QString installedBundle, QObject *parent = nullptr);
     ~ServiceConnection() override;
@@ -40,6 +41,7 @@ public:
     quint64 refreshSources(const QStringList &sources = {});
     quint64 prune(bool dryRun);
     quint64 cancel(const QDBusObjectPath &job);
+    quint64 clearActivity();
 signals:
     void changed();
     void mutationFinished(quint64 intent, const QVariant &result, const QString &errorName);
@@ -48,11 +50,13 @@ private slots:
     void propertiesChanged(const QString &interface, const QVariantMap &, const QStringList &, const QDBusMessage &message);
     void settingsChanged(const QString &, const QStringList &, const QDBusMessage &message);
     void contentChanged(qulonglong, const QDBusMessage &message);
+    void activityChanged(const QDBusMessage &message);
     void jobAdded(const QDBusObjectPath &, const QDBusMessage &message);
     void jobFinished(const QString &, const QString &, const QDBusMessage &message);
     void disconnected();
 private:
-    enum Section { Settings = 1, Facts = 2, Sources = 4, Jobs = 8, Core = Settings | Facts, All = 15 };
+    enum Section { Settings = 1, Facts = 2, Sources = 4, Jobs = 8, Clips = 16, Activity = 32,
+                   Core = Settings | Facts, All = Core | Sources | Jobs | Clips | Activity };
     using Completion = std::function<void(const QDBusMessage &)>;
     void watch(const QDBusPendingCall &call, Completion complete);
     void discover(bool activate);
@@ -64,6 +68,7 @@ private:
     void sample();
     void settled(int section);
     void sampleJobs();
+    void sampleOptional(const QDBusPendingCall &call, Section section);
     void publish();
     quint64 mutate(const QString &method, const QVariantList &arguments);
     void finish(quint64 id, const QVariant &result, const QString &error);

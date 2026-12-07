@@ -19,6 +19,8 @@ class JobObject : public QObject {
     Q_PROPERTY(bool TotalKnown READ totalKnown)
     Q_PROPERTY(uint ReadyClips READ ready)
     Q_PROPERTY(QString ErrorCode READ errorCode)
+    Q_PROPERTY(QString Outcome READ outcome)
+    Q_PROPERTY(QStringList OutcomeScope READ outcomeScope)
     Q_PROPERTY(bool Cancellable READ cancellable)
     Q_PROPERTY(QVariantMap Details READ details)
 public:
@@ -34,6 +36,8 @@ public:
     bool totalKnown() const { return latest().value("totalKnown").toBool(); }
     uint ready() const { return record.value("ready").toInt(); }
     QString errorCode() const { return record.value("errorCode").toString(); }
+    QString outcome() const { return record.value("outcome").toString(); }
+    QStringList outcomeScope() const { return record.value("scope").toVariant().toStringList(); }
     bool cancellable() const { return !record.contains("finishedAt"); }
     QVariantMap details() const { return latest().toVariantMap(); }
 signals:

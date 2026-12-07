@@ -304,6 +304,8 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/companion-transfer-probe.
     COMMAND Qt6::moc "${CMAKE_CURRENT_SOURCE_DIR}/companion-transfer-probe.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/companion-transfer-probe.moc"
     DEPENDS companion-transfer-probe.cpp)
 add_executable(companion-transfer-probe companion-transfer-probe.cpp
+    "${AERIAL_LOCK_SOURCE}/common/acquisition-outcome.cpp"
+    "${AERIAL_LOCK_SOURCE}/companion/activity-log.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/service.cpp" "${CMAKE_CURRENT_BINARY_DIR}/service.moc"
     "${AERIAL_LOCK_SOURCE}/companion/job-object.cpp" "${CMAKE_CURRENT_BINARY_DIR}/job-object.moc"
     "${CMAKE_CURRENT_BINARY_DIR}/companion_adaptor.cpp" "${CMAKE_CURRENT_BINARY_DIR}/moc_companion_adaptor.cpp"

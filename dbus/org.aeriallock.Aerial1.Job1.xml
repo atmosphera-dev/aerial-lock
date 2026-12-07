@@ -12,6 +12,8 @@
     <property name="TotalKnown" type="b" access="read"/>
     <property name="ReadyClips" type="u" access="read"/>
     <property name="ErrorCode" type="s" access="read"/>
+    <property name="Outcome" type="s" access="read"/>
+    <property name="OutcomeScope" type="as" access="read"/>
     <property name="Cancellable" type="b" access="read"/>
     <property name="Details" type="a{sv}" access="read">
       <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>

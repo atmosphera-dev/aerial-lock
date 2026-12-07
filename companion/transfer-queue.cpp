@@ -88,7 +88,7 @@ QJsonObject withoutSpeedLimit(QJsonObject settings)
 
 TransferQueue::TransferQueue(ConfigRepository &config, CacheStore &cache, PlannerState &state,
     HttpTransport &transport, QString probe, QByteArray appleRoot, std::function<qint64()> clock, QObject *parent)
-    : QObject(parent), config(config), cache(cache), state(state), transport(transport),
+    : QObject(parent), config(config), cache(cache), state(state), activity(config.document().paths.state), transport(transport),
       probe(std::move(probe)), appleRoot(std::move(appleRoot)), clock(std::move(clock)), lastSettings(config.document().effective),
       lastAcquisitionAllowed(config.document().acquisitionAllowed())
 {
@@ -116,6 +116,7 @@ void TransferQueue::start()
     if (running) return;
     running = true;
     const auto saved = state.jobs();
+    if (activity.seedFrom(saved, activitySourceNames()) && activity.recoverStaged(saved)) emit activityChanged();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         if (!terminal(it.value().toObject())) pending.append(it.key());
     std::sort(pending.begin(), pending.end(), [&saved](const QString &a, const QString &b) {
@@ -150,6 +151,60 @@ QString TransferQueue::automaticReason() const
     return policyReason;
 }
 
+Outcome classifyOutcome(const OutcomeFacts &facts)
+{
+    const auto &reason = facts.blocker;
+    const bool background = facts.operation == "automatic" || facts.operation == "observation";
+    const bool firstTransient = background && !facts.terminalFailure && facts.attempts < 2;
+    if (reason.isEmpty() || reason == "None" || reason == "Success") return Outcome::Ready;
+    if (reason == "InvalidConfig") return Outcome::ConfigInvalid;
+    if (reason == "StorageError") return firstTransient ? Outcome::Waiting : Outcome::StorageError;
+    if (reason == "DiskPressure") return Outcome::DiskFull;
+    if (reason == "CacheOff" || reason == "NoAllowedResolution" || (reason == "CacheFull" && !facts.storageEnabled))
+        return Outcome::StorageOff;
+    if (reason == "CacheFull") return facts.operation != "manual" && facts.ready ? Outcome::CacheFull : Outcome::StorageLimit;
+    if (reason == "CacheTooSmall" || reason == "OverCap") return Outcome::StorageLimit;
+    static const QStringList waits{"Paused", "Metered", "ConnectionTypeDisallowed", "PowerDisallowed", "Offline",
+                                   "Initializing", "PlaybackProtected", "Backoff", "Cancelled"};
+    if (waits.contains(reason)) return Outcome::Waiting;
+    if (reason == "NoRemoteSources") return Outcome::NoSources;
+    static const QStringList invalidSources{"NoEligibleAssets", "InvalidManifest", "InvalidRepresentation", "InvalidResponse"};
+    if (invalidSources.contains(reason)) return Outcome::SourceIncompatible;
+    static const QStringList untrusted{"TlsError", "UnsafeUrl", "UnsafeRedirect", "UnsafeManifestLink"};
+    if (untrusted.contains(reason)) return Outcome::SourceUntrusted;
+    if (reason == "TransportError" || reason == "Timeout" || reason == "HttpError" || reason == "TransferFailed")
+        return firstTransient ? Outcome::Waiting : Outcome::ConnectionFailed;
+    if (reason == "LengthMismatch" || reason == "ChecksumMismatch" || reason == "ProbeFailed") return Outcome::VideoInvalid;
+    return Outcome::UnknownFailure;
+}
+
+namespace {
+QStringList resultScope(const QJsonObject &result)
+{
+    const auto outcome = outcomeFromId(result.value("outcome").toString());
+    if (outcome == Outcome::DiskFull || outcome == Outcome::StorageError || outcome == Outcome::StorageLimit
+        || outcome == Outcome::CacheFull || outcome == Outcome::StorageOff) return {"cache"};
+    return canonicalOutcomeScope({result.value("sourceId").toString()});
+}
+
+QJsonObject primaryFailure(const QJsonObject &results)
+{
+    QJsonObject best;
+    auto severity = OutcomeSeverity::Normal;
+    for (const auto &item : results) {
+        const auto result = item.toObject();
+        const auto code = result.value("code").toString();
+        if (code.isEmpty() || code == "Success") continue;
+        const auto rank = describeOutcome(outcomeFromId(result.value("outcome").toString())).severity;
+        if (rank < severity) continue;
+        if (rank == severity && !best.isEmpty() && result.value("sequence").toInteger() <= best.value("sequence").toInteger()) continue;
+        best = result;
+        severity = rank;
+    }
+    return best;
+}
+}
+
 void TransferQueue::ensure(const QStringList &requestedTopics)
 {
     topics = requestedTopics;
@@ -167,12 +222,18 @@ void TransferQueue::admitAutomatic()
         publishState("deferred", "CacheOff"); return;
     }
     if (capacityUnchanged()) {
-        const auto &reason = observationError.isEmpty() ? capacity->reason : observationError;
-        publishState(observationError.isEmpty() && reason != "DiskPressure" ? "deferred" : "error", reason);
+        const auto observed = primaryFailure(observationResults);
+        const auto blocker = observed.value("code").toString();
+        if (blocker.isEmpty()) {
+            publishState(capacity->reason == "DiskPressure" ? "error" : "deferred", capacity->reason);
+        } else {
+            const auto kind = outcomeFromId(observed.value("outcome").toString());
+            publishOutcome("error", blocker, kind, resultScope(observed), "observation");
+        }
         if (pending.isEmpty() && clock() >= manifestDeadline()) observeManifests();
         return;
     }
-    capacity.reset(); observationError.clear();
+    capacity.reset();
     submit("automatic", {});
 }
 
@@ -284,9 +345,14 @@ void TransferQueue::observeManifests()
 {
     cancelPosterBackfill();
     observationSettings = capacitySettings(config.document().effective);
-    observationAttempted = false;
+    QSet<QString> configured;
     for (const auto &value : observationSettings.value("sources").toArray())
-        observationSources.append(value.toObject());
+        configured.insert(manifestKey(value.toObject()));
+    for (auto it = observationResults.begin(); it != observationResults.end(); ) {
+        if (configured.contains(it.key())) ++it;
+        else it = observationResults.erase(it);
+    }
+    for (const auto &value : observationSettings.value("sources").toArray()) observationSources.append(value.toObject());
     nextObservation();
 }
 
@@ -297,7 +363,6 @@ void TransferQueue::nextObservation()
         const auto source = observationSources.takeFirst();
         const auto key = manifestKey(source);
         if (!state.eligible(key)) continue;
-        if (!observationAttempted) { observationAttempted = true; observationError.clear(); }
         observation = new ManifestStore(cache, transport, appleRoot, this);
         const auto before = automaticSelection(observation->cached(source), source, observationSettings);
         connect(observation, &ManifestStore::finished, this, [this, source, key, before] {
@@ -316,18 +381,53 @@ void TransferQueue::finishObservation(const QJsonObject &source, const QString &
     const auto after = automaticSelection(observation->result(), source, observationSettings);
     const auto fit = observation->writeFailure();
     observation->deleteLater(); observation = nullptr;
+    auto blocker = failure;
+    bool retryRecorded = false;
     if (failure.isEmpty()) {
         // The catalogue is already durable. Its wake must survive a failure
         // to persist the independent timestamp at the end of the sweep.
         if (!sameCatalogue(before, after)) { cachedWakeSettings = observationSettings; capacity.reset(); }
-        if (!state.clearFailure(key)) observationError = "StorageError";
-    } else if (fit == WriteFit::DiskPressure) observationError = "DiskPressure";
-    else if (fit == WriteFit::StorageError) observationError = "StorageError";
+        if (!state.clearFailure(key)) blocker = "StorageError";
+    } else if (fit == WriteFit::DiskPressure) blocker = "DiskPressure";
+    else if (fit == WriteFit::StorageError) blocker = "StorageError";
     else if (failure != "CacheFull") {
-        observationError = state.failed(key, failure, response.status, response.headers.value("retry-after"))
-            ? failure : QString("StorageError");
+        retryRecorded = state.failed(key, failure, response.status, response.headers.value("retry-after"));
+        if (!retryRecorded) blocker = "StorageError";
     }
+    const auto id = source.value("id").toString();
+    const auto kind = classifyOutcome({"observation", blocker, true, readyCount(), !retryRecorded || state.permanentlyFailed(key), state.failureAttempts(key)});
+    QJsonObject result{{"code", blocker.isEmpty() ? QString("Success") : blocker}, {"sourceId", id},
+        {"outcome", outcomeId(kind)}, {"manifestChanged", blocker.isEmpty() && response.status != 304 && !sameCatalogue(before, after)}};
+    const auto scope = resultScope(result);
+    const QJsonObject receipt{{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocker.isEmpty() ? "succeeded" : "failed"},
+        {"errorCode", blocker}, {"outcome", outcomeId(kind)}, {"scope", QJsonArray::fromStringList(scope)},
+        {"sources", QJsonArray{id}}, {"scopedResults", QJsonObject{{key, result}}}};
+    recordObservationActivity(receipt);
+    if (blocker.isEmpty()) observationResults.remove(key);
+    else if (blocker != "CacheFull") observationResults[key] = result;
     nextObservation();
+}
+
+void TransferQueue::recordObservationActivity(const QJsonObject &receipt)
+{
+    bool changed = false;
+    for (const auto &row : ActivityLog::fromJob("observation-" + QUuid::createUuid().toString(QUuid::WithoutBraces), receipt, activitySourceNames())) {
+        if (activity.append(row.toObject(), &changed)) continue;
+        qWarning("Could not record observation in Activity");
+        break;
+    }
+    if (changed) emit activityChanged();
+}
+
+void TransferQueue::observeOverCap(bool blocked)
+{
+    if (overCapObserved == blocked) return;
+    const auto kind = classifyOutcome({"observation", blocked ? "OverCap" : "Success"});
+    const auto id = outcomeId(kind);
+    const QJsonObject result{{"code", blocked ? "OverCap" : "Success"}, {"sourceId", "cache"}, {"outcome", id}};
+    recordObservationActivity({{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocked ? "failed" : "succeeded"},
+        {"scope", QJsonArray{"cache"}}, {"scopedResults", QJsonObject{{"over-cap", result}}}});
+    overCapObserved = blocked;
 }
 
 bool TransferQueue::flushObservationCheck()
@@ -405,12 +505,17 @@ void TransferQueue::evaluate()
     const auto maximum = quint64(limits.value("maxBytes").toInteger());
     if (!observation && active.isEmpty()) checkManifestSpace(usage, maximum);
     if (!flushObservationCheck()) return;
-    if (!transfer && !observation && usage.bytes > maximum && !capacityUnchanged()) {
-        EvictionBlock block;
-        const auto maintenance = reclaim(block, {}, usage.bytes - maximum);
-        if (maintenance.value("removedBytes").toInteger() > 0) emit contentChanged();
-        if (maintenance.contains("error")) { publishState("error", maintenance.value("error").toString()); return; }
-        if (cache.usage().bytes > maximum) rememberCapacity("OverCap", maintenance.value("protected").toBool(), block.diskNeeded);
+    if (!transfer && !observation) {
+        auto overCap = usage.bytes > maximum;
+        if (overCap && !capacityUnchanged()) {
+            EvictionBlock block;
+            const auto maintenance = reclaim(block, {}, usage.bytes - maximum);
+            if (maintenance.value("removedBytes").toInteger() > 0) emit contentChanged();
+            if (maintenance.contains("error")) { publishState("error", maintenance.value("error").toString()); return; }
+            overCap = cache.usage().bytes > maximum;
+            if (overCap) rememberCapacity("OverCap", maintenance.value("protected").toBool(), block.diskNeeded);
+        }
+        observeOverCap(overCap);
     }
     admitAutomatic(); schedule();
 }
@@ -453,6 +558,7 @@ QJsonObject TransferQueue::job(const QString &id) const
     if (afterPersistence) {
         // An in-memory terminal transition is not a durable job result.
         visible.remove("finishedAt"); visible["state"] = "recovering"; visible["errorCode"] = "StorageError";
+        visible["outcome"] = "storage-error"; visible["scope"] = QJsonArray{"cache"};
     }
     return visible;
 }
@@ -474,6 +580,11 @@ void TransferQueue::save(std::function<void()> continuation)
 void TransferQueue::retryPersistence()
 {
     if (!afterPersistence) return;
+    const auto records = terminal(current) ? ActivityLog::fromJob(active, current, activitySourceNames()) : QJsonArray{};
+    // Write the activity intent before the terminal receipt is visible. The
+    // receipt is still the authority; on restart only a committed job replays.
+    bool staged = !records.isEmpty() && activity.stage(active, records);
+    if (!records.isEmpty() && !staged && activity.recoverStaged(state.jobs())) staged = activity.stage(active, records);
     if (!state.saveJob(active, current)) {
         if (state.capacityExceeded()) {
             // A permanently oversized transition cannot be retried like ENOSPC.
@@ -501,13 +612,26 @@ void TransferQueue::retryPersistence()
     persistenceTimer.stop();
     auto continuation = std::move(afterPersistence);
     afterPersistence = {};
+    if (staged && activity.recoverStaged(state.jobs())) emit activityChanged();
+    else if (!records.isEmpty()) qWarning("Could not record completed job in Activity");
     emit jobChanged(active);
     continuation();
 }
 
 void TransferQueue::publishState(const QString &value, const QString &defer)
 {
-    phase = value; reason = defer; emit changed();
+    publishOutcome(value, defer, classifyOutcome({{}, defer,
+        config.document().effective.value("cache").toObject().value("maxBytes").toInteger() > 0, readyCount()}), {"cache"});
+}
+
+void TransferQueue::publishOutcome(const QString &value, const QString &blocker, Outcome outcome, const QStringList &scope,
+                                   const QString &operation)
+{
+    phase = value; reason = blocker;
+    currentOutcome = outcomeId(outcome);
+    currentOutcomeScope = scope;
+    currentOutcomeOperation = operation;
+    emit changed();
 }
 
 void TransferQueue::releaseActive()
@@ -636,9 +760,12 @@ void TransferQueue::nextManifest()
         const auto diskNeeded = manifest->diskNeeded();
         manifest->deleteLater(); manifest = nullptr;
         if (invalidated) { schedule(); return; }
-        recordSourceResult(source.value("id").toString(), failure, response.status);
+        recordSourceResult(source.value("id").toString(), failure, response.status,
+                           failure.isEmpty() ? std::optional<bool>(response.status != 304 && !sameCatalogue(cached, result)) : std::nullopt,
+                           key, failure != "StorageError");
         current["checkedAt"] = clock();
         if (failure.isEmpty()) {
+            observationResults.remove(key);
             const auto settings = capacitySettings(config.document().effective);
             if (capacity && !sameCatalogue(automaticSelection(cached, source, settings), automaticSelection(result, source, settings)))
                 capacity.reset();
@@ -831,9 +958,9 @@ void TransferQueue::nextTransfer()
         }
     }
     if (candidate == plan.candidates.end()) {
-        if (!automatic) finish("CacheFull");
-        else if (assessment.storageError) finish("StorageError");
+        if (assessment.storageError) finish("StorageError");
         else if (assessment.diskNeeded) finish("DiskPressure", reader, assessment.diskNeeded, assessment.managedCap);
+        else if (!automatic) finish("CacheFull");
         else finish(reader ? "PlaybackProtected" : readyCount() ? "CacheFull" : "CacheTooSmall", reader, 0, assessment.managedCap);
         return;
     }
@@ -867,20 +994,17 @@ void TransferQueue::startTransfer(const Representation &rep)
         current["received"] = transfer->received();
         transfer->deleteLater(); transfer = nullptr;
         if (invalidated) { schedule(); return; }
-        if (failure == "DiskPressure") {
-            if (current.value("kind") == "automatic") { finish(failure, false, diskNeeded); return; }
-            failure = "CacheFull"; // Preserve existing manual capacity outcome.
-        }
+        if (failure == "DiskPressure") { finish(failure, false, diskNeeded); return; }
         if (failure == "CacheFull" && current.value("kind") == "automatic") {
             if (finishAutomaticCapacityFailure(rep)) return;
             failure = "StorageError";
         }
         if (failure.isEmpty()) {
             recordDownload(rep.key);
-            recordSourceResult(rep.sourceId, {}, http.status);
+            recordSourceResult(rep.sourceId, {}, http.status, std::nullopt, rep.key);
             state.clearFailure(rep.key); state.reintroduced(rep.key); ++available[rep.sourceId]; emit contentChanged();
         } else if (failure != "CacheFull" && failure != "Cancelled") {
-            recordSourceResult(rep.sourceId, failure, http.status);
+            recordSourceResult(rep.sourceId, failure, http.status, std::nullopt, rep.key);
             if (!state.failed(rep.key, failure, http.status, http.headers.value("retry-after"))) { finish("StorageError"); return; }
             if (state.permanentlyFailed(rep.key) && state.rotation().value("replacement") == rep.key && !abandonRotation()) {
                 finish("StorageError"); return;
@@ -919,24 +1043,67 @@ void TransferQueue::recordDownload(const QString &key)
     // The selected clip can change before the job ends. Keep the metadata
     // of each published clip alongside the publication receipt.
     auto clips = current.value("downloadedClips").toArray();
-    clips.append(QJsonObject{{"title", current.value("assetTitle")}, {"sourceId", current.value("sourceId")},
-        {"sourceName", current.value("sourceName")}});
+    QJsonObject entry;
+    for (const auto &value : cache.entries()) {
+        if (value.toObject().value("key") == key) { entry = value.toObject(); break; }
+    }
+    const auto name = entry.value("details").toObject().value("name").toString(current.value("assetTitle").toString());
+    clips.append(QJsonObject{{"title", current.value("assetTitle")}, {"name", name}, {"key", key}, {"bytes", entry.value("bytes").toInteger()},
+        {"sourceId", current.value("sourceId")}, {"sourceName", current.value("sourceName")}});
     current["downloadedClips"] = clips;
     current["downloaded"] = keys.size();
 }
 
-void TransferQueue::recordSourceResult(const QString &sourceId, const QString &code, int httpStatus)
+void TransferQueue::recordSourceResult(const QString &sourceId, const QString &code, int httpStatus,
+                                       std::optional<bool> manifestChanged, const QString &retryKey, bool retryScheduled)
 {
     qint64 sequence = 0;
     for (const auto &job : jobs())
         for (const auto &value : job.toObject().value("sourceResults").toObject())
             sequence = std::max(sequence, value.toObject().value("sequence").toInteger());
     QJsonObject outcome{{"code", code.isEmpty() ? QString("Success") : code}, {"checkedAt", clock()}, {"sequence", sequence + 1}};
+    const bool transient = retryScheduled && PlannerState::transientFailure(code, httpStatus);
+    outcome["outcome"] = outcomeId(classifyOutcome({current.value("kind").toString(), code, true, readyCount(),
+        !transient, state.failureAttempts(retryKey) + 1}));
     if (httpStatus > 0) outcome["httpStatus"] = httpStatus;
-    auto results = current.value("sourceResults").toObject(); results[sourceId] = outcome; current["sourceResults"] = results;
+    auto results = current.value("sourceResults").toObject();
+    if (manifestChanged) outcome["manifestChanged"] = *manifestChanged;
+    // Preserve activity evidence per attempted manifest or representation.
+    // The existing per-source map remains a latest-observation projection.
+    if (!retryKey.isEmpty()) {
+        auto scoped = current.value("scopedResults").toObject();
+        auto fact = outcome;
+        fact["sourceId"] = sourceId;
+        scoped[retryKey] = fact;
+        current["scopedResults"] = scoped;
+    }
+    if (!manifestChanged && results.value(sourceId).toObject().contains("manifestChanged"))
+        outcome["manifestChanged"] = results.value(sourceId).toObject().value("manifestChanged");
+    results[sourceId] = outcome; current["sourceResults"] = results;
     if (code.isEmpty()) {
         auto errors = current.value("errors").toObject(); errors.remove(sourceId); current["errors"] = errors;
     }
+}
+
+QJsonObject TransferQueue::activitySourceNames() const
+{
+    QJsonObject names;
+    for (const auto &list : {config.document().defaultSources, config.document().effective.value("sources").toArray()})
+        for (const auto &value : list) {
+            const auto source = value.toObject();
+            names[source.value("id").toString()] = source.value("name");
+        }
+    return names;
+}
+
+QStringList TransferQueue::sourceScope(const QJsonObject &job, Outcome outcome) const
+{
+    if (outcome != Outcome::SourceIncompatible && outcome != Outcome::SourceUntrusted
+        && outcome != Outcome::ConnectionFailed && outcome != Outcome::VideoInvalid) return {"cache"};
+    auto ids = job.value("errors").toObject().keys();
+    if (ids.isEmpty()) for (const auto &value : job.value("sources").toArray()) ids.append(value.toString());
+    if (ids.isEmpty()) ids.append(job.value("sourceId").toString());
+    return canonicalOutcomeScope(ids);
 }
 
 void TransferQueue::finish(const QString &error, bool reader, quint64 diskNeeded, const QList<ManagedCapBlocker> &managedCap)
@@ -954,13 +1121,28 @@ void TransferQueue::finish(const QString &error, bool reader, quint64 diskNeeded
     if (automatic && capacityReason(error)) rememberCapacity(error, reader, diskNeeded, managedCap);
     const bool deferred = error == "Paused" || error == "NoAllowedResolution" || error == policyReason || error == "PlaybackProtected" || error == "Backoff"
         || (automatic && capacityReason(error) && error != "DiskPressure");
+    auto outcome = classifyOutcome({current.value("kind").toString(), error,
+        config.document().effective.value("cache").toObject().value("maxBytes").toInteger() > 0, readyCount()});
+    auto scope = sourceScope(current, outcome);
+    auto blocker = error;
+    const auto result = primaryFailure(current.value("scopedResults").toObject());
+    const auto scopedOutcome = outcomeFromId(result.value("outcome").toString());
+    const bool synthetic = error == "TransferFailed" || error == "NoEligibleAssets";
+    if (!result.isEmpty() && (synthetic || describeOutcome(scopedOutcome).severity > describeOutcome(outcome).severity)) {
+        outcome = scopedOutcome;
+        scope = resultScope(result);
+        blocker = result.value("code").toString();
+        current["reportedScopedResult"] = true;
+    }
+    current["outcome"] = outcomeId(outcome);
+    current["scope"] = QJsonArray::fromStringList(scope);
     current["ready"] = readyCount(); current["errorCode"] = error;
     current["state"] = error.isEmpty() ? "succeeded" : error == "Cancelled" ? "cancelled" : deferred ? "deferred" : "failed";
     current["finishedAt"] = clock();
-    save([this, error, deferred] {
+    save([this, error, deferred, blocker, scope, outcome, operation = current.value("kind").toString()] {
         releaseActive();
         armCheck();
-        publishState(error.isEmpty() ? "idle" : deferred ? "deferred" : "error", error);
+        publishOutcome(error.isEmpty() ? "idle" : deferred ? "deferred" : "error", blocker, outcome, scope, operation);
         schedule();
         if (invalidated) evaluate(); // Apply edits received while the receipt was waiting for storage.
     });

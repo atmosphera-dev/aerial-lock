@@ -1,4 +1,5 @@
 #include "common/client/blocking-client.h"
+#include "common/acquisition-outcome.h"
 #include "native/shell-dir.h"
 #include <QCoreApplication>
 #include <QDBusMessage>
@@ -30,6 +31,18 @@ void print(const QJsonValue &value, bool compact)
 {
     const QJsonDocument document = value.isArray() ? QJsonDocument(value.toArray()) : QJsonDocument(value.toObject());
     QTextStream(stdout) << document.toJson(compact ? QJsonDocument::Compact : QJsonDocument::Indented) << (compact ? "\n" : "");
+}
+
+Aerial::OutcomeText activityDescriptor(const QJsonObject &row)
+{
+    const auto names = row.value("sourceNames").toArray().toVariantList();
+    QStringList sources;
+    for (const auto &name : names) sources.append(name.toString());
+    const auto outcome = Aerial::outcomeFromId(row.value("outcome").toString());
+    const auto count = outcome == Aerial::Outcome::CleanedUp ? row.value("removedCount").toInteger()
+        : row.value("clips").toArray().size();
+    return Aerial::describeOutcome(outcome, row.value("reason").toString(), sources.join(", "), count,
+        row.value("manifestChanged").toBool(), row.value("operation") == "refresh" || row.value("operation") == "observation");
 }
 int waitJob(CompanionClient &client, const QDBusObjectPath &job, bool fetch, bool json)
 {
@@ -69,6 +82,8 @@ int usage()
         "       aerialctl config set <dot.path> <json> | reset <dot.path>\n"
         "       aerialctl fetch [source-id] [--limit N] [--wait]\n"
         "       aerialctl content ensure | refresh [source-id] | pause | resume\n"
+        "       aerialctl content clips [--json]\n"
+        "       aerialctl activity [--json] | activity clear\n"
         "       aerialctl jobs [--watch] | cancel <job-path>\n"
         "       aerialctl cache status | prune [--dry-run]\n";
     return 2;
@@ -89,7 +104,7 @@ int main(int argc, char **argv)
     const auto command = args.takeFirst();
     // Parse the complete command before connecting, so malformed invocations
     // cannot unexpectedly activate/download through a production service.
-    enum Action { Status, Show, Set, Reset, Fetch, Ensure, Refresh, Pause, Resume, Jobs, Cancel, Prune } action;
+    enum Action { Status, Show, Set, Reset, Fetch, Ensure, Refresh, Pause, Resume, Jobs, Cancel, Prune, Clips, Activity, ClearActivity } action;
     bool effective = false, wait = false, watch = false, dry = false;
     int limit = 0;
     QString key, encoded;
@@ -118,8 +133,11 @@ int main(int argc, char **argv)
         else if (verb == "refresh" && args.size() <= 1 && (args.isEmpty() || !args[0].startsWith('-'))) { action = Refresh; sources = args; }
         else if (verb == "pause" && args.isEmpty()) action = Pause;
         else if (verb == "resume" && args.isEmpty()) action = Resume;
+        else if (verb == "clips" && args.isEmpty()) action = Clips;
         else return usage();
-    } else if (command == "jobs") { action = Jobs; watch = option(args, "--watch"); if (!args.isEmpty()) return usage(); }
+    } else if (command == "activity" && args.isEmpty()) action = Activity;
+    else if (command == "activity" && args == QStringList{"clear"} && !json) action = ClearActivity;
+    else if (command == "jobs") { action = Jobs; watch = option(args, "--watch"); if (!args.isEmpty()) return usage(); }
     else if (command == "cancel" && args.size() == 1 && args[0].startsWith("/org/aeriallock/Aerial1/jobs/j")) { action = Cancel; key = args[0]; }
     else if (command == "cache" && !args.isEmpty()) {
         const auto verb = args.takeFirst();
@@ -160,6 +178,27 @@ int main(int argc, char **argv)
     if (client.profile() != local.profile) { QTextStream(stderr) << "aerialctl: ProfileMismatch (service uses different XDG roots or bundle)\n"; return 1; }
 
     if (action == Show) { print(QJsonDocument::fromJson((effective ? settings.argumentAt<1>() : settings.argumentAt<0>()).toUtf8()).object(), json); return 0; }
+    if (action == ClearActivity) {
+        auto reply = client.ClearActivity(); return completed(reply) ? 0 : failure(reply.error());
+    }
+    if (action == Clips || action == Activity) {
+        auto reply = action == Clips ? client.ListClips() : client.ListActivity(0, 200);
+        if (!completed(reply)) return failure(reply.error());
+        const auto rows = QJsonArray::fromVariantList(unpack(QVariant::fromValue(reply.value())).toList());
+        if (json || action == Clips) print(rows, json);
+        else {
+            QTextStream output(stdout);
+            for (const auto &item : rows) {
+                const auto row = item.toObject();
+                if (!row.contains("outcome")) { output << "normal\t" << row.value("kind").toString() << '\n'; continue; }
+                const auto descriptor = activityDescriptor(row);
+                output << Aerial::outcomeSeverityId(descriptor.severity) << '\t' << descriptor.title;
+                if (!descriptor.guidance.isEmpty()) output << '\t' << descriptor.guidance;
+                output << '\n';
+            }
+        }
+        return 0;
+    }
     if (action == Set || action == Reset) {
         auto reply = client.UpdateSettings(settings.argumentAt<2>(), QString::fromUtf8(QJsonDocument(patch).toJson(QJsonDocument::Compact)));
         if (!completed(reply)) return failure(reply.error());
@@ -197,7 +236,13 @@ int main(int argc, char **argv)
         else {
             auto values = properties(bus, Path, Service, error, connection->service());
             if (error.isValid()) return failure(error);
-            auto result = QJsonObject::fromVariantMap(values); result["jobs"] = rows; print(result, json); return 0;
+            auto result = QJsonObject::fromVariantMap(values); result["jobs"] = rows;
+            if (!json && action == Status && values.contains("Outcome")) {
+                const auto descriptor = Aerial::describeOutcome(Aerial::outcomeFromId(values.value("Outcome").toString()),
+                    values.value("DeferReason").toString(), {}, values.value("ReadyClips").toUInt());
+                QTextStream(stdout) << descriptor.title << '\n';
+            }
+            print(result, json); return 0;
         }
         bool active = false;
         for (const auto &row : rows) active |= row.toObject().value("Cancellable").toBool();

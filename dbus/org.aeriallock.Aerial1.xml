@@ -8,6 +8,9 @@
     <property name="ConfigRevision" type="s" access="read"/>
     <property name="State" type="s" access="read"/>
     <property name="DeferReason" type="s" access="read"/>
+    <property name="Outcome" type="s" access="read"/>
+    <property name="OutcomeScope" type="as" access="read"/>
+    <property name="OutcomeOperation" type="s" access="read"/>
     <property name="ManagedBytes" type="t" access="read"/>
     <property name="UsageKnown" type="b" access="read"/>
     <property name="PartialBytes" type="t" access="read"/>
@@ -57,6 +60,17 @@
       <arg name="sources" type="aa{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="Aerial::SourceList"/>
     </method>
+    <method name="ListClips">
+      <arg name="clips" type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="Aerial::SourceList"/>
+    </method>
+    <method name="ListActivity">
+      <arg name="before" type="t" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="records" type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="Aerial::SourceList"/>
+    </method>
+    <method name="ClearActivity"/>
     <method name="ListJobs"><arg name="jobs" type="ao" direction="out"/></method>
     <method name="Cancel"><arg name="job" type="o" direction="in"/></method>
     <method name="Prune">
@@ -71,6 +85,7 @@
       <arg name="revision" type="s"/><arg name="paths" type="as"/>
     </signal>
     <signal name="ContentChanged"><arg name="generation" type="t"/></signal>
+    <signal name="ActivityChanged"/>
     <signal name="JobAdded"><arg name="job" type="o"/></signal>
   </interface>
 </node>

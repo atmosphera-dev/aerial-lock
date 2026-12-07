@@ -111,9 +111,16 @@ int main(int argc, char **argv)
     deadline.restart();
     do { QTest::qWait(10); job = bus.call(jobGet); } while (job.isValid() && job.value().value("Cancellable").toBool() && deadline.elapsed() < 5000);
     if (!job.isValid() || job.value().value("Cancellable").toBool() || job.value().value("ErrorCode") != "NoRemoteSources"
+        || job.value().value("Outcome") != "no-sources" || job.value().value("OutcomeScope").toStringList() != QStringList{"cache"}
         || job.value().value("ReceivedBytes").metaType().id() != QMetaType::ULongLong || added.isEmpty()) qFatal("durable job/property/signal contract failed");
     auto jobs = client.ListJobs(); jobs.waitForFinished();
     if (jobs.isError() || !jobs.value().contains(object)) qFatal("terminal job not listed");
+    auto activity = client.ListActivity(0, 10); activity.waitForFinished();
+    if (activity.isError() || activity.value().size() != 1) qFatal("explicit failure not listed in Activity");
+    const auto incident = activity.value().first();
+    if (incident.value("outcome") != "no-sources" || incident.value("severity") != "action"
+        || incident.value("actionId") != "open-sources" || incident.value("scope").toStringList() != QStringList{"cache"})
+        qFatal("Activity classification and scope not exported");
     auto playback = client.ReportPlayback("different", "unused"); playback.waitForFinished();
     if (!playback.isError() || !playback.error().name().endsWith(".ProfileMismatch")) qFatal("playback profile not isolated");
     auto noReply = QDBusMessage::createMethodCall("org.aeriallock.Aerial1", "/org/aeriallock/Aerial1", "org.aeriallock.Aerial1", "EnsureContent");

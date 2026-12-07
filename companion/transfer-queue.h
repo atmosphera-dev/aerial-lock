@@ -1,6 +1,7 @@
 #pragma once
 
 #include "acquisition-planner.h"
+#include "activity-log.h"
 #include "config-repository.h"
 #include "local-probe.h"
 #include "manifest-store.h"
@@ -31,6 +32,9 @@ public:
     QString status() const { return phase; }
     QString deferReason() const { return reason; }
     QString automaticDeferReason() const { return automaticReason(); }
+    QStringList outcomeScope() const { return currentOutcomeScope; }
+    QString outcome() const { return currentOutcome; }
+    QString outcomeOperation() const { return currentOutcomeOperation; }
     qint64 nextCheck() const { return next; }
 signals:
     void changed();
@@ -38,6 +42,7 @@ signals:
     void jobChanged(const QString &id);
     void jobProgress(const QString &id);
     void contentChanged();
+    void activityChanged();
 private:
     struct ManagedCapBlocker {
         Representation rep;
@@ -80,6 +85,8 @@ private:
     void observeManifests();
     void nextObservation();
     void finishObservation(const QJsonObject &source, const QString &key, const QList<Representation> &before);
+    void recordObservationActivity(const QJsonObject &receipt);
+    void observeOverCap(bool blocked);
     bool flushObservationCheck();
     bool reconcile();
     void sizeCandidates();
@@ -94,16 +101,25 @@ private:
     void invalidate();
     void settingsChanged();
     void publishState(const QString &phase, const QString &reason = {});
+    void publishOutcome(const QString &phase, const QString &blocker, Outcome outcome, const QStringList &scope,
+                        const QString &operation = {});
     QList<Representation> selected() const;
     int readyCount() const;
     EvictionBlock finalizeRotation();
     bool abandonRotation();
     void releaseActive();
     void recordDownload(const QString &key);
-    void recordSourceResult(const QString &sourceId, const QString &code, int httpStatus);
+    void recordSourceResult(const QString &sourceId, const QString &code, int httpStatus,
+                            std::optional<bool> manifestChanged, const QString &retryKey, bool retryScheduled = true);
+    QStringList sourceScope(const QJsonObject &job, Outcome outcome) const;
+    QJsonObject activitySourceNames() const;
     ConfigRepository &config;
     CacheStore &cache;
     PlannerState &state;
+    ActivityLog activity;
+    QStringList currentOutcomeScope;
+    QString currentOutcome, currentOutcomeOperation;
+    QJsonObject observationResults;
     HttpTransport &transport;
     QString probe;
     QByteArray appleRoot;
@@ -131,8 +147,8 @@ private:
     std::optional<CapacityDeferral> capacity;
     std::optional<QJsonObject> cachedWakeSettings;
     QJsonObject observationSettings;
-    QString observationError;
-    bool observationCheckPending = false, observationAttempted = false, useCachedManifest = false;
+    std::optional<bool> overCapObserved;
+    bool observationCheckPending = false, useCachedManifest = false;
     bool running = false, scheduled = false, invalidated = false;
     bool lastAcquisitionAllowed;
 };

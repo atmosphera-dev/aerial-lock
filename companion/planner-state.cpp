@@ -2,6 +2,7 @@
 #include "../common/content-snapshot.h"
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <algorithm>
 #include <fcntl.h>
@@ -49,6 +50,7 @@ bool PlannerState::save(const QJsonObject &next)
         job["finishedAt"] = std::numeric_limits<qint64>::max();
         job["state"] = "failed"; job["errorCode"] = "StorageError";
         job["ready"] = std::numeric_limits<qint64>::max();
+        job["outcome"] = "storage-error"; job["scope"] = QJsonArray{"cache"};
         it.value() = job;
     }
     terminalBudget["jobs"] = jobs;
@@ -71,13 +73,23 @@ bool PlannerState::permanentlyFailed(const QString &key) const
     return document.value("retry").toObject().value(key).toObject().value("permanent").toBool();
 }
 
+int PlannerState::failureAttempts(const QString &key) const
+{
+    return document.value("retry").toObject().value(key).toObject().value("attempts").toInt();
+}
+
+bool PlannerState::transientFailure(const QString &error, int httpStatus)
+{
+    return error == "TransportError" || error == "Timeout" || error == "TransferFailed" || error == "StorageError"
+        || (error == "HttpError" && (httpStatus == 408 || httpStatus == 429 || httpStatus >= 500));
+}
+
 bool PlannerState::failed(const QString &key, const QString &error, int httpStatus, const QByteArray &retryAfter)
 {
     if (!contentKey(key)) return false;
     auto retry = document.value("retry").toObject();
-    const auto attempts = std::min(31, retry.value(key).toObject().value("attempts").toInt() + 1);
-    const bool transient = error == "TransportError" || error == "Timeout" || error == "TransferFailed" || error == "StorageError"
-        || (error == "HttpError" && (httpStatus == 408 || httpStatus == 429 || httpStatus >= 500));
+    const auto attempts = std::min(31, failureAttempts(key) + 1);
+    const bool transient = transientFailure(error, httpStatus);
     // Retry policy bounds scheduler churn, not content volume or eligibility.
     const qint64 base = std::min<qint64>(86400, qint64(30) << std::min(12, attempts - 1));
     qint64 delay = base + (random() % quint32(base / 4 + 1));

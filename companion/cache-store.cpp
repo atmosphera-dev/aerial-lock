@@ -1062,7 +1062,7 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
 
 QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, quint64 needed, EvictionBlock *block)
 {
-    QJsonObject result{{"removedBytes", qint64(0)}, {"removedFiles", 0}, {"protected", false}, {"dryRun", dryRun}};
+    QJsonObject result{{"removedBytes", qint64(0)}, {"removedFiles", 0}, {"protected", false}, {"dryRun", dryRun}, {"removed", QJsonArray{}}};
     if (!checkChanges()) { result["error"] = "StorageError"; return result; }
     if (!pending.isEmpty()) {
         if (!dryRun && !recoverTransaction()) { owned = false; result["error"] = "StorageError"; return result; }
@@ -1075,6 +1075,7 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
         result["protected"] = true; return result;
     }
     quint64 removed = 0;
+    QJsonArray removedEntries;
     int removedFiles = 0;
     auto candidates = verified;
     // Protect the last fallback the consumer can actually use, not a clip from
@@ -1098,6 +1099,9 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
         struct stat st{};
         const auto relative = entry.value("path").toString();
         if (!directory.identity(relative, st) || !matches(st, entry)) break;
+        const auto key = entry.value("key").toString();
+        const QJsonObject report{{"key", key}, {"name", entry.value("details").toObject().value("name").toString()},
+            {"bytes", qint64(st.st_size)}, {"posterPath", posterFile(key)}};
         if (!dryRun) {
             WriteFit failure = WriteFit::StorageError;
             quint64 diskNeeded = 0;
@@ -1118,12 +1122,14 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
                 pending = metadata("pending.json"); break;
             }
             removed += st.st_size;
+            removedEntries.append(report);
             ++removedFiles;
             removePoster(entry.value("key").toString());
             observe("removed");
             if (!removeFile("pending.json")) { owned = false; break; }
         } else {
             removed += st.st_size;
+            removedEntries.append(report);
             ++removedFiles;
         }
         if (needed && removed >= needed) break;
@@ -1139,6 +1145,7 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
     if (!owned) result["error"] = "StorageError";
     result["removedBytes"] = qint64(removed);
     result["removedFiles"] = removedFiles;
+    result["removed"] = removedEntries;
     return result;
 }
 

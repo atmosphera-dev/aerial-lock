@@ -22,6 +22,8 @@ void JobObject::update(const QJsonObject &value)
     const auto bytes = [](const QJsonValue &v) { return qulonglong(v.toInteger()); };
     add("state", "State", text); add("kind", "Kind", text); add("sourceId", "SourceId", text);
     add("assetId", "AssetId", text); add("assetKey", "AssetKey", text); add("errorCode", "ErrorCode", text);
+    add("outcome", "Outcome", text);
+    add("scope", "OutcomeScope", [](const QJsonValue &v) { return v.toVariant().toStringList(); });
     add("received", "ReceivedBytes", bytes); add("total", "TotalBytes", bytes);
     add("totalKnown", "TotalKnown", [](const QJsonValue &v) { return v.toBool(); });
     add("ready", "ReadyClips", [](const QJsonValue &v) { return uint(v.toInt()); });

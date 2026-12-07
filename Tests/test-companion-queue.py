@@ -124,12 +124,25 @@ with tempfile.TemporaryDirectory(prefix="companion-queue-") as temporary:
         # representation solely because its previous process is gone.
         env = dict(fixture_env, AERIAL_LOCK_SHELL=sys.argv[2], XDG_CONFIG_HOME=str(profile / "config"),
                    XDG_CACHE_HOME=str(profile / "cache"), XDG_STATE_HOME=str(profile / "state"), XDG_RUNTIME_DIR=str(profile / "runtime"))
+        cli = str(Path(sys.argv[2]) / "cli/aerialctl")
+
+        def readback(*arguments):
+            return json.loads(subprocess.check_output([cli, *arguments, "--json"], env=env))
+
         previous = len(read(jobs)["jobs"])
         with (profile / "restart.log").open("wb") as log:
             process = subprocess.Popen([sys.argv[1]], env=env, stdout=log, stderr=subprocess.STDOUT)
             processes.append((process, None))
             wait(lambda: len(read(jobs)["jobs"]) > previous and all("finishedAt" in job for job in read(jobs)["jobs"].values()), "restart reconciliation", process)
             assert len([1 for method, path in requests if method == "GET" and path.endswith(".mp4")]) == 2
+            clips = readback("content", "clips")
+            assert [clip["key"] for clip in clips] == [entry["key"] for entry in entries], clips
+            assert all(Path(clip["posterPath"]).is_file() and clip["bytes"] > 0 for clip in clips), clips
+            history = readback("activity")
+            downloads = next(record for record in history if record["kind"] == "download")
+            assert [clip["key"] for clip in downloads["clips"]] == [clip["key"] for clip in clips], history
+            subprocess.run([cli, "activity", "clear"], env=env, check=True)
+            assert readback("activity") == []
             stop(process)
         before = len(requests)
         process, profile, _ = start("empty", [], 1000000)
