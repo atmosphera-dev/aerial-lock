@@ -105,6 +105,7 @@ TransferQueue::~TransferQueue()
 {
     // Accepted jobs remain nonterminal on disk and are re-evaluated on restart.
     retireObservation();
+    cancelPosterBackfill();
     for (QObject *operation : {static_cast<QObject *>(manifest), static_cast<QObject *>(sizer), static_cast<QObject *>(transfer)}) {
         if (operation) { disconnect(operation, nullptr, this, nullptr); delete operation; }
     }
@@ -281,6 +282,7 @@ void TransferQueue::retireObservation()
 
 void TransferQueue::observeManifests()
 {
+    cancelPosterBackfill();
     observationSettings = capacitySettings(config.document().effective);
     observationAttempted = false;
     for (const auto &value : observationSettings.value("sources").toArray())
@@ -517,6 +519,10 @@ void TransferQueue::releaseActive()
 
 void TransferQueue::pump()
 {
+    if (posterBackfill) {
+        if (!pending.isEmpty() || observation || observationCheckPending) cancelPosterBackfill();
+        else return;
+    }
     if (transfer || manifest || sizer || observation) return;
     if (afterPersistence) { retryPersistence(); return; }
     if (!active.isEmpty()) {
@@ -533,12 +539,44 @@ void TransferQueue::pump()
         const auto blocked = automaticReason();
         if (!blocked.isEmpty()) publishState(blocked == "Paused" ? "paused" : "deferred", blocked);
         else if (phase == "planning" || phase == "downloading") publishState("idle");
+        startPosterBackfill();
         return;
     }
     active = pending.takeFirst(); ++decision; current = state.jobs().value(active).toObject();
     if (current.isEmpty() || terminal(current)) { releaseActive(); schedule(); return; }
     current["state"] = "planning"; current["received"] = 0; current["totalKnown"] = false;
     save([this] { plan(); });
+}
+
+void TransferQueue::startPosterBackfill()
+{
+    if (!cache.usage().safe) return;
+    for (const auto &key : cache.missingPosters()) {
+        if (attemptedPosters.contains(key)) continue;
+        const auto input = cache.openCommittedForProbe(key);
+        if (input < 0) { attemptedPosters.insert(key); continue; }
+        auto *worker = new LocalProbe(probe, this);
+        posterBackfill = worker;
+        connect(worker, &LocalProbe::finished, this, [this, worker, key] {
+            attemptedPosters.insert(key);
+            const auto bytes = worker->poster();
+            posterBackfill = nullptr;
+            worker->deleteLater();
+            cache.storePoster(key, bytes);
+            schedule();
+        });
+        worker->start(input);
+        return;
+    }
+}
+
+void TransferQueue::cancelPosterBackfill()
+{
+    if (!posterBackfill) return;
+    auto *worker = posterBackfill.data();
+    posterBackfill = nullptr;
+    disconnect(worker, nullptr, this, nullptr);
+    delete worker;
 }
 
 void TransferQueue::plan()

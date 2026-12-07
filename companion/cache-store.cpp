@@ -1,5 +1,9 @@
 #include "cache-store.h"
 #include "../common/clip-details.h"
+#include "poster-format.h"
+#include <QBuffer>
+#include <QFileInfo>
+#include <QImageReader>
 #include "cache-store.moc"
 #include "../common/content-snapshot.h"
 
@@ -45,6 +49,21 @@ bool generationPath(const QString &path)
 {
     const auto hash = path.mid(12, 64);
     return contentKey(hash) && path == "generations/" + hash + ".json";
+}
+
+QString posterName(const QString &key) { return key + ".jpg"; }
+
+bool validPoster(const QByteArray &bytes)
+{
+    if (bytes.size() < 4 || bytes.size() > maximumPosterBytes || !bytes.startsWith("\xff\xd8") || !bytes.endsWith("\xff\xd9")) return false;
+    QBuffer device;
+    device.setData(bytes);
+    device.open(QIODevice::ReadOnly);
+    QImageReader reader(&device, "jpeg");
+    reader.setAutoDetectImageFormat(false);
+    const auto size = reader.size();
+    if (size.isEmpty() || std::max(size.width(), size.height()) != posterExtent) return false;
+    return !reader.read().isNull();
 }
 
 bool ledgerIdentity(const struct stat &a, const struct stat &b)
@@ -137,6 +156,7 @@ bool CacheStore::recover()
         }
     }
     owned = true;
+    thumbnails = std::make_unique<OwnedDirectory>(QFileInfo(directory.path()).absolutePath() + "/posters", true);
     pending = metadata("pending.json");
     struct stat pendingStat{};
     if ((pending.isEmpty() && directory.identity("pending.json", pendingStat)) || !recoverTransaction()) { owned = false; return false; }
@@ -150,6 +170,7 @@ bool CacheStore::recover()
     for (const auto *relative : {"partials", "objects", "generations", "manifests"}) {
         if (!directory.ensureDirectory(relative)) { owned = false; return false; }
     }
+    reconcilePosters();
     maintenance.start();
     beginScan();
     if (bootstrap == Bootstrap::Immediate) while (scan) runScanBatch();
@@ -411,17 +432,15 @@ bool CacheStore::recoverTransaction()
         if (!matches(st, entry) || !renameFile(object, partial)) return false;
     }
     if (operation == "publish" && committed) removeFile("partials/" + key + ".json");
-    if (operation == "remove" && !committed && directory.identity(object, st)) {
-        if (!matches(st, entry)) return false;
+    if (operation == "remove" && !committed) {
         const int lock = directory.open("playback.lock", O_RDWR);
         if (lock < 0) return false;
-        const bool exclusive = flock(lock, LOCK_EX | LOCK_NB) == 0;
-        const bool removed = exclusive && removeFile(object);
-        close(lock);
+        const auto closeLock = qScopeGuard([lock] { close(lock); });
         // A surviving reader may still reopen this old generation. Leave its
         // receipt/bytes counted and inhibit growth until maintenance can retry.
-        if (!exclusive) return true;
-        if (!removed) return false;
+        if (flock(lock, LOCK_EX | LOCK_NB) != 0) return true;
+        if (directory.identity(object, st) && (!matches(st, entry) || !removeFile(object))) return false;
+        removePoster(key); // Disposable thumbnail: never holds the video transaction open.
     }
     // A previous unlink may have happened without its directory sync. Before
     // retiring that receipt, make even an already-absent name durable.
@@ -554,6 +573,7 @@ WriteFit CacheStore::acquisitionFit(const Representation &rep, const QString &ev
         {{"inode", maximum}, {"seconds", maximum}, {"nanoseconds", maximum}}, maximum);
     entry["fileName"] = rep.url.fileName();
     entry["details"] = clipDetails(entry);
+    entry["poster"] = "posters/" + posterName(rep.key);
     inventory.append(entry);
     const QJsonObject index{{"version", 1}, {"entries", inventory}};
     const auto bytes = encoded(index);
@@ -594,11 +614,14 @@ void CacheStore::setDetailsConfig(const QString &language, const QJsonArray &sou
         if (source.value("type") == "apple" || source.value("type") == "community")
             remote.insert(source.value("id").toString(), source);
     }
-    if (detailsLanguage == language && detailsSources == remote) return;
-    if (detailsSources != remote) detailsCatalogues.clear();
+    const auto sourcesChanged = !detailsSourcesConfigured || detailsSources != remote;
+    if (detailsLanguage == language && !sourcesChanged) return;
+    if (sourcesChanged) detailsCatalogues.clear();
+    detailsSourcesConfigured = true;
     detailsLanguage = language;
     detailsSources = std::move(remote);
     detailsDirty = true;
+    if (sourcesChanged) reconcilePosters();
 }
 
 const CacheStore::DetailsCatalogue &CacheStore::detailsCatalogue(const QString &sourceId)
@@ -690,10 +713,19 @@ bool CacheStore::retireMissingReceipt(const QString &key)
     if (!checkChanges() || !objectAbsent(relative) || !directory.synchronizeParent(relative) || !objectAbsent(relative)) return false;
     // The media is already gone; only retire the receipt. Old generations
     // remain untouched, and the normal no-replace publication still applies.
+    if (!prepareTransaction("remove", entry, true)) return false;
     completed.removeAt(index);
-    if (persistIndex(true)) return true;
+    if (persistIndex(true)) {
+        removePoster(key);
+        if (removeFile("pending.json")) return true;
+        if (owned) pending = metadata("pending.json");
+        return false;
+    }
     if (indexCommitted || !owned) owned = false;
-    else completed.insert(index, entry);
+    else {
+        completed.insert(index, entry);
+        if (!removeFile("pending.json")) owned = false;
+    }
     return false;
 }
 
@@ -813,6 +845,83 @@ bool CacheStore::removeFile(const QString &relative)
     return removed && updateFile(relative);
 }
 
+void CacheStore::removePoster(const QString &key)
+{
+    if (!thumbnails || !contentKey(key)) return;
+    const auto relative = posterName(key);
+    struct stat ignored{};
+    if (thumbnails->identity(relative, ignored)) thumbnails->remove(relative, ignored);
+}
+
+QString CacheStore::posterFile(const QString &key) const
+{
+    if (!thumbnails || !contentKey(key) || !contains(key)) return {};
+    const auto relative = posterName(key);
+    struct stat st{};
+    if (!thumbnails->identity(relative, st) || st.st_size <= 0 || st.st_size > maximumPosterBytes) return {};
+    return thumbnails->path() + '/' + relative;
+}
+
+void CacheStore::reconcilePosters()
+{
+    if (!owned || !thumbnails || !thumbnails->valid()) return;
+    QSet<QString> kept;
+    for (const auto &value : completed) {
+        const auto entry = value.toObject();
+        if (!detailsSourcesConfigured || detailsSources.contains(entry.value("sourceId").toString()))
+            kept.insert(entry.value("key").toString());
+    }
+    const auto scan = thumbnails->scan();
+    while (scan->advance(128, [&](const QString &relative, const struct stat &identity) {
+        const auto key = relative.left(64);
+        if (contentKey(key) && relative == posterName(key) && !kept.contains(key)) thumbnails->remove(relative, identity);
+        return true;
+    }) == OwnedDirectory::Scan::Result::More) {}
+}
+
+void CacheStore::reportPosterFailure(const QString &key)
+{
+    if (reportedPosterFailures.contains(key)) return;
+    reportedPosterFailures.insert(key);
+    qWarning("Could not save a poster for clip %s", qPrintable(key));
+}
+
+QStringList CacheStore::missingPosters() const
+{
+    QStringList result;
+    for (const auto &value : verified) {
+        const auto entry = value.toObject();
+        if (detailsSourcesConfigured && !detailsSources.contains(entry.value("sourceId").toString())) continue;
+        const auto key = entry.value("key").toString();
+        if (posterFile(key).isEmpty()) result.append(key);
+    }
+    return result;
+}
+
+int CacheStore::openCommittedForProbe(const QString &key) const
+{
+    const auto index = entryOffset(verified, key);
+    if (index < 0) return -1;
+    const auto entry = verified.at(index).toObject();
+    const auto fd = directory.open(entry.value("path").toString(), O_RDONLY);
+    struct stat st{};
+    if (fd >= 0 && fstat(fd, &st) == 0 && matches(st, entry)) return fd;
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
+bool CacheStore::storePoster(const QString &key, const QByteArray &bytes)
+{
+    if (!contentKey(key) || !contains(key)) return false;
+    if (!posterFile(key).isEmpty()) return true;
+    if (thumbnails && validPoster(bytes) && thumbnails->replace(posterName(key), bytes)) {
+        QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
+        return true;
+    }
+    reportPosterFailure(key);
+    return false;
+}
+
 bool CacheStore::discardPartial(const QString &key)
 {
     if (!contentKey(key)) return false;
@@ -854,6 +963,7 @@ bool CacheStore::reconcile(const QSet<QString> &manifestPaths, const QSet<QStrin
         }
     }
     if (lock >= 0) close(lock);
+    reconcilePosters();
     return ok;
 }
 
@@ -863,7 +973,8 @@ bool CacheStore::publishedBy(const QString &key, const QString &job) const
     return !job.isEmpty() && index >= 0 && verified.at(index).toObject().value("publisherJob") == job;
 }
 
-bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob)
+bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob,
+                          const QByteArray &poster)
 {
     if (!contentKey(rep.key) || !probe.value("initialFrameDecoded").toBool() || containsReceipt(rep.key)) return false;
     releaseReservation();
@@ -875,6 +986,9 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     auto entry = mediaEntry(rep, probe, st.st_size, identity, now);
     entry["fileName"] = rep.url.fileName();
     entry["details"] = clipDetails(entry);
+    // Reference is relative to the application cache directory, not the video
+    // ledger root. Availability is checked independently by posterFile().
+    if (probe.contains("poster")) entry["poster"] = "posters/" + posterName(rep.key);
     if (!publisherJob.isEmpty()) entry["publisherJob"] = publisherJob;
     if (!prepareTransaction("publish", entry)) return false;
     if (!renameFile(part, object)) {
@@ -896,6 +1010,7 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     verified.append(entry);
     removeFile("partials/" + rep.key + ".json");
     if (!removeFile("pending.json")) owned = false;
+    if (owned && probe.contains("poster")) storePoster(rep.key, poster);
     return true;
 }
 
@@ -1004,6 +1119,7 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
             }
             removed += st.st_size;
             ++removedFiles;
+            removePoster(entry.value("key").toString());
             observe("removed");
             if (!removeFile("pending.json")) { owned = false; break; }
         } else {

@@ -14,6 +14,9 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QJsonDocument>
+#include <QImageReader>
+#include "companion/poster-frame.h"
+#include "companion/poster-format.h"
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QProcess>
@@ -343,7 +346,73 @@ private slots:
         QCOMPARE(entry.value("assetId").toString(), "clip");
         QVERIFY(entry.value("probe").toObject().value("initialFrameDecoded").toBool());
         QCOMPARE(entry.value("probe").toObject().value("width").toInt(), 96);
+        QVERIFY(entry.value("probe").toObject().value("poster").toBool());
+        const auto poster = cache.posterFile(representation.key);
+        QCOMPARE(QImageReader(poster).format(), QByteArray("jpeg"));
+        QCOMPARE(QImageReader(poster).size().width(), posterExtent);
+        QVERIFY(QFileInfo(poster).size() <= maximumPosterBytes);
         QFile file(entry.value("path").toString()); QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), media);
+    }
+
+    void posterSkipsDarkFirstFrame()
+    {
+        QCOMPARE(posterFrameIndex({16, 1, 17, 50}), 2);
+        QCOMPARE(posterFrameIndex({30, 50}), 0);
+        QCOMPARE(posterFrameIndex({16, 2}), 0);
+        const auto path = root->filePath("dark-first.mp4");
+        QProcess ffmpeg;
+        ffmpeg.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+            "nullsrc=size=96x64:rate=10,geq=lum='if(lt(N,3),16,235)':cb=128:cr=128", "-frames:v", "10",
+            "-c:v", "libx264", "-bf", "0", "-y", path});
+        QVERIFY(ffmpeg.waitForFinished(20000));
+        QCOMPARE(ffmpeg.exitCode(), 0);
+        LocalProbe worker(probe);
+        QSignalSpy done(&worker, &LocalProbe::finished);
+        worker.start(open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC));
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(worker.result().value("poster").toBool());
+        QVERIFY(worker.poster().size() <= maximumPosterBytes);
+        const auto image = QImage::fromData(worker.poster(), "jpeg");
+        QCOMPARE(image.width(), posterExtent);
+        QVERIFY(qGray(image.pixel(image.width() / 2, image.height() / 2)) > 220);
+    }
+
+    void posterBackfillYieldsToJobs()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        HttpFixture server;
+        server.media = media;
+        server.bodies["/fixture.json"] = manifest({"new"});
+        server.modes["/new.mp4"] = "controlled";
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths);
+        CacheStore cache(paths.cache);
+        cache.configure(1000000, 0);
+        auto legacy = rep(server.url("/pre-050.mp4"));
+        const auto fd = cache.openPartial(legacy.key);
+        QVERIFY(fd >= 0);
+        QVERIFY(cache.reserve(media.size()));
+        QVERIFY(cache.append(fd, media));
+        cache.closePartial(fd);
+        QVERIFY(cache.complete(legacy, {{"initialFrameDecoded", true}}, 1));
+        QCOMPARE(cache.missingPosters(), QStringList{legacy.key});
+        PlannerState state(paths.state, [] { return 123; }, [] { return 0; });
+        HttpTransport network;
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 123; });
+        queue.start();
+        const auto job = queue.acquire();
+        QTRY_VERIFY(server.controlled);
+        QVERIFY(!ended(queue, job));
+        QCOMPARE(cache.missingPosters(), QStringList{legacy.key});
+        QCOMPARE(server.controlled->write(media), media.size());
+        server.controlled->disconnectFromHost();
+        QTRY_VERIFY(ended(queue, job));
+        QCOMPARE(queue.job(job).value("state").toString(), "succeeded");
+        QTRY_VERIFY(cache.missingPosters().isEmpty());
+        QCOMPARE(cache.entries().size(), 2);
+        for (const auto &value : cache.entries())
+            QVERIFY(QImageReader(cache.posterFile(value.toObject().value("key").toString())).canRead());
     }
 
     void periodicCacheScanWaitsForPublication_data()
@@ -2481,8 +2550,15 @@ private slots:
                 QCOMPARE(state.rotation().value("replacement").toString(), first);
                 QCOMPARE(state.lastRotation(), qint64(100000));
                 QVERIFY(!state.eligible(first)); QCOMPARE(cache.usage().reserved, quint64(0));
+                const auto failedAttempt = automatic;
                 server.modes["/first.mp4"] = "full"; now += 121; queue->evaluate();
+                QTRY_VERIFY(!automatic.isEmpty() && automatic != failedAttempt);
+                const auto retry = automatic;
                 QTRY_VERIFY_WITH_TIMEOUT(cache.contains(first) && state.rotation().isEmpty(), 10000);
+                // A committed rotation does not end the retry job: it can
+                // immediately reserve room for the second clip. Assert the
+                // reservation is gone after the same job's durable terminal receipt.
+                QTRY_VERIFY_WITH_TIMEOUT(ended(*queue, retry), 10000);
             } else {
                 QVERIFY2(state.rotation().isEmpty(), qPrintable(exit));
                 if (exit == "no-fit" || exit == "protected") {

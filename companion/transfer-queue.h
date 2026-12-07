@@ -2,6 +2,7 @@
 
 #include "acquisition-planner.h"
 #include "config-repository.h"
+#include "local-probe.h"
 #include "manifest-store.h"
 #include "transfer.h"
 #include <QTimer>
@@ -63,6 +64,8 @@ private:
     void schedule();
     void armCheck();
     void pump();
+    void startPosterBackfill();
+    void cancelPosterBackfill();
     void nextManifest();
     void admitAutomatic();
     QJsonObject reclaim(EvictionBlock &block, const QSet<QString> &protectedKeys = {}, quint64 needed = 0);
@@ -111,6 +114,8 @@ private:
     QPointer<ManifestStore> observation;
     QPointer<RepresentationSizer> sizer;
     QPointer<Transfer> transfer;
+    QPointer<LocalProbe> posterBackfill;
+    QSet<QString> attemptedPosters;
     QStringList pending, topics;
     QString active, phase = "idle", reason, policyReason;
     QJsonObject current;

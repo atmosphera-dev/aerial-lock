@@ -367,7 +367,7 @@ $(OBJDIR)/aerial-main.o: companion/main.cpp companion/config-repository.h compan
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -DAERIAL_COMPANION_DATADIR='"$(DATADIR)"' -DAERIAL_MEDIA_PROBE_PATH='"$(LIBEXECDIR)/aerial-media-probe"' -c $< $$(pkg-config --cflags Qt6Core Qt6DBus Qt6Network) -o $@
 
 companion/aerial: $(COMPANION_OBJS)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(COMPANION_OBJS) $$(pkg-config --libs Qt6Core Qt6DBus Qt6Network libarchive)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(COMPANION_OBJS) $$(pkg-config --libs Qt6Core Qt6Gui Qt6DBus Qt6Network libarchive)
 
 $(OBJDIR)/%.moc: companion/%.h | $(OBJDIR)
 	/usr/lib/qt6/moc $< -o $@
@@ -402,13 +402,13 @@ $(OBJDIR)/cache-store.moc: companion/cache-store.h | $(OBJDIR)
 	/usr/lib/qt6/moc $< -o $@
 
 $(OBJDIR)/cache-store.o: companion/cache-store.cpp companion/cache-store.h companion/source-resolver.h common/owned-directory.h common/content-snapshot.h common/clip-details.h $(OBJDIR)/cache-store.moc
-	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core Qt6Gui) -o $@
 
-$(OBJDIR)/media-probe.o: companion/media-probe.cpp
-	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core libavformat libavcodec libavutil) -o $@
+$(OBJDIR)/media-probe.o: companion/media-probe.cpp companion/poster-frame.h companion/poster-format.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core libavformat libavcodec libavutil libswscale) -o $@
 
 companion/aerial-media-probe: $(PROBE_OBJS)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(PROBE_OBJS) $$(pkg-config --libs Qt6Core libavformat libavcodec libavutil)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(PROBE_OBJS) $$(pkg-config --libs Qt6Core libavformat libavcodec libavutil libswscale)
 
 install: all
 	install -d "$(DESTDIR)$(DATADIR)"

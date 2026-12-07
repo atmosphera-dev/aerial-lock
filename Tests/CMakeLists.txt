@@ -255,19 +255,20 @@ add_executable(companion-content-probe companion-content-probe.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/companion-content-probe.moc")
 target_include_directories(companion-content-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(companion-content-probe PRIVATE AERIAL_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
-target_link_libraries(companion-content-probe PRIVATE Qt6::Core Qt6::Test PkgConfig::ARCHIVE)
+target_link_libraries(companion-content-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Test PkgConfig::ARCHIVE)
 add_test(NAME companion-provider COMMAND companion-content-probe resolver selectedTarMember)
 add_test(NAME companion-prune-report COMMAND companion-content-probe pruneReportsRemovedMediaWhenReceiptCleanupFails)
 add_test(NAME companion-cache COMMAND companion-content-probe incrementalAccounting queuedLedgerReconciliation transientInotifySetupFailureRecovers absentPublishedObjectCanBeAcquiredAgain evictionReportsDiskPressureWithoutAReader detachedAncestorBlocksMetadata invalidEventFilenameBlocksMetadata directoryDurability uncertainCacheCommit cacheAccountingAndOwnership loweredCapReclamation corruptPointerRecovery crashTransactions reconciliationOwnership recoveryReaderProtection persistedIdentitySurvivesMountDeviceChange metadataReadWriteLimit)
 add_test(NAME companion-snapshot COMMAND companion-content-probe snapshotPinningAndRestart nonblockingAndCorruption nativeEpisodeGeneration localFallbackInventory)
 add_test(NAME companion-clip-details COMMAND companion-content-probe localizedGenerationDetails)
+add_test(NAME companion-poster-storage COMMAND companion-content-probe posterAccountingAndReclamation)
 add_test(NAME companion-planner COMMAND companion-content-probe plannerStorageRecovery plannerDurability plannerReceiptRetention plannerSelectionAndCadence plannerReadWriteLimit)
 # Explicit VM acceptance only: needs a dedicated small loop-mounted filesystem.
 # It must not fill the caller's normal workspace or the CI container filesystem.
 add_executable(companion-disk-probe companion-disk-probe.cpp
     ${snapshot_sources} ${resolver_sources} "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp")
 target_include_directories(companion-disk-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(companion-disk-probe PRIVATE Qt6::Core PkgConfig::ARCHIVE)
+target_link_libraries(companion-disk-probe PRIVATE Qt6::Core Qt6::Gui PkgConfig::ARCHIVE)
 target_link_options(companion-disk-probe PRIVATE "-Wl,--wrap=write")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
     COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/native/local-content.h" -o "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
@@ -321,7 +322,7 @@ add_executable(companion-transfer-probe companion-transfer-probe.cpp
 add_dependencies(companion-transfer-probe companion-cache-moc)
 target_include_directories(companion-transfer-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${AERIAL_LOCK_SOURCE}")
 target_compile_definitions(companion-transfer-probe PRIVATE AERIAL_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
-target_link_libraries(companion-transfer-probe PRIVATE Qt6::Core Qt6::DBus Qt6::Network Qt6::Test PkgConfig::ARCHIVE)
+target_link_libraries(companion-transfer-probe PRIVATE Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network Qt6::Test PkgConfig::ARCHIVE)
 target_link_options(companion-transfer-probe PRIVATE "-Wl,--wrap=fdopendir" "-Wl,--wrap=fstatvfs")
 # Discover every Qt slot, but give it one suite owner. Running the unfiltered
 # probe here would repeat the policy/control matrix before those suites run.

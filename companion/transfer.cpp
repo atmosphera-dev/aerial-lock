@@ -216,9 +216,10 @@ void Transfer::probe()
     worker = new LocalProbe(probeExecutable, this);
     connect(worker, &LocalProbe::finished, this, [this] {
         const auto result = worker->result();
+        const auto poster = worker->poster();
         worker->deleteLater(); worker = nullptr;
         if (result.isEmpty()) { cache.discardPartial(rep.key); finish("ProbeFailed"); return; }
-        if (!cache.complete(rep, result, clock(), publisherJob)) { finish("CacheFull"); return; }
+        if (!cache.complete(rep, result, clock(), publisherJob, poster)) { finish("CacheFull"); return; }
         finish({});
     });
     worker->start(cache.openForProbe(rep.key));

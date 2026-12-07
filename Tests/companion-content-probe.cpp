@@ -1,5 +1,6 @@
 #include "../common/content-snapshot.h"
 #include "../companion/cache-store.h"
+#include "../companion/poster-format.h"
 #include "../companion/source-resolver.h"
 #include "../companion/acquisition-planner.h"
 #include "../native/local-content.h"
@@ -14,6 +15,8 @@
 #include <QtTest>
 #include <archive.h>
 #include <archive_entry.h>
+#include <QBuffer>
+#include <QImage>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -528,6 +531,63 @@ private slots:
         QVERIFY(!cache.canWrite(1)); QVERIFY(!cache.usage().safe);
         QVERIFY(!OwnedDirectory(cache.path()).replace("escape/keep", "changed"));
         QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), "mine");
+    }
+
+    void posterAccountingAndReclamation()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache");
+        QVERIFY(cache.valid());
+        cache.configure(1000000, 0);
+        const auto first = representation("old-poster"), second = representation("kept-poster");
+        QVERIFY(publish(cache, first, 1));
+        QVERIFY(publish(cache, second, 2));
+        QCOMPARE(cache.missingPosters(), (QStringList{first.key, second.key}));
+
+        QImage image(posterExtent, 270, QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(image.save(&buffer, "jpeg", 80));
+        const auto before = cache.usage().bytes;
+        QVERIFY(!cache.storePoster(first.key, "invalid JPEG"));
+        QCOMPARE(cache.usage().bytes, before);
+        cache.configure(before, 0);
+        const auto prior = cache.entries();
+        QVERIFY(cache.storePoster(first.key, jpeg));
+        QVERIFY(cache.storePoster(second.key, jpeg));
+        QCOMPARE(cache.entries(), prior);
+        QCOMPARE(cache.usage().bytes, before);
+        QCOMPARE(cache.usage().bytes, directBytes(cache.path()));
+        QVERIFY(cache.missingPosters().isEmpty());
+
+        const auto firstPoster = cache.posterFile(first.key);
+        const auto secondPoster = cache.posterFile(second.key);
+        QCOMPARE(QFileInfo(firstPoster).size(), jpeg.size());
+        QCOMPARE(QFileInfo(secondPoster).size(), jpeg.size());
+        QCOMPARE(QFileInfo(firstPoster).absolutePath(), root.path() + "/posters");
+        QVERIFY(QFileInfo::exists(firstPoster));
+        QVERIFY(QFileInfo::exists(secondPoster));
+        QCOMPARE(cache.prune(true).value("removedBytes").toInteger(), 4096);
+        QVERIFY(QFileInfo::exists(firstPoster));
+        QCOMPARE(cache.prune(false).value("removedBytes").toInteger(), 4096);
+        QVERIFY(!QFileInfo::exists(firstPoster));
+        QVERIFY(QFileInfo::exists(secondPoster));
+        QCOMPARE(cache.usage().bytes, directBytes(cache.path()));
+
+        const auto orphan = root.path() + "/posters/" + contentDigest("orphan") + ".jpg";
+        QVERIFY(QFile::copy(secondPoster, orphan));
+        QVERIFY(cache.recover());
+        QVERIFY(!QFileInfo::exists(orphan));
+        QVERIFY(QFileInfo::exists(secondPoster));
+        QVERIFY(QFile::remove(secondPoster));
+        QVERIFY(QDir().mkdir(secondPoster)); // Real path write refusal, not a cache-cap failure.
+        QTest::ignoreMessage(QtWarningMsg, qPrintable("Could not save a poster for clip " + second.key));
+        QVERIFY(!cache.storePoster(second.key, jpeg));
+        QVERIFY(cache.posterFile(second.key).isEmpty());
+        QVERIFY(cache.contains(second.key));
     }
 
     void localizedGenerationDetails()

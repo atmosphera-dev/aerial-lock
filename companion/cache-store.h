@@ -50,7 +50,12 @@ public:
     void closePartial(int fd);
     int openForProbe(const QString &key) const;
     bool append(int fd, const QByteArray &chunk);
-    bool complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob = {});
+    bool complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob = {},
+                  const QByteArray &poster = {});
+    bool storePoster(const QString &key, const QByteArray &bytes);
+    QString posterFile(const QString &key) const;
+    QStringList missingPosters() const;
+    int openCommittedForProbe(const QString &key) const;
     bool discardPartial(const QString &key);
     bool reconcile(const QSet<QString> &manifestPaths, const QSet<QString> &representationKeys);
     QJsonObject prune(bool dryRun, const QSet<QString> &protectedKeys = {}, quint64 needed = 0, EvictionBlock *block = nullptr);
@@ -92,6 +97,9 @@ private:
         WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool renameFile(const QString &from, const QString &to);
     bool removeFile(const QString &relative);
+    void removePoster(const QString &key);
+    void reconcilePosters();
+    void reportPosterFailure(const QString &key);
     bool recoverTransaction();
     bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
@@ -104,6 +112,8 @@ private:
     QJsonObject clipDetails(const QJsonObject &entry);
     void observe(const QString &step) const;
     OwnedDirectory directory;
+    std::unique_ptr<OwnedDirectory> thumbnails;
+    QSet<QString> reportedPosterFailures;
     Bootstrap bootstrap;
     Ledger ledger, rebuilding;
     int changes = -1;
@@ -126,5 +136,6 @@ private:
     QHash<QString, QJsonObject> detailsSources;
     QHash<QString, DetailsCatalogue> detailsCatalogues;
     bool detailsDirty = true;
+    bool detailsSourcesConfigured = false;
 };
 }
