@@ -29,6 +29,8 @@ public:
     // Playback eligibility protects the last usable fallback. It does not
     // alter owned inventory or the all-configured reconciliation catalogue.
     void setPlaybackSources(const QSet<QString> &sources) { playbackSources = sources; }
+    void setDetailsConfig(const QString &language, const QJsonArray &sources);
+    bool publishDetails();
     CacheUsage usage() const;
     bool reserve(quint64 remaining);
     void releaseReservation() { remaining = 0; }
@@ -94,6 +96,12 @@ private:
     bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
         WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
+    struct DetailsCatalogue {
+        QJsonObject strings;
+        QHash<QString, QJsonObject> representations;
+    };
+    const DetailsCatalogue &detailsCatalogue(const QString &sourceId);
+    QJsonObject clipDetails(const QJsonObject &entry);
     void observe(const QString &step) const;
     OwnedDirectory directory;
     Bootstrap bootstrap;
@@ -114,5 +122,9 @@ private:
     // Publication/recovery receipts are not evidence that the file still matches.
     QJsonArray completed, verified;
     std::optional<QSet<QString>> playbackSources;
+    QString detailsLanguage = QStringLiteral("en");
+    QHash<QString, QJsonObject> detailsSources;
+    QHash<QString, DetailsCatalogue> detailsCatalogues;
+    bool detailsDirty = true;
 };
 }

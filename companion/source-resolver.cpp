@@ -1,4 +1,5 @@
 #include "source-resolver.h"
+#include "catalogue-strings.h"
 #include "../common/content-snapshot.h"
 #include "../common/config-document.h"
 
@@ -6,11 +7,119 @@
 #include <QJsonDocument>
 #include <QMap>
 #include <QSet>
+#include <QRegularExpression>
 #include <archive.h>
 #include <archive_entry.h>
 #include <algorithm>
+#include <memory>
 
 namespace Aerial {
+namespace {
+struct TarMembers {
+    QByteArray json;
+    QMap<QString, QByteArray> localized;
+};
+
+std::optional<TarMembers> readTarMembers(const QByteArray &bytes)
+{
+    // Select members by exact path, never extract or follow a link.
+    static const QRegularExpression stringPath(
+        R"(\A(?:\./)?TVIdleScreenStrings\.bundle/([a-zA-Z0-9_-]+)\.lproj/Localizable\.nocache\.strings\z)");
+    const auto reader = std::unique_ptr<archive, decltype(&archive_read_free)>(archive_read_new(), archive_read_free);
+    if (!reader) return std::nullopt;
+    archive_read_support_format_tar(reader.get());
+    archive_read_support_filter_none(reader.get());
+    if (archive_read_open_memory(reader.get(), bytes.constData(), bytes.size()) != ARCHIVE_OK) return std::nullopt;
+
+    TarMembers members;
+    archive_entry *entry = nullptr;
+    int count = 0, status;
+    qint64 remaining = SourceResolver::maximumManifest;
+    while ((status = archive_read_next_header(reader.get(), &entry)) == ARCHIVE_OK) {
+        if (++count > 10000) return std::nullopt;
+        const auto name = QByteArray(archive_entry_pathname(entry));
+        QByteArray *member;
+        qint64 limit;
+        if (name == "entries.json" || name == "./entries.json") {
+            member = &members.json;
+            limit = SourceResolver::maximumManifest;
+        } else {
+            const auto match = stringPath.match(QString::fromLatin1(name));
+            if (!match.hasMatch()) continue;
+            member = &members.localized[match.captured(1)];
+            limit = CatalogueStrings::maximumBytes;
+        }
+        const auto declaredSize = archive_entry_size(entry);
+        if (!member->isEmpty() || archive_entry_filetype(entry) != AE_IFREG || archive_entry_symlink(entry)
+            || archive_entry_hardlink(entry) || declaredSize <= 0 || declaredSize > limit
+            || declaredSize > remaining) return std::nullopt;
+        remaining -= declaredSize;
+        char buffer[65536];
+        la_ssize_t size;
+        while ((size = archive_read_data(reader.get(), buffer, sizeof(buffer))) > 0) {
+            if (member->size() + size > declaredSize) return std::nullopt;
+            member->append(buffer, size);
+        }
+        if (size < 0 || member->size() != declaredSize) return std::nullopt;
+    }
+    if (status != ARCHIVE_EOF || members.json.isEmpty()) return std::nullopt;
+    return members;
+}
+
+QJsonObject categoryNames(const QJsonArray &categories)
+{
+    QJsonObject names;
+    for (const auto &item : categories) {
+        const auto category = item.toObject();
+        const auto id = category.value("id").toString();
+        if (id.isEmpty() || id.size() > 1024) continue;
+        QJsonObject name;
+        for (const auto key : {"localizedNameKey", "accessibilityLabel", "title"})
+            if (category.value(key).isString()) name[key] = category.value(key).toString().left(4096);
+        if (!name.contains("title") && category.value("name").isString())
+            name["title"] = category.value("name").toString().left(4096);
+        names[id] = name;
+        const auto children = category.value("subcategories").toArray();
+        for (const auto &child : children) {
+            const auto sub = child.toObject();
+            const auto subId = sub.value("id").toString();
+            if (subId.isEmpty() || subId.size() > 1024) continue;
+            names[subId] = QJsonObject{{"localizedNameKey", sub.value("localizedNameKey").toString().left(4096)}};
+        }
+    }
+    return names;
+}
+
+QSet<QString> referencedStrings(const QList<Representation> &representations)
+{
+    QSet<QString> keys;
+    for (const auto &rep : representations) {
+        const auto &metadata = rep.metadata;
+        keys.insert(metadata.value("localizedNameKey").toString());
+        const auto poi = metadata.value("pointsOfInterest").toObject();
+        for (const auto &value : poi) keys.insert(value.toString());
+        const auto names = metadata.value("categoryNames").toObject();
+        for (const auto &value : names) keys.insert(value.toObject().value("localizedNameKey").toString());
+    }
+    keys.remove(QString());
+    return keys;
+}
+
+QJsonObject selectLocalizedStrings(const QMap<QString, QByteArray> &members, const QSet<QString> &keys)
+{
+    QJsonObject result;
+    for (auto it = members.cbegin(); it != members.cend(); ++it) {
+        const auto parsed = CatalogueStrings::parse(it.value());
+        if (!parsed) continue; // optional catalogue text; media still uses its normal fallbacks
+        QJsonObject selected;
+        for (auto text = parsed->cbegin(); text != parsed->cend(); ++text)
+            if (keys.contains(text.key())) selected[text.key()] = text.value();
+        result[it.key()] = selected;
+    }
+    return result;
+}
+}
+
 bool SourceResolver::remoteUrl(const QUrl &url)
 {
     return remoteContentUrl(url);
@@ -38,44 +147,28 @@ QUrl SourceResolver::resolveRemote(const QUrl &base, const QUrl &reference)
     return url;
 }
 
+QString SourceResolver::recordPath(const QString &sourceId)
+{
+    return "manifests/" + contentDigest(sourceId.toUtf8()) + ".json";
+}
+
+QString SourceResolver::recordSignature(const QJsonObject &source)
+{
+    return contentDigest(QJsonDocument(QJsonArray{source.value("type"), source.value("source")}).toJson(QJsonDocument::Compact));
+}
+
 ResolvedManifest SourceResolver::parse(const QJsonObject &source, const QUrl &base, const QByteArray &bytes)
 {
     ResolvedManifest result;
     if (!remoteUrl(base) || bytes.size() > maximumManifest) { result.error = "InvalidManifest"; return result; }
-    QByteArray json = bytes;
     QJsonParseError error;
-    auto document = QJsonDocument::fromJson(json, &error);
+    auto document = QJsonDocument::fromJson(bytes, &error);
+    QMap<QString, QByteArray> localized;
     if (error.error != QJsonParseError::NoError) {
-        // libarchive is used as a member reader, never an extractor. Even a
-        // matching name must be a regular file, with no link target.
-        archive *reader = archive_read_new();
-        archive_read_support_format_tar(reader);
-        archive_read_support_filter_none(reader);
-        bool found = false, valid = true;
-        if (archive_read_open_memory(reader, bytes.constData(), bytes.size()) != ARCHIVE_OK) valid = false;
-        archive_entry *entry = nullptr;
-        int count = 0, status = ARCHIVE_EOF;
-        while (valid && (status = archive_read_next_header(reader, &entry)) == ARCHIVE_OK) {
-            if (++count > 10000) { valid = false; break; }
-            const auto name = QByteArray(archive_entry_pathname(entry));
-            if (name != "entries.json" && name != "./entries.json") continue;
-            if (found || archive_entry_filetype(entry) != AE_IFREG || archive_entry_symlink(entry)
-                || archive_entry_hardlink(entry) || archive_entry_size(entry) <= 0
-                || archive_entry_size(entry) > maximumManifest) { valid = false; break; }
-            json.clear();
-            char buffer[65536];
-            la_ssize_t size;
-            while ((size = archive_read_data(reader, buffer, sizeof(buffer))) > 0) {
-                if (json.size() + size > maximumManifest) { valid = false; break; }
-                json.append(buffer, size);
-            }
-            if (size < 0 || json.size() != archive_entry_size(entry)) valid = false;
-            found = true;
-        }
-        if (status != ARCHIVE_EOF) valid = false;
-        archive_read_free(reader);
-        if (!valid || !found) { result.error = "InvalidManifest"; return result; }
-        document = QJsonDocument::fromJson(json, &error);
+        auto members = readTarMembers(bytes);
+        if (!members) { result.error = "InvalidManifest"; return result; }
+        document = QJsonDocument::fromJson(members->json, &error);
+        localized = std::move(members->localized);
     }
     if (error.error != QJsonParseError::NoError || !document.isObject()) { result.error = "InvalidManifest"; return result; }
     const auto object = document.object();
@@ -89,15 +182,28 @@ ResolvedManifest SourceResolver::parse(const QJsonObject &source, const QUrl &ba
     if (!object.value("assets").isArray() || object.value("assets").toArray().size() > 10000) { result.error = "InvalidManifest"; return result; }
     const QList<QPair<QString, int>> variants{{"url-1080-H264", 1080}, {"url-1080-SDR", 1080},
         {"url-1080-HDR", 1080}, {"url-4K-SDR", 2160}, {"url-4K-HDR", 2160}};
+    const auto names = categoryNames(object.value("categories").toArray());
     QSet<QString> identities;
     for (const auto &item : object.value("assets").toArray()) {
         const auto asset = item.toObject();
         const auto id = asset.value("id").toString();
         if (id.isEmpty() || id.size() > 1024 || id.contains(QChar(0))) continue;
         QJsonObject metadata;
-        for (const auto &key : {"accessibilityLabel", "title", "scene", "timeOfDay"}) {
+        for (const auto &key : {"localizedNameKey", "accessibilityLabel", "title", "scene", "timeOfDay"}) {
             if (asset.value(key).isString()) metadata[key] = asset.value(key).toString().left(4096);
         }
+        QJsonObject assetNames;
+        for (const auto key : {"categories", "subcategories"}) {
+            QJsonArray ids;
+            for (const auto &value : asset.value(key).toArray()) {
+                const auto category = value.toString();
+                if (category.isEmpty() || category.size() > 1024) continue;
+                ids.append(category);
+                if (names.contains(category)) assetNames[category] = names.value(category);
+            }
+            if (!ids.isEmpty()) metadata[key] = ids;
+        }
+        if (!assetNames.isEmpty()) metadata["categoryNames"] = assetNames;
         if (asset.value("pointsOfInterest").isObject()) {
             const auto poi = asset.value("pointsOfInterest").toObject();
             if (QJsonDocument(poi).toJson(QJsonDocument::Compact).size() <= 256 * 1024) metadata["pointsOfInterest"] = poi;
@@ -128,6 +234,7 @@ ResolvedManifest SourceResolver::parse(const QJsonObject &source, const QUrl &ba
         }
     }
     if (result.representations.isEmpty()) result.error = "NoEligibleAssets";
+    else if (!localized.isEmpty()) result.strings = selectLocalizedStrings(localized, referencedStrings(result.representations));
     return result;
 }
 

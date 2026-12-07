@@ -530,6 +530,53 @@ private slots:
         QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), "mine");
     }
 
+    void localizedGenerationDetails()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        const QJsonObject source{{"id", "fixture"}, {"type", "apple"}, {"source", "http://localhost/a.tar"}, {"name", "Fixture"}};
+        const QJsonArray sources{source};
+        const auto rep = representation("one.mp4");
+        cache.setDetailsConfig("en", sources);
+        QVERIFY(publish(cache, rep, 1));
+        ContentSnapshot before(cache.path());
+        QVERIFY(before.valid());
+        QCOMPARE(before.entries().first().toObject().value("details").toObject().value("name").toString(), "Mountains");
+
+        const QJsonObject metadata{{"localizedNameKey", "title"}, {"pointsOfInterest", QJsonObject{{"5", "point"}}}};
+        const QJsonObject strings{{"de", QJsonObject{{"title", "Berge"}, {"point", "Gipfel"}}},
+                                  {"en", QJsonObject{{"title", "Ridge"}, {"point", "Summit"}}}};
+        const QJsonObject record{{"signature", SourceResolver::recordSignature(source)}, {"strings", strings},
+            {"representations", QJsonArray{QJsonObject{{"key", rep.key}, {"sourceId", rep.sourceId}, {"metadata", metadata}}}}};
+        QVERIFY(cache.writeMetadata(SourceResolver::recordPath(rep.sourceId), record));
+        QVERIFY(cache.publishDetails());
+        ContentSnapshot english(cache.path());
+        QVERIFY(english.valid());
+        QVERIFY(english.generation() != before.generation());
+        QCOMPARE(english.entries().first().toObject().value("details").toObject().value("name").toString(), "Ridge");
+
+        cache.setDetailsConfig("de", sources);
+        QVERIFY(cache.publishDetails());
+        ContentSnapshot german(cache.path());
+        QVERIFY(german.valid());
+        QVERIFY(german.generation() != english.generation());
+        const auto marker = german.entries().first().toObject().value("details").toObject();
+        QCOMPARE(marker.value("name").toString(), "Berge");
+        QCOMPARE(marker.value("sourceName").toString(), "Fixture");
+        const QJsonArray germanCaption{QJsonObject{{"at", 5}, {"text", "Gipfel"}}};
+        QCOMPARE(marker.value("captions").toArray(), germanCaption);
+        QCOMPARE(english.entries().first().toObject().value("details").toObject().value("name").toString(), "Ridge");
+        QVERIFY(cache.publishDetails());
+        ContentSnapshot unchanged(cache.path());
+        QCOMPARE(unchanged.generation(), german.generation());
+
+        LocalContent local;
+        local.freeze(cache.path(), root.path() + "/state", sources.toVariantList());
+        const auto details = local.lookup(german.entries().first().toObject().value("path").toString()).value("details").toMap();
+        QCOMPARE(details.value("name").toString(), "Berge");
+        QCOMPARE(details.value("captions").toList().first().toMap().value("text").toString(), "Gipfel");
+    }
+
     void snapshotPinningAndRestart()
     {
         QTemporaryDir root; QVERIFY(root.isValid());

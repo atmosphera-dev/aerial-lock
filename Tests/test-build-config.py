@@ -121,12 +121,12 @@ def paths(fixture, runtime):
         "aerial-idle-main.o", "aerial-idle-proto.o", "connection-guard.o", "surface-input.o",
         "auth-context.o", "auth-client.o", "aerial-lock-auth.o", "power-actions.o",
         "local-config.o", "config-document.o", "config-repository.o",
-        "local-content.o", "companion-hint.o", "owned-directory.o", "content-snapshot.o",
+        "local-content.o", "companion-hint.o", "owned-directory.o", "content-snapshot.o", "clip-details.o",
         "still-image.o", "still-image-resolver.o", "moc-still-image-resolver.o",
         "aerial-main.o", "aerial-service.o", "companion_adaptor.o", "policy-monitor.o",
         "job-object.o", "job_adaptor.o", "aerialctl.o",
         "media-probe.o",
-        "source-resolver.o", "cache-store.o", "http-operation.o", "manifest-store.o", "local-probe.o",
+        "source-resolver.o", "catalogue-strings.o", "cache-store.o", "http-operation.o", "manifest-store.o", "local-probe.o",
         "transfer.o", "planner-state.o", "acquisition-planner.o", "transfer-queue.o",
         "emergency-main.o", "emergency-wayland.o", "emergency-render.o", "emergency-input.o", "emergency-proto.o"
     }, objects

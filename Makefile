@@ -36,10 +36,11 @@ IDLE_NOTIFY_XML := $(WAYLAND_PROTOCOLS)/staging/ext-idle-notify/ext-idle-notify-
 # hardening flags).
 OBJDIR ?= build
 UNLOCK_OBJS := $(OBJDIR)/aerial-unlock-proto.o $(OBJDIR)/aerial-unlock-main.o
-SUPERVISOR_OBJS := $(OBJDIR)/aerial-supervisor-proto.o $(OBJDIR)/aerial-supervisor-main.o $(OBJDIR)/config-document.o $(OBJDIR)/owned-directory.o $(OBJDIR)/content-snapshot.o
+SNAPSHOT_OBJS := $(OBJDIR)/owned-directory.o $(OBJDIR)/content-snapshot.o $(OBJDIR)/clip-details.o
+SUPERVISOR_OBJS := $(OBJDIR)/aerial-supervisor-proto.o $(OBJDIR)/aerial-supervisor-main.o $(OBJDIR)/config-document.o $(SNAPSHOT_OBJS)
 GUARD_OBJS := $(OBJDIR)/connection-guard.o
 CONFIG_OBJS := $(OBJDIR)/config-document.o
-CONTENT_OBJS := $(OBJDIR)/owned-directory.o $(OBJDIR)/content-snapshot.o $(OBJDIR)/source-resolver.o $(OBJDIR)/cache-store.o
+CONTENT_OBJS := $(SNAPSHOT_OBJS) $(OBJDIR)/source-resolver.o $(OBJDIR)/catalogue-strings.o $(OBJDIR)/cache-store.o
 PROBE_OBJS := $(OBJDIR)/media-probe.o
 IDLE_OBJS := $(OBJDIR)/aerial-idle-main.o $(OBJDIR)/aerial-idle-proto.o $(CONFIG_OBJS)
 COMPANION_CONTENT_OBJS := $(CONTENT_OBJS) $(OBJDIR)/http-operation.o $(OBJDIR)/manifest-store.o $(OBJDIR)/local-probe.o $(OBJDIR)/transfer.o $(OBJDIR)/planner-state.o $(OBJDIR)/acquisition-planner.o $(OBJDIR)/transfer-queue.o
@@ -63,7 +64,7 @@ CLI_OBJS := $(OBJDIR)/aerialctl.o
 AUTH_OBJS := $(OBJDIR)/aerial-lock-auth.o
 EMERGENCY_OBJS := $(OBJDIR)/emergency-main.o $(OBJDIR)/emergency-wayland.o $(OBJDIR)/emergency-render.o $(OBJDIR)/emergency-input.o $(OBJDIR)/emergency-proto.o $(OBJDIR)/auth-client.o
 STILL_IMAGE_SOURCES := common/still-image.cpp common/still-image.h common/still-image-resolver.cpp common/still-image-resolver.h
-INPUT_OBJS := $(OBJDIR)/surface-input.o $(OBJDIR)/auth-context.o $(OBJDIR)/auth-client.o $(OBJDIR)/power-actions.o $(OBJDIR)/local-config.o $(OBJDIR)/local-content.o $(OBJDIR)/companion-hint.o $(OBJDIR)/owned-directory.o $(OBJDIR)/content-snapshot.o $(OBJDIR)/still-image.o $(OBJDIR)/still-image-resolver.o $(OBJDIR)/moc-still-image-resolver.o $(CONFIG_OBJS)
+INPUT_OBJS := $(OBJDIR)/surface-input.o $(OBJDIR)/auth-context.o $(OBJDIR)/auth-client.o $(OBJDIR)/power-actions.o $(OBJDIR)/local-config.o $(OBJDIR)/local-content.o $(OBJDIR)/companion-hint.o $(SNAPSHOT_OBJS) $(OBJDIR)/still-image.o $(OBJDIR)/still-image-resolver.o $(OBJDIR)/moc-still-image-resolver.o $(CONFIG_OBJS)
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
 
@@ -385,16 +386,22 @@ $(filter-out $(CONTENT_OBJS),$(COMPANION_CONTENT_OBJS)):
 $(OBJDIR)/owned-directory.o: common/owned-directory.cpp common/owned-directory.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
-$(OBJDIR)/content-snapshot.o: common/content-snapshot.cpp common/content-snapshot.h common/owned-directory.h
+$(OBJDIR)/content-snapshot.o: common/content-snapshot.cpp common/content-snapshot.h common/owned-directory.h common/clip-details.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
-$(OBJDIR)/source-resolver.o: companion/source-resolver.cpp companion/source-resolver.h common/content-snapshot.h
+$(OBJDIR)/clip-details.o: common/clip-details.cpp common/clip-details.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/catalogue-strings.o: companion/catalogue-strings.cpp companion/catalogue-strings.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/source-resolver.o: companion/source-resolver.cpp companion/source-resolver.h companion/catalogue-strings.h common/content-snapshot.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core libarchive) -o $@
 
 $(OBJDIR)/cache-store.moc: companion/cache-store.h | $(OBJDIR)
 	/usr/lib/qt6/moc $< -o $@
 
-$(OBJDIR)/cache-store.o: companion/cache-store.cpp companion/cache-store.h companion/source-resolver.h common/owned-directory.h common/content-snapshot.h $(OBJDIR)/cache-store.moc
+$(OBJDIR)/cache-store.o: companion/cache-store.cpp companion/cache-store.h companion/source-resolver.h common/owned-directory.h common/content-snapshot.h common/clip-details.h $(OBJDIR)/cache-store.moc
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
 $(OBJDIR)/media-probe.o: companion/media-probe.cpp
@@ -457,6 +464,7 @@ install: all
 	install -m 644 Services/BuildFlags.qml "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/Compositor.qml "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/SourceCache.qml "$(DESTDIR)$(DATADIR)/Services/"
+	install -m 644 Services/ClipCaptions.js "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/ThemeSelection.js "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/EpisodePlaylist.js "$(DESTDIR)$(DATADIR)/Services/"
 	install -m 644 Services/LockContext.qml "$(DESTDIR)$(DATADIR)/Services/"

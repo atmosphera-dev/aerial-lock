@@ -396,6 +396,7 @@ void TransferQueue::evaluate()
     }
     const auto limits = settings.value("cache").toObject();
     cache.configure(limits.value("maxBytes").toInteger(), limits.value("minFreeBytes").toInteger());
+    cache.setDetailsConfig(settings.value("language").toString(), settings.value("sources").toArray());
     if (active.isEmpty() && !observation && cache.maintainWhenIdle()) return;
     const auto usage = cache.usage();
     if (!usage.safe) { publishState("error", "StorageError"); schedule(); return; }
@@ -525,6 +526,7 @@ void TransferQueue::pump()
         return;
     }
     if (cache.maintainWhenIdle()) return;
+    cache.publishDetails();
     invalidated = false;
     if (pending.isEmpty()) {
         if (observationCheckPending) return;

@@ -3,6 +3,7 @@ import Quickshell
 import AerialLock.Native
 import Quickshell.Wayland
 import "../../Services"
+import "../../Services/ClipCaptions.js" as ClipCaptions
 
 Scope {
     id: root
@@ -472,25 +473,8 @@ Scope {
     }
 
     function updatePoi(position) {
-        var map = lockContext.poi.map
-        var text = ""
-        var at = -1
-        var nums = []
-        for (const k in map)
-            nums.push(Number(k))
-        nums.sort(function (a, b) { return a - b })
-        for (let j = 0; j < nums.length; j++) {
-            if (position >= nums[j])
-                at = nums[j]
-            else
-                break
-        }
-        if (at >= 0)
-            text = map[String(at)] || ""
-        if (lockContext.poi.text !== text || lockContext.poi.at !== at) {
-            lockContext.poi.text = text
-            lockContext.poi.at = at
-            logger.d("LockContext", "poi: text=\"" + text + "\" at=" + at
+        if (ClipCaptions.updatePoi(lockContext.poi, position)) {
+            logger.d("LockContext", "poi: text=\"" + lockContext.poi.text + "\" at=" + lockContext.poi.at
                      + " position=" + position.toFixed(1))
         }
     }

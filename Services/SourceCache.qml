@@ -1,5 +1,6 @@
 import QtQml
 import QtQuick
+import "ClipCaptions.js" as ClipCaptions
 import Quickshell
 import Quickshell.Io
 import Qt.labs.folderlistmodel
@@ -405,16 +406,19 @@ Scope {
         }
     }
 
-    // d38: resolve a playing path to its source + manifest metadata.
-    // Returns null when the path belongs to no configured source. Manifest
-    // fields are "" when the source has no entries.json for it. Apple POI
-    // stays unresolved (d38 §3); community prose POI works.
+    // Resolve a playing path from the frozen generation or the legacy/local
+    // source inventory. No network or service call on the playback path.
     function lookup(path) {
         if (!path || path.length === 0)
             return null
         var managedInfo = managed.lookup(path)
-        if (managedInfo.assetKey)
+        if (managedInfo.assetKey) {
+            const details = managedInfo.details
+            managedInfo.name = details.name
+            managedInfo.sourceName = details.sourceName
+            managedInfo.poi = ClipCaptions.captionMap(details.captions)
             return managedInfo
+        }
         var base = path.split("/").pop()
         var id = base.replace(/\.[^.]+$/, "")
         for (let i = 0; i < sources.length; i++) {
@@ -422,23 +426,23 @@ Scope {
             if (src.type === "file") {
                 if (expandHome(src.source) !== path)
                     continue
-                return { id: id, sourceName: src.name }
+                return { id: id, name: base, sourceName: src.name }
             } else if (src.type === "folder") {
                 const dir = expandHome(src.source)
                 if (path !== dir && !path.startsWith(dir + "/"))
                     continue
-                return { id: id, sourceName: src.name }
+                return { id: id, name: base, sourceName: src.name }
             } else {
                 const prefix = cacheBase + "/" + src.safeName + "/videos/"
                 if (!path.startsWith(prefix))
                     continue
                 const entries = _manifests[src.safeName]
-                const info = { id: id, sourceName: src.name }
+                const info = { id: id, name: base, sourceName: src.name }
                 const assets = entries ? entries.assets : null
                 if (assets) {
                     for (let a = 0; a < assets.length; a++) {
                         if (assets[a].id === id) {
-                            info.name = assets[a].accessibilityLabel || ""
+                            info.name = assets[a].accessibilityLabel || assets[a].title || base
                             info.secondaryName = assets[a].title || ""
                             info.scene = assets[a].scene || ""
                             info.timeOfDay = assets[a].timeOfDay || ""

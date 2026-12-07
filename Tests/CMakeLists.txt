@@ -232,12 +232,24 @@ add_test(NAME blocked-latch
             "$<TARGET_FILE:connection-loss-probe>")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
+set(snapshot_sources "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp"
+    "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp" "${AERIAL_LOCK_SOURCE}/common/clip-details.cpp")
+set(resolver_sources "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp"
+    "${AERIAL_LOCK_SOURCE}/companion/catalogue-strings.cpp")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/companion-catalogue-probe.moc"
+    COMMAND Qt6::moc "${CMAKE_CURRENT_SOURCE_DIR}/companion-catalogue-probe.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/companion-catalogue-probe.moc"
+    DEPENDS companion-catalogue-probe.cpp)
+add_executable(companion-catalogue-probe companion-catalogue-probe.cpp
+    ${resolver_sources} ${snapshot_sources} "${AERIAL_LOCK_SOURCE}/common/config-document.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/companion-catalogue-probe.moc")
+target_include_directories(companion-catalogue-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(companion-catalogue-probe PRIVATE Qt6::Core Qt6::Test PkgConfig::ARCHIVE)
+add_test(NAME companion-catalogue COMMAND companion-catalogue-probe)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/companion-content-probe.moc"
     COMMAND Qt6::moc "${CMAKE_CURRENT_SOURCE_DIR}/companion-content-probe.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/companion-content-probe.moc"
     DEPENDS companion-content-probe.cpp)
 add_executable(companion-content-probe companion-content-probe.cpp
-    "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
-    "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp" "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp"
+    ${snapshot_sources} ${resolver_sources} "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/planner-state.cpp" "${AERIAL_LOCK_SOURCE}/companion/acquisition-planner.cpp"
     "${AERIAL_LOCK_SOURCE}/native/local-content.cpp" "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
     "${CMAKE_CURRENT_BINARY_DIR}/companion-content-probe.moc")
@@ -248,12 +260,12 @@ add_test(NAME companion-provider COMMAND companion-content-probe resolver select
 add_test(NAME companion-prune-report COMMAND companion-content-probe pruneReportsRemovedMediaWhenReceiptCleanupFails)
 add_test(NAME companion-cache COMMAND companion-content-probe incrementalAccounting queuedLedgerReconciliation transientInotifySetupFailureRecovers absentPublishedObjectCanBeAcquiredAgain evictionReportsDiskPressureWithoutAReader detachedAncestorBlocksMetadata invalidEventFilenameBlocksMetadata directoryDurability uncertainCacheCommit cacheAccountingAndOwnership loweredCapReclamation corruptPointerRecovery crashTransactions reconciliationOwnership recoveryReaderProtection persistedIdentitySurvivesMountDeviceChange metadataReadWriteLimit)
 add_test(NAME companion-snapshot COMMAND companion-content-probe snapshotPinningAndRestart nonblockingAndCorruption nativeEpisodeGeneration localFallbackInventory)
+add_test(NAME companion-clip-details COMMAND companion-content-probe localizedGenerationDetails)
 add_test(NAME companion-planner COMMAND companion-content-probe plannerStorageRecovery plannerDurability plannerReceiptRetention plannerSelectionAndCadence plannerReadWriteLimit)
 # Explicit VM acceptance only: needs a dedicated small loop-mounted filesystem.
 # It must not fill the caller's normal workspace or the CI container filesystem.
 add_executable(companion-disk-probe companion-disk-probe.cpp
-    "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
-    "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp" "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp")
+    ${snapshot_sources} ${resolver_sources} "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp")
 target_include_directories(companion-disk-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(companion-disk-probe PRIVATE Qt6::Core PkgConfig::ARCHIVE)
 target_link_options(companion-disk-probe PRIVATE "-Wl,--wrap=write")
@@ -295,8 +307,7 @@ add_executable(companion-transfer-probe companion-transfer-probe.cpp
     "${AERIAL_LOCK_SOURCE}/companion/job-object.cpp" "${CMAKE_CURRENT_BINARY_DIR}/job-object.moc"
     "${CMAKE_CURRENT_BINARY_DIR}/companion_adaptor.cpp" "${CMAKE_CURRENT_BINARY_DIR}/moc_companion_adaptor.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/job_adaptor.cpp" "${CMAKE_CURRENT_BINARY_DIR}/moc_job_adaptor.cpp"
-    "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
-    "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp" "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp"
+    ${snapshot_sources} ${resolver_sources} "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/http-operation.cpp" "${AERIAL_LOCK_SOURCE}/companion/local-probe.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/transfer.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/manifest-store.cpp" "${CMAKE_CURRENT_BINARY_DIR}/manifest-store.moc"
@@ -329,8 +340,7 @@ add_custom_target(companion-http-moc DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/http-o
 add_dependencies(companion-transfer-probe companion-http-moc)
 add_executable(companion-http-probe companion-http-probe.cpp
     "${AERIAL_LOCK_SOURCE}/companion/http-operation.cpp"
-    "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
-    "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp")
+    ${resolver_sources} ${snapshot_sources})
 add_dependencies(companion-http-probe companion-http-moc)
 target_include_directories(companion-http-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(companion-http-probe PRIVATE Qt6::Core Qt6::Network PkgConfig::ARCHIVE)
@@ -341,8 +351,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/december-tls-probe.moc"
     DEPENDS december-tls-probe.cpp)
 add_executable(december-tls-probe december-tls-probe.cpp "${CMAKE_CURRENT_BINARY_DIR}/december-tls-probe.moc"
     "${AERIAL_LOCK_SOURCE}/companion/http-operation.cpp"
-    "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp"
-    "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp")
+    ${resolver_sources} ${snapshot_sources})
 add_dependencies(december-tls-probe companion-http-moc)
 target_include_directories(december-tls-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(december-tls-probe PRIVATE Qt6::Core Qt6::Network Qt6::Test PkgConfig::ARCHIVE)
@@ -366,7 +375,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/aerial-lock-supervisor.mo
     COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/supervisor/aerial-lock-supervisor.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/aerial-lock-supervisor.moc"
     DEPENDS "${AERIAL_LOCK_SOURCE}/supervisor/aerial-lock-supervisor.cpp")
 set(SUPERVISOR_LOCAL_SOURCES "${AERIAL_LOCK_SOURCE}/common/config-document.cpp"
-    "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp" "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp")
+    ${snapshot_sources})
 add_executable(supervisor-test "${AERIAL_LOCK_SOURCE}/supervisor/aerial-lock-supervisor.cpp" "${CMAKE_CURRENT_BINARY_DIR}/aerial-lock-supervisor.moc" ${SUPERVISOR_LOCAL_SOURCES})
 target_include_directories(supervisor-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(supervisor-test PRIVATE AERIAL_LOCK_DEFAULT_EMERGENCY="${CMAKE_CURRENT_SOURCE_DIR}/supervisor-emergency-stub.py")

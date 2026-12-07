@@ -1,4 +1,5 @@
 #include "content-snapshot.h"
+#include "clip-details.h"
 #include "config-document.h"
 #include "owned-directory.h"
 
@@ -88,6 +89,17 @@ QJsonArray ContentSnapshot::forSources(const QJsonArray &sources) const
             auto entry = item.toObject();
             if (entry.value("sourceId") != source.value("id")) continue;
             entry["sourceName"] = source.value("name");
+            auto details = entry.value("details").toObject();
+            if (details.isEmpty()) {
+                // Pre-Viewfinder generations may still be pinned by a reader
+                // or used with a service that has not been restarted yet.
+                const auto metadata = entry.value("metadata").toObject();
+                details["name"] = resolveName(metadata, {}, {}, entry.value("path").toString().section('/', -1));
+                details["captions"] = resolveCaptions(metadata, {}, {}, source.value("type") == "community");
+                details["category"] = resolveCategory(metadata, {}, {});
+            }
+            details["sourceName"] = source.value("name");
+            entry["details"] = details;
             result.append(entry);
         }
     }

@@ -8,11 +8,6 @@
 
 namespace Aerial {
 namespace {
-QString signature(const QJsonObject &source)
-{
-    return contentDigest(QJsonDocument(QJsonArray{source.value("type"), source.value("source")}).toJson(QJsonDocument::Compact));
-}
-
 QJsonObject serialize(const Representation &rep)
 {
     return {{"sourceId", rep.sourceId}, {"assetId", rep.assetId}, {"key", rep.key}, {"variant", rep.variant},
@@ -28,13 +23,13 @@ ManifestStore::~ManifestStore() { if (operation) { disconnect(operation, nullptr
 
 QString ManifestStore::path(const QJsonObject &source) const
 {
-    return "manifests/" + contentDigest(source.value("id").toString().toUtf8()) + ".json";
+    return SourceResolver::recordPath(source.value("id").toString());
 }
 
 QList<Representation> ManifestStore::cached(const QJsonObject &source) const
 {
     const auto saved = cache.metadata(path(source));
-    if (saved.value("signature") != signature(source)) return {};
+    if (saved.value("signature") != SourceResolver::recordSignature(source)) return {};
     QList<Representation> result;
     for (const auto &value : saved.value("representations").toArray()) {
         const auto object = value.toObject();
@@ -56,7 +51,7 @@ void ManifestStore::refresh(const QJsonObject &value)
     if (operation) return;
     source = value; links = 0; retried304 = false; failure.clear(); items.clear(); fit = WriteFit::Fits; needed = 0;
     prior = cache.metadata(path(source));
-    if (prior.value("signature") != signature(source)) prior = {};
+    if (prior.value("signature") != SourceResolver::recordSignature(source)) prior = {};
     fetch(SourceResolver::manifestUrl(source));
 }
 
@@ -64,7 +59,9 @@ void ManifestStore::fetch(const QUrl &url, bool unconditional)
 {
     body.clear();
     HttpRequest query; query.url = url;
-    if (!unconditional) {
+    // A v1 record written before this field was introduced cannot reconstruct
+    // the strings from a 304. Upgrade it on the next ordinary catalogue refresh.
+    if (!unconditional && prior.value("strings").isObject()) {
         query.validatorUrl = QUrl(prior.value("url").toString());
         const auto etag = prior.value("etag").toString().toLatin1(), modified = prior.value("modified").toString().toLatin1();
         if (!etag.isEmpty()) query.headers["If-None-Match"] = etag;
@@ -101,9 +98,10 @@ void ManifestStore::fetch(const QUrl &url, bool unconditional)
         }
         QJsonArray serialized;
         for (const auto &rep : manifest.representations) serialized.append(serialize(rep));
-        const QJsonObject snapshot{{"version", 1}, {"signature", signature(source)},
+        const QJsonObject snapshot{{"version", 1}, {"signature", SourceResolver::recordSignature(source)},
             {"url", lastResponse.url.toString(QUrl::FullyEncoded)}, {"etag", QString::fromLatin1(lastResponse.headers.value("etag"))},
-            {"modified", QString::fromLatin1(lastResponse.headers.value("last-modified"))}, {"representations", serialized}};
+            {"modified", QString::fromLatin1(lastResponse.headers.value("last-modified"))}, {"representations", serialized},
+            {"strings", manifest.strings}};
         if (snapshot != prior && !cache.writeMetadata(path(source), snapshot, &fit, &needed)) {
             settle("CacheFull"); return;
         }

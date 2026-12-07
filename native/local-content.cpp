@@ -42,12 +42,10 @@ QVariantMap LocalContent::lookup(const QString &path) const
         const auto entry = value.toObject();
         if (entry.value("path") != path) continue;
         const auto metadata = entry.value("metadata").toObject();
-        QVariantMap result{{"id", entry.value("assetId").toString()}, {"assetKey", entry.value("key").toString()},
-            {"sourceName", entry.value("sourceName").toString()}, {"name", metadata.value("accessibilityLabel").toString()},
+        return {{"id", entry.value("assetId").toString()}, {"assetKey", entry.value("key").toString()},
+            {"details", entry.value("details").toObject().toVariantMap()},
             {"secondaryName", metadata.value("title").toString()}, {"scene", metadata.value("scene").toString()},
             {"timeOfDay", metadata.value("timeOfDay").toString()}};
-        result["poi"] = metadata.value("pointsOfInterest").toObject().toVariantMap();
-        return result;
     }
     return {};
 }

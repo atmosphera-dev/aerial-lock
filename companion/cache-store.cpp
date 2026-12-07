@@ -1,4 +1,5 @@
 #include "cache-store.h"
+#include "../common/clip-details.h"
 #include "cache-store.moc"
 #include "../common/content-snapshot.h"
 
@@ -104,6 +105,8 @@ bool CacheStore::recover()
     const auto finish = qScopeGuard([this] { recovering = false; refreshVerifiedEntries(); });
     owned = false;
     completed = {};
+    detailsCatalogues.clear();
+    detailsDirty = true;
     // The durable commit pointer precedes the public pointer. It is the recovery
     // authority, never a directory scan or a filename claiming to be complete.
     struct stat commitStat{};
@@ -547,8 +550,10 @@ WriteFit CacheStore::acquisitionFit(const Representation &rep, const QString &ev
     // headroom. Metadata exists in the transaction, generation and new commit,
     // not just once. Existing resume files remain counted in actual usage.
     const auto maximum = std::numeric_limits<qint64>::max();
-    const auto entry = mediaEntry(rep, {{"initialFrameDecoded", true}, {"budget", QString(4096, 'x')}}, rep.bytes,
+    auto entry = mediaEntry(rep, {{"initialFrameDecoded", true}, {"budget", QString(4096, 'x')}}, rep.bytes,
         {{"inode", maximum}, {"seconds", maximum}, {"nanoseconds", maximum}}, maximum);
+    entry["fileName"] = rep.url.fileName();
+    entry["details"] = clipDetails(entry);
     inventory.append(entry);
     const QJsonObject index{{"version", 1}, {"entries", inventory}};
     const auto bytes = encoded(index);
@@ -568,12 +573,96 @@ bool CacheStore::writeMetadata(const QString &relative, const QJsonObject &objec
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     // Count the old and replacement bytes while atomic replacement is staged.
     if (bytes.size() > SourceResolver::maximumManifest) { if (failure) *failure = WriteFit::StorageError; return false; }
-    return replaceFile(relative, bytes, false, failure, diskNeeded);
+    if (!replaceFile(relative, bytes, false, failure, diskNeeded)) return false;
+    if (relative.startsWith("manifests/")) {
+        detailsCatalogues.clear();
+        detailsDirty = true;
+    }
+    return true;
 }
 
 QJsonObject CacheStore::metadata(const QString &relative) const
 {
     return QJsonDocument::fromJson(directory.read(relative, SourceResolver::maximumManifest)).object();
+}
+
+void CacheStore::setDetailsConfig(const QString &language, const QJsonArray &sources)
+{
+    QHash<QString, QJsonObject> remote;
+    for (const auto &value : sources) {
+        const auto source = value.toObject();
+        if (source.value("type") == "apple" || source.value("type") == "community")
+            remote.insert(source.value("id").toString(), source);
+    }
+    if (detailsLanguage == language && detailsSources == remote) return;
+    if (detailsSources != remote) detailsCatalogues.clear();
+    detailsLanguage = language;
+    detailsSources = std::move(remote);
+    detailsDirty = true;
+}
+
+const CacheStore::DetailsCatalogue &CacheStore::detailsCatalogue(const QString &sourceId)
+{
+    const auto cached = detailsCatalogues.constFind(sourceId);
+    if (cached != detailsCatalogues.cend()) return cached.value();
+    const auto source = detailsSources.value(sourceId);
+    DetailsCatalogue catalogue;
+    if (!source.isEmpty()) {
+        const auto record = metadata(SourceResolver::recordPath(sourceId));
+        if (record.value("signature") == SourceResolver::recordSignature(source)) {
+            catalogue.strings = record.value("strings").toObject();
+            const auto representations = record.value("representations").toArray();
+            for (const auto &value : representations) {
+                const auto rep = value.toObject();
+                if (rep.value("sourceId") == sourceId)
+                    catalogue.representations.insert(rep.value("key").toString(), rep);
+            }
+        }
+    }
+    return detailsCatalogues.insert(sourceId, std::move(catalogue)).value();
+}
+
+QJsonObject CacheStore::clipDetails(const QJsonObject &entry)
+{
+    const auto sourceId = entry.value("sourceId").toString();
+    const auto source = detailsSources.value(sourceId);
+    const auto prior = entry.value("details").toObject();
+    if (source.isEmpty() && !prior.isEmpty()) return prior;
+    const auto &catalogue = detailsCatalogue(sourceId);
+    const auto rep = catalogue.representations.value(entry.value("key").toString());
+    const auto metadata = rep.isEmpty() ? entry.value("metadata").toObject() : rep.value("metadata").toObject();
+    const auto locale = matchLocale(catalogue.strings.keys(), detailsLanguage);
+    auto basename = entry.value("fileName").toString();
+    if (basename.isEmpty()) basename = QUrl(rep.value("url").toString()).fileName();
+    if (basename.isEmpty()) basename = entry.value("path").toString().section('/', -1);
+    const bool prose = source.value("type") == "community" && catalogue.strings.isEmpty();
+    return {{"name", resolveName(metadata, catalogue.strings, locale, basename)},
+            {"captions", resolveCaptions(metadata, catalogue.strings, locale, prose)},
+            {"sourceName", source.value("name").toString()},
+            {"category", resolveCategory(metadata, catalogue.strings, locale)}};
+}
+
+bool CacheStore::publishDetails()
+{
+    if (!detailsDirty) return true;
+    if (!owned || !pending.isEmpty() || !usage().safe) return false;
+    auto next = completed;
+    for (qsizetype i = 0; i < next.size(); ++i) {
+        auto entry = next.at(i).toObject();
+        entry["details"] = clipDetails(entry);
+        next[i] = entry;
+    }
+    if (next != completed) {
+        std::swap(completed, next);
+        if (!persistIndex()) {
+            if (indexCommitted || !owned) owned = false;
+            else std::swap(completed, next);
+            return false;
+        }
+        refreshVerifiedEntries();
+    }
+    detailsDirty = false;
+    return true;
 }
 
 bool CacheStore::contains(const QString &key) const
@@ -784,6 +873,8 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     QJsonObject identity{{"inode", qint64(st.st_ino)},
         {"seconds", qint64(st.st_mtim.tv_sec)}, {"nanoseconds", qint64(st.st_mtim.tv_nsec)}};
     auto entry = mediaEntry(rep, probe, st.st_size, identity, now);
+    entry["fileName"] = rep.url.fileName();
+    entry["details"] = clipDetails(entry);
     if (!publisherJob.isEmpty()) entry["publisherJob"] = publisherJob;
     if (!prepareTransaction("publish", entry)) return false;
     if (!renameFile(part, object)) {

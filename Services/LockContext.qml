@@ -100,7 +100,7 @@ QtObject {
     property QtObject _videoObj: QtObject {
         id: videoObj
         property string id: ""             // asset id (cache filename stem)
-        property string name: ""           // accessibilityLabel, else ""
+        property string name: ""           // resolved title or file name
         property string secondaryName: ""
         property string scene: ""
         property string timeOfDay: ""
@@ -121,9 +121,8 @@ QtObject {
         property string text: ""           // caption at position, or ""
         property real at: -1               // that caption's timestamp
         // {seconds-as-string: caption} for the current video; set by
-        // Lock.qml from SourceCache's manifest lookup. Community packs
-        // carry prose; Apple carries keys into the strings bundle, which
-        // stays unresolved this plan (no C++ plist parser — d38 §3).
+        // Lock.qml from SourceCache's lookup. Values are captions, not keys
+        // into a remote catalogue.
         property var map: ({})
     }
 
