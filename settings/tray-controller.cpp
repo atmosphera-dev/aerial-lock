@@ -120,7 +120,6 @@ TrayItem::TrayItem(QMenu &actions, const QString &watcher, QObject *parent)
       bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, connectionName)), actions(actions), menu(actions)
 {
     registerTrayTypes();
-    connect(&menu, &MenuExporter::menuEvent, this, &TrayItem::discardActivationToken);
     const bool exported = bus.registerObject("/StatusNotifierItem", this, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSignals)
         && bus.registerObject("/MenuBar", &menu, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSignals);
     QTimer::singleShot(0, this, [this, watcher, exported] {
@@ -145,37 +144,20 @@ void TrayItem::update(const QString &status, const TrayIcon &icon, const TrayIco
     if (attentionChanged) emit NewAttentionIcon();
     if (tooltipChanged) emit NewToolTip();
 }
-QString TrayItem::activationSender() const { return calledFromDBus() ? message().service() : QString(); }
-void TrayItem::discardActivationToken() { activationToken.clear(); tokenSender.clear(); }
-QString TrayItem::takeActivationToken()
-{
-    const auto token = tokenSender == activationSender() && !tokenExpiry.hasExpired() ? activationToken : QString();
-    discardActivationToken();
-    return token;
-}
-void TrayItem::ProvideXdgActivationToken(const QString &token)
-{
-    activationToken = token;
-    tokenSender = activationSender();
-    // A token handed over without a subsequent action must not linger.
-    tokenExpiry.setRemainingTime(10000);
-}
 void TrayItem::Activate(int, int)
 {
-    const auto token = takeActivationToken();
-    emit openRequested(token.isEmpty() ? QVariantMap{} : QVariantMap{{"activation-token", token}});
+    emit openRequested();
 }
 void TrayItem::SecondaryActivate(int x, int y) { Activate(x, y); }
 void TrayItem::ContextMenu(int x, int y)
 {
-    discardActivationToken();
     // Wayland needs an input-bearing transient parent for a grabbing popup;
     // a tray-only item has none. Those hosts render /MenuBar instead. Neither
     // that unsupported route nor headless platforms imply primary activation.
     const auto platform = QGuiApplication::platformName();
     if (!platform.startsWith("wayland") && platform != "offscreen" && platform != "minimal") actions.popup(QPoint(x, y));
 }
-void TrayItem::Scroll(int, const QString &) { discardActivationToken(); } // No scrolling action is advertised.
+void TrayItem::Scroll(int, const QString &) {} // No scrolling action is advertised.
 
 TrayController::TrayController(SettingsController &settings, QDBusConnection bus, QObject *parent, std::function<bool()> desktopAvailable)
     : QObject(parent), settings(settings), bus(std::move(bus)), desktopAvailable(std::move(desktopAvailable))
@@ -272,7 +254,7 @@ void TrayController::reconcile()
     if (!desired || !available) item.reset();
     else if (!item) {
         item = std::make_unique<TrayItem>(menu, watcherOwner);
-        connect(item.get(), &TrayItem::openRequested, this, [this](const QVariantMap &platform) { emit openRequested(-1, platform); });
+        connect(item.get(), &TrayItem::openRequested, this, [this] { emit openRequested(-1, {}); });
         connect(item.get(), &TrayItem::registrationFailed, this, [this, failed = QPointer<TrayItem>(item.get())] {
             if (!failed || item.get() != failed) return;
             problem = "Couldn't show the tray icon. Check the desktop tray, then try again."; item.reset(); publish();

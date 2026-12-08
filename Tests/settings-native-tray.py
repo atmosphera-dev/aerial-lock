@@ -169,7 +169,7 @@ def tray(owned, output):
                 host = spawn(["qs", "-p", str(host_file)], "host-" + palette, environment=host_environment()); hosts.append((host, host_file))
                 wait(lambda: info().get("count") == 0, "real Quickshell watcher")
                 lease_host(host, host_file)
-                app = spawn([str(binary), "--tray"], "app-" + palette)
+                app = spawn([str(binary), "--tray"], "app-" + palette, environment=dict(env, WAYLAND_DEBUG="client"))
                 wait(lambda: len(info().get("entries", [])) == 8 and info().get("iconReady"), "real SNI and DBusMenu consumer")
                 assert not app_windows(), "--tray must not create a window"
                 assert info()["count"] == 1 and info()["title"] == "Aerial"
@@ -225,6 +225,35 @@ def tray(owned, output):
                 capture = output / (palette + "-tooltip.png")
                 run(["grim", "-o", position["screen"], str(capture)]); captures.append(str(capture))
                 call("dismiss")
+                # A closed window must open and focus. For a mapped window,
+                # prove the actual activation request and preserve its identity;
+                # the tray host, not Settings, owns the Wayland input serial.
+                witness = spawn([str(owned.check_binary(owned.paths["build"] / "settings-visual-probe")), "--focus-peer"],
+                                "focus-witness-" + palette)
+                witness_window = wait(lambda: next((w for w in windows() if w["pid"] == witness.pid), None), "focus witness")
+                def focus_witness():
+                    run(["niri", "msg", "action", "focus-window", "--id", str(witness_window["id"])], capture_output=True)
+                    wait(lambda: any(w["id"] == witness_window["id"] and w["is_focused"] for w in windows()), "witness has focus")
+                def click_settings():
+                    focus_witness()
+                    input_command("move %d %d %d %d" % (position["iconX"], position["iconY"], logical["width"], logical["height"]), "VIRTUAL_POINTER_MOVED")
+                    input_command("click left", "VIRTUAL_POINTER_CLICKED")
+                assert not app_windows(), "closed Settings has no mapped window"
+                click_settings()
+                shown = wait(lambda: next((w for w in app_windows() if w["is_focused"]), None), "closed Settings opens and gets focus")
+                trace = output / f"app-{palette}.log"
+                offset = trace.stat().st_size
+                click_settings()
+                wait(lambda: any("xdg_activation_v1#" in line and ".activate(" in line for line in trace.read_bytes()[offset:].decode(errors="replace").splitlines()),
+                     "mapped Settings sends activation request to the compositor")
+                after = app_windows()
+                assert [w["id"] for w in after] == [shown["id"]], "tray must not replace the mapped window"
+                publish(output / f"{palette}-focus.json", json.dumps({"newWindowFocused": True,
+                    "mappedWindowId": shown["id"], "mappedWindowActivationRequested": True,
+                    "mappedWindowFocusGranted": after[0]["is_focused"]}, indent=2))
+                close_windows()
+                run(["niri", "msg", "action", "close-window", "--id", str(witness_window["id"])], capture_output=True)
+                assert witness.wait(timeout=10) == 0
                 pointer.stdin.close(); assert pointer.wait(timeout=5) == 0; pointer = None
                 publish(config, "{\n broken\n")
                 wait(lambda: info().get("status") == 2, "native NeedsAttention")

@@ -4,6 +4,7 @@
 #include "interactive-runtime.h"
 #include "tray-controller.h"
 #include "window-controller.h"
+#include "window-presentation.h"
 #include "common/client/client-support.h"
 #include <Appearance.h>
 #include <QApplication>
@@ -224,41 +225,64 @@ private slots:
         window.open({{"activation-token", "test-first-show-token"}});
         QVERIFY(window.hasWindow()); QVERIFY(!qEnvironmentVariableIsSet("XDG_ACTIVATION_TOKEN"));
     }
-    void statusNotifierTokenIsScopedToNextMatchingActivation()
+    void windowPresentationRequestsInOrder()
+    {
+        struct WindowProbe {
+            QStringList calls;
+            Qt::WindowStates state = Qt::WindowMaximized | Qt::WindowMinimized;
+            Qt::WindowStates windowStates() const { return state; }
+            void setWindowStates(Qt::WindowStates next) { state = next; calls << "unminimize"; }
+            void setVisible(bool visible) { calls << (visible ? "show" : "hide"); }
+            void raise() { calls << "raise"; }
+            void requestActivate() { calls << "requestActivate"; }
+        } tray, launcher, offscreen;
+        requestWindowPresentation(tray, true, false);
+        QCOMPARE(tray.state, Qt::WindowStates(Qt::WindowMaximized));
+        QCOMPARE(tray.calls, (QStringList{"unminimize", "show", "raise", "requestActivate"}));
+        requestWindowPresentation(launcher, true, true);
+        QCOMPARE(launcher.calls, (QStringList{"unminimize", "show", "raise"}));
+        requestWindowPresentation(offscreen, false, false);
+        QCOMPARE(offscreen.calls, (QStringList{"unminimize", "show", "requestActivate"}));
+    }
+    void statusNotifierActivatesTheExistingWindowWithoutTokens()
     {
         PeerProcess peer; QVERIFY(peer.ready()); QMenu menu; menu.addAction("Open Aerial");
         TrayItem item(menu, "org.kde.StatusNotifierWatcher"); QSignalSpy opened(&item, &TrayItem::openRequested);
+        Fixture f; QVERIFY(f.start()); WindowController window(*f.controller); window.open();
+        connect(&item, &TrayItem::openRequested, &window, [&] { window.open(); });
+        QQuickWindow *quick = nullptr;
+        for (auto *candidate : QGuiApplication::topLevelWindows()) if ((quick = qobject_cast<QQuickWindow *>(candidate))) break;
+        QVERIFY(quick);
         QTRY_COMPARE(peer.registrations(), 1);
         const auto owner = peer.item();
-        auto sni = [&](const char *method, const QVariantList &args, QDBusConnection sender = QDBusConnection::sessionBus()) {
-            return request(owner, "/StatusNotifierItem", "org.kde.StatusNotifierItem", method, args, nullptr, nullptr, sender).type();
+        auto sni = [&](const char *method, const QVariantList &args) {
+            return request(owner, "/StatusNotifierItem", "org.kde.StatusNotifierItem", method, args);
         };
-        const auto other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "tray-other-sender");
-        const auto disconnect = qScopeGuard([] { QDBusConnection::disconnectFromBus("tray-other-sender"); });
-        QVERIFY(other.isConnected());
+        const auto introspection = request(owner, "/StatusNotifierItem", "org.freedesktop.DBus.Introspectable", "Introspect", {});
+        QCOMPARE(introspection.type(), QDBusMessage::ReplyMessage);
+        const auto xml = introspection.arguments().value(0).toString();
+        QVERIFY(xml.contains("org.kde.StatusNotifierItem"));
+        QVERIFY(xml.contains("name=\"Activate\""));
+        QVERIFY(!xml.contains("ProvideXdgActivationToken"));
         for (const auto *method : {"Activate", "SecondaryActivate"}) {
-            QCOMPARE(sni("ProvideXdgActivationToken", {"fresh"}), QDBusMessage::ReplyMessage);
-            QCOMPARE(sni(method, {0, 0}), QDBusMessage::ReplyMessage);
-            QCOMPARE(opened.takeFirst().first().toMap().value("activation-token").toString(), "fresh");
-            QCOMPARE(sni(method, {0, 0}), QDBusMessage::ReplyMessage);
-            QVERIFY(opened.takeFirst().first().toMap().isEmpty());
+            for (const auto state : {Qt::WindowNoState, Qt::WindowMinimized, Qt::WindowMaximized}) {
+                quick->setWindowStates(state);
+                if (state == Qt::WindowNoState) quick->hide();
+                QCOMPARE(sni(method, {0, 0}).type(), QDBusMessage::ReplyMessage);
+                QCOMPARE(opened.size(), 1);
+                QVERIFY(opened.takeFirst().isEmpty());
+                QVERIFY(quick->isVisible());
+                QCOMPARE(quick->windowStates(), Qt::WindowStates(state) & ~Qt::WindowMinimized);
+                QVERIFY(!qEnvironmentVariableIsSet("XDG_ACTIVATION_TOKEN"));
+            }
         }
-        QCOMPARE(sni("ProvideXdgActivationToken", {"wrong sender"}), QDBusMessage::ReplyMessage);
-        QCOMPARE(sni("Activate", {0, 0}, other), QDBusMessage::ReplyMessage);
-        QVERIFY(opened.takeFirst().first().toMap().isEmpty());
-        QCOMPARE(sni("Activate", {0, 0}), QDBusMessage::ReplyMessage);
-        QVERIFY(opened.takeFirst().first().toMap().isEmpty());
         for (const auto *method : {"ContextMenu", "Scroll"}) {
-            QCOMPARE(sni("ProvideXdgActivationToken", {"not for a subsequent click"}), QDBusMessage::ReplyMessage);
             const QVariantList args = QString(method) == "Scroll" ? QVariantList{1, "vertical"} : QVariantList{0, 0};
-            QCOMPARE(sni(method, args), QDBusMessage::ReplyMessage);
-            QCOMPARE(sni("Activate", {0, 0}), QDBusMessage::ReplyMessage);
-            QVERIFY(opened.takeFirst().first().toMap().isEmpty());
+            QCOMPARE(sni(method, args).type(), QDBusMessage::ReplyMessage);
+            QCOMPARE(opened.size(), 0);
         }
-        QCOMPARE(sni("ProvideXdgActivationToken", {"abandoned menu token"}), QDBusMessage::ReplyMessage);
         QCOMPARE(request(owner, "/MenuBar", "com.canonical.dbusmenu", "Event", {0, "closed", QVariant::fromValue(QDBusVariant(0)), uint(0)}).type(), QDBusMessage::ReplyMessage);
-        QCOMPARE(sni("Activate", {0, 0}), QDBusMessage::ReplyMessage);
-        QVERIFY(opened.takeFirst().first().toMap().isEmpty());
+        QCOMPARE(opened.size(), 0);
     }
     void statusClassification()
     {

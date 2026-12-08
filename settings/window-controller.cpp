@@ -1,4 +1,5 @@
 #include "window-controller.h"
+#include "window-presentation.h"
 #include "settings-controller.h"
 #include "interactive-runtime.h"
 #include "appearance-bridge.h"
@@ -12,15 +13,13 @@ void presentWindow(QWindow &window, const QByteArray &token)
 {
     const auto platform = QGuiApplication::platformName();
     const bool wayland = platform.startsWith("wayland");
-    const bool alreadyShown = window.isVisible();
+    const bool launcherActivatesOnShow = wayland && !token.isEmpty() && !window.isVisible();
     if (wayland && !token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token);
     const auto clearToken = qScopeGuard([] { qunsetenv("XDG_ACTIVATION_TOKEN"); });
-    window.setWindowStates(window.windowStates() & ~Qt::WindowMinimized);
-    window.setVisible(true);
-    if (platform == "xcb") window.raise();
-    // Qt Wayland activates on show. For a mapped window there's no show
-    // event, so make one request. Without a token focus is only best effort.
-    if (!wayland || alreadyShown) window.requestActivate();
+    // Qt consumes a launcher's token on first Wayland show. Tray requests
+    // carry none: raising and activating are best-effort, and a compositor
+    // can leave an already-visible window behind the focused window.
+    requestWindowPresentation(window, platform == "xcb" || wayland, launcherActivatesOnShow);
 }
 }
 WindowController::WindowController(SettingsController &settings, QObject *parent, QUrl source)

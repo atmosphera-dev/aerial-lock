@@ -3,7 +3,6 @@
 #include "settings-controller.h"
 #include "common/format-settings.h"
 #include <QDBusObjectPath>
-#include <QDeadlineTimer>
 #include <QImage>
 #include <memory>
 #include <functional>
@@ -24,7 +23,7 @@ struct TrayPresentation {
     static QImage trayIcon(Glyph glyph, int size, double progress = 0.);
 };
 
-class TrayItem : public QObject, protected QDBusContext {
+class TrayItem : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.kde.StatusNotifierItem")
     Q_PROPERTY(QString Category READ category CONSTANT)
@@ -68,7 +67,6 @@ public slots:
     void SecondaryActivate(int x, int y);
     void ContextMenu(int x, int y);
     void Scroll(int delta, const QString &orientation);
-    void ProvideXdgActivationToken(const QString &token);
 signals:
     void NewTitle();
     void NewIcon();
@@ -76,18 +74,14 @@ signals:
     void NewOverlayIcon();
     void NewToolTip();
     void NewStatus(const QString &status);
-    void openRequested(const QVariantMap &platform);
+    void openRequested();
     void registrationFailed();
 private:
-    QString activationSender() const;
-    QString takeActivationToken();
-    void discardActivationToken();
     QString connectionName;
     QDBusConnection bus;
     QMenu &actions;
     MenuExporter menu;
-    QString currentStatus = "Active", text, activationToken, tokenSender;
-    QDeadlineTimer tokenExpiry;
+    QString currentStatus = "Active", text;
     TrayIcon currentIcon, currentAttention;
 };
 
