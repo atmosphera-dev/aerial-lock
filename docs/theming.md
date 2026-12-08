@@ -329,16 +329,28 @@ theme adds a hibernate control, but custom themes may use its callback when
 | Property | Type | Meaning |
 |---|---|---|
 | `now` | date | The wall clock, ticked every second — derive hours/minutes/rings from this; never your own timer |
-| `time` | string | Locale short time |
+| `time` | string | Formatted time, including a day period when applicable |
 | `date` | string | Locale short date |
 | `timezone` | string | Abbreviation (e.g. `CEST`) |
+| `use12Hour` | bool | Whether the resolved clock uses a 12-hour cycle |
+| `hours` / `minutes` | string | Display-ready hour and minute parts |
+| `meridiem` | string | Localized day period, empty in 24-hour mode |
+| `timeText` | string | Clock face text without the separate day period |
+| `longDate` / `weekday` | string | Display-ready date and weekday |
+| `fontFamily` | string | Selected override for this theme, or `""` to preserve the theme default |
+| `fontCatalogue` | array | Bundled clock font descriptors for resolving an override |
+
+Use the formatted parts for the face and place `meridiem` separately when it
+is non-empty. For a bundled-font override, `ClockFontFace` takes
+`requestedFamily` and `catalogue`; give it your default family and, if needed,
+default font source. Existing user themes can continue using their own styling.
 
 ### `context.video`
 
 | Property | Type | Meaning |
 |---|---|---|
 | `id` | string | Asset id (cache filename stem), else `""` |
-| `name` | string | `accessibilityLabel` from the pack manifest, else `""` |
+| `name` | string | Resolved catalogue title, falling back to the manifest label/title or local filename |
 | `secondaryName` | string | Manifest `title`, else `""` |
 | `scene` | string | `city` / `nature` / …, else `""` |
 | `timeOfDay` | string | `day` / `night` / …, else `""` |
@@ -354,9 +366,36 @@ theme adds a hibernate control, but custom themes may use its callback when
 |---|---|---|
 | `text` | string | Caption valid at `video.position`, else `""` |
 | `at` | real | That caption's timestamp, or `-1` |
+| `map` | object | Caption timestamps (in seconds) mapped to resolved text |
 
-Community packs carry prose POI; Apple's manifests carry strings-bundle
-keys that are not parsed yet, so Apple `poi.text` is `""`.
+Community packs can carry prose captions. For Apple clips, names and POI
+text resolve against the catalogue strings bundle using the configured
+language, with fallback when a translation is missing.
+
+### `context.details`
+
+`enabled`, `showName`, `showCaptions` and `showSource` are boolean presentation
+preferences. `namePosition` and `captionPosition` independently use
+`top-left`, `top-right`, `bottom-left` (default), `bottom-right` or `center`.
+
+Bundled themes use the surface's shared details slot. A custom theme can opt
+in by declaring `readonly property list<Item> detailsOccupied` on its root.
+List the items covering the clock, authentication, power controls or taskbar,
+or use `[]` for no reservations. Invisible and zero-area items do not reserve
+space. Optional `detailsStyle` keys are `family`, `pixelSize`, `ink`,
+`shadowStyle`, `shadowColor` and `overflowFill`. The layer stacks the name above
+the caption when both request one position. Otherwise it places the name first
+and reserves that block before placing the caption. Long text wraps; oversized
+text can scroll without taking keyboard focus.
+
+Custom themes already placing `VideoDetails` can keep that layout and the
+legacy Source line; do not also opt into the shared slot. When drawing your
+own details, check `context.video.hasVideo` and `context.details.enabled`,
+then gate and display each nonempty field separately.
+
+Bundled clock faces use `themeClockFace` in `Modules/Lock/ClockFonts.js` for
+the effective per-theme face, including the default fallback. Custom themes
+can keep using `context.clock.fontFamily` and `ClockFontFace` as before.
 
 ### `context.session`
 

@@ -70,7 +70,7 @@ automatically**. The separate content service is enabled for future
 user-manager startup through a vendor wants link. Installation/upgrade does
 not start or restart it in running sessions. The Aerial settings app adds
 `/usr/bin/aerial-settings`, its desktop entry and D-Bus activation file, icons
-under `hicolor/scalable`, theme previews and `aerial-tray.service`, which is
+under `hicolor`, theme previews and `aerial-tray.service`, which is
 also **not enabled**. `PREFIX` and `DESTDIR` select
 the layout; Arch packaging uses `LIBEXECDIR=/usr/lib/aerial-lock`.
 Settings libraries and QML modules live under
@@ -139,15 +139,24 @@ prevents service startup/activation; unlike pause, it also prevents manual fetch
 ### The Aerial settings app
 
 Launch **Aerial** from your application launcher, or run `aerial-settings`.
-Starting it again raises the open window. **Overview** shows service status,
-ready videos, storage and recent activity. **Sources** manages video sources;
-**Downloads** controls checks, quality and storage; **Lock screen** controls
-themes and locking; **About** includes the optional tray and service actions.
+Starting it again presents the existing window. The Viewfinder has six pages:
+
+| Page | What you can do |
+|---|---|
+| Overview | See a ready video's poster, download status, storage and recent activity. Drawn artwork stands in when a poster is unavailable. |
+| Activity | See downloads, checks, cleanup, and problems that need action, grouped by day. Repeated unresolved problems stay together. Routine waits and a healthy full cache appear in status, not history. `aerialctl activity --json` and `aerialctl activity clear` use the same history. |
+| Sources | Add, edit, reorder or switch off video sources. |
+| Downloads | Set automatic checks, quality, speed and storage limits, and review cache cleanup. |
+| Lock screen | Choose a theme. Set its clock font and choose where to show the video name, caption, or both. Turn off **Lock screen preview** to freeze the displayed time while continuing to preview edits. Set idle locking and the fallback background, or lock immediately. |
+| About | Change regional, clock and size formats; manage the optional tray and see service information. |
+
 The window follows the desktop light/dark appearance and accent live where
 the settings portal provides them, with the Qt palette as a fallback.
 It is a client of the `aerial` service:
 the service writes every setting and does every download, so closing the window
 (or the app crashing) never stops downloads, aerial-idle or a running lock.
+Close with the rail button, Ctrl+W, or Esc. Esc dismisses an open drawer or
+dialog first. If the tray is on, it stays available after the window closes.
 
 - **Changes save at once.** There is no Apply button. If another client
   (`aerialctl` or another API client) changed the settings first, the control
@@ -164,12 +173,22 @@ the service writes every setting and does every download, so closing the window
 - **Folder and file choosers, Open folder and links** use the desktop's
   `xdg-desktop-portal`. Without a portal those actions report an error; local
   sources can still be added with `aerialctl config set sources ...`.
-- **Tray icon (optional, off by default).** About > Show tray icon shows a tray
-  icon with download status, Fetch now/Stop download, Pause/Resume and Open
-  settings, and enables `aerial-tray.service` for later graphical logins. Hide
-  tray icon in its menu turns that off again. The icon needs a
+- **Video details.** In Lock screen settings, set the video name and caption
+  separately. Each can be hidden or placed in one of four corners or the
+  centre. Both start at bottom left, with the name above the caption.
+- **Storage limit.** Downloads offers decimal presets from 2 GB to 1 TB and a
+  custom whole-GB limit. The drive's free space is shown alongside the limit.
+  A higher limit is allowed; downloads stop if the drive fills up.
+- **Tray icon (optional, off by default).** Overview > App > Show in the tray
+  shows the full-colour Aerial icon with download, paused and attention overlays
+  and enables `aerial-tray.service` for later
+  graphical logins. The menu offers Fetch now/Stop download, Pause/Resume and
+  Open settings. Clicking the icon or choosing Open settings shows and
+  unminimizes the window, raises it and requests focus. On Wayland the
+  compositor can leave an already-visible window behind the focused window.
+  Hide tray icon in its menu turns the tray off again. The icon needs a
   StatusNotifierItem tray (Noctalia, Waybar, KDE and similar). Without one, the
-  switch is hidden and About says no tray was found; an enabled preference is
+  switch is unavailable and Overview explains why; an enabled preference is
   kept until a tray returns. Without systemd, start `aerial-settings --tray`
   from your compositor's autostart; the app cannot make that persistent itself.
 

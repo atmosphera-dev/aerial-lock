@@ -300,11 +300,32 @@ URLs. Settings inspection can reveal configured URLs; treat that output as priva
 | 5 | `aerialctl content pause` / `resume` | Persist automatic enabled false/true; playback and manual fetch remain available. |
 | 6 | `aerialctl jobs [--watch]` / `cancel <job-path>` | Observe durable work or cancel, retaining resumable partials. |
 | 7 | `aerialctl cache status` / `prune [--dry-run]` | Managed accounting and safe reclamation only. |
+| 8 | `aerialctl content clips [--json]` | Ready clips, localized names and available poster paths. |
+| 9 | `aerialctl activity [--json]` / `activity clear` | Read or clear persisted check, download and cleanup history. |
 
 CLI exits: 0 accepted/success (`--wait` requires the requested ready outcome),
 1 failure, 2 usage, 3 automatic-policy deferred, 4 settings conflict. An accepted
 service job survives its CLI exiting. Manual fetch never exits 3 for automation
 settings. A masked service cannot be activated; unmask before manual use.
+
+### Formats and lock screen details
+
+| Key | Values and default |
+|---|---|
+| `formats.region` | Locale name such as `en_US` or `de_DE`; `""` uses the system locale. This affects formatting, not the language used to look up video names and captions. |
+| `formats.clock` | `"system"` (default), `"12"` or `"24"`. Applies to the lock clock and settings time displays. |
+| `formats.sizes` | `"decimal"` (default, GB) or `"binary"` (GiB). Display only; byte limits do not change. |
+| `lockScreen.clockFonts` | Map from theme ID (filename without `.qml`) to a named font, e.g. `{"Enfield":"Inter"}`. The picker includes the bundled catalogue, Outfit and `System font`. A missing or empty entry follows that theme's default. |
+| `lockScreen.details.enabled` | Show video details (default `true`). |
+| `lockScreen.details.name.show` | Show the resolved title (default `true`). |
+| `lockScreen.details.caption.show` | Show timed captions when the catalogue provides them (default `true`). |
+| `lockScreen.details.name.position` / `lockScreen.details.caption.position` | Independently choose `"top-left"`, `"top-right"`, `"bottom-left"` (default), `"bottom-right"` or `"center"`. When they share an area, the name appears above the caption. Text wraps and leaves room for the theme's controls. |
+| `lockScreen.details.source` | Legacy option for custom themes that display the configured source name (default `false`). |
+
+Change formats under Overview > App > Formats and the font and video details under
+Lock screen. For example, `aerialctl config set formats.clock '"24"'` sets the
+24-hour clock. An older service must be restarted after an upgrade to expose
+the new activity and clip data to Settings.
 
 ### Theme
 
@@ -321,17 +342,22 @@ Bundled: `Macintosh.qml`, `Windows7.qml`, `MaterialYou.qml`, `Enfield.qml`,
 context object, and the topic-preference semantics that let a theme bias
 which of your configured clips play (Enfield prefers mountains).
 
-The Aerial app's Lock screen page shows a thumbnail for each theme from
-`previews/<Name>.png` next to the theme file (for example
-`/usr/share/aerial-lock/Themes/previews/Enfield.png` or
-`~/.config/aerial-lock/themes/previews/MyTheme.png`). It only reads these PNGs
-and never loads theme QML; a theme without one shows its name. Selecting a
-theme writes `theme` as usual.
+The Aerial app's Lock screen page renders the actual bundled themes in the
+hero and theme tiles. Switching off **Lock screen preview** freezes the time,
+not the settings: font, format, scenery, and details edits still render.
+Custom themes may provide `~/.config/aerial-lock/themes/previews/MyTheme.png`.
+Settings never loads user theme QML; without a PNG the tile shows its name.
+Selecting a theme writes `theme` as usual.
 
 New managed clips play only after successful transfer, size/checksum checks when
 available, isolated initial-frame decoding, immutable publication and indexing.
 A partial filename never means completion. Legacy nonempty `.mp4` plus `.done`
 continues to be readable without automatic adoption or pruning.
+Managed clips can have an approximately 480 px JPEG in the sibling `posters`
+directory. Posters are outside the video quota. If a poster cannot be made,
+the verified video is still kept and Settings uses drawn artwork. The service
+backfills missing posters for managed clips on upgrade; local sources do not
+get posters.
 
 ### Resolution
 

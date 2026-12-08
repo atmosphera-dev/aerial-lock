@@ -55,3 +55,17 @@ for tag, commit, tree and archive identities, `LICENSE.md` for provenance, and
 `COPYING` / `COPYING.LESSER` for license terms. The installed package includes
 these texts and the MCU license/README under
 `share/licenses/aerial-lock/interactive`. This does not relicense Aerial or media.
+
+## Lucide
+
+Settings uses [Lucide](https://lucide.dev/) glyphs under the ISC license,
+with portions from Feather under MIT. The notice is in
+[`settings/qml/icons/LICENSE-lucide.txt`](../settings/qml/icons/LICENSE-lucide.txt).
+
+## Bundled clock fonts
+
+The clock picker adds Albert Sans, Barlow Condensed, Chakra Petch, Exo 2,
+IBM Plex Sans, Inter, Manrope, Noto Sans, Poppins, Quicksand, Raleway, Rubik
+and Urbanist alongside Bebas Neue, Google Sans and Orbitron. Each is bundled
+unmodified under the SIL Open Font License 1.1, with its own copyright and
+license notice in [`Themes/fonts`](../Themes/fonts).

@@ -5,8 +5,30 @@ Notable user-facing changes are recorded here, following
 
 ## [Unreleased]
 
+### Added
+
+- Settings has six Viewfinder pages, including day-grouped Activity, download
+  progress and speed, and a lock screen preview with a freeze control. About > Formats sets
+  the region, 12/24-hour clock and decimal or binary storage units
+  (`60442a3`, `064d993`, `f665e0c`).
+- Ready downloads have poster thumbnails. Existing managed clips are backfilled
+  after a service restart. `aerialctl content clips` lists ready clips and
+  `aerialctl activity` shows or clears the saved history (`e71a03f`, `0130bac`).
+- Activity separates completed work from problems that need action, groups
+  recurring unresolved problems, and keeps routine waits out of history.
+- Video details offer name, caption, or both, and five placements. All bundled
+  previews render the real theme, including when the clock is frozen.
+- Close Settings with the rail button, Ctrl+W, or Esc. Esc closes an open
+  drawer or dialog first.
+- Bundled lock themes support independent clock font choices and optional
+  video titles, timed captions and source labels. Apple titles and captions
+  use the configured language when available (`9b4adca`, `383af62`).
+
 ### Changed
 
+- The app has a new icon. The tray uses a separate status glyph and requests
+  focus without an activation token. On Wayland, focus of an already-visible
+  window is up to the compositor (`ab9b626`, `1f58f09`).
 - When no video is ready, the default is desktop wallpaper, falling back to
   the background color if no supported wallpaper is found. Explicit choices stay unchanged.
 - Automatic and manual video downloads default to 5 MiB/s. Change the limit in
