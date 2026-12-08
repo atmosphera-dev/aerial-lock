@@ -359,6 +359,8 @@ add_test(NAME companion-owner COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_S
     "${AERIAL_LOCK_SOURCE}/companion/aerial" "${AERIAL_LOCK_SOURCE}")
 add_test(NAME companion-install COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-companion-install.py"
     "${AERIAL_LOCK_SOURCE}" "--build-settings=${aerial_settings_mode}")
+add_test(NAME package-version-install COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/test-package-version.sh"
+    "${AERIAL_LOCK_SOURCE}" "${aerial_settings_mode}")
 add_custom_target(companion-http-moc DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/http-operation.moc")
 add_dependencies(companion-transfer-probe companion-http-moc)
 add_executable(companion-http-probe companion-http-probe.cpp

@@ -1,4 +1,6 @@
 PREFIX ?= /usr
+VERSION ?=
+export VERSION
 DATADIR ?= $(PREFIX)/share/aerial-lock
 BINDIR ?= $(PREFIX)/bin
 LIBEXECDIR ?= $(PREFIX)/libexec/aerial-lock
@@ -428,6 +430,10 @@ companion/aerial-media-probe: $(PROBE_OBJS)
 
 install: all
 	install -d "$(DESTDIR)$(DATADIR)"
+	@if [ -n "$$VERSION" ]; then \
+		printf '%s\n' "$$VERSION" > "$(DESTDIR)$(DATADIR)/VERSION" && \
+		chmod 644 "$(DESTDIR)$(DATADIR)/VERSION"; \
+	fi
 	install -d "$(DESTDIR)$(DATADIR)/Modules/Lock"
 	install -d "$(DESTDIR)$(DATADIR)/Services"
 	install -d "$(DESTDIR)$(CONFDIR)"
