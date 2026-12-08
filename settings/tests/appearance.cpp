@@ -1,6 +1,7 @@
 #include "appearance-bridge.h"
 #include "interactive-runtime.h"
 #include "common/client/client-support.h"
+#include "native/desktop-appearance.h"
 #include <Appearance.h>
 #include <QApplication>
 #include <QDBusArgument>
@@ -9,8 +10,10 @@
 #include <QProcess>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <qqml.h>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTextStream>
 #include <QtTest>
@@ -26,6 +29,10 @@ public:
     QVariant scheme = uint(1);
     QVariantList rgb{.8, .2, .4};
     bool hold = false;
+    bool legacy = false;
+    bool notFound = false;
+    int modernReads = 0;
+    int legacyReads = 0;
     QList<std::function<void()>> waiting;
     QString introspect(const QString &) const override { return {}; }
     QVariant value(const QString &key) const {
@@ -39,8 +46,14 @@ public:
     }
     bool handleMessage(const QDBusMessage &message, const QDBusConnection &) override {
         const auto method = message.member();
-        if (message.interface() == Interface && method == "Read") {
-            const auto result = value(message.arguments().at(1).toString());
+        if (message.interface() == Interface && (method == "ReadOne" || method == "Read")) {
+            if (method == "ReadOne") {
+                ++modernReads;
+                if (legacy) return bus.send(message.createErrorReply("org.freedesktop.DBus.Error.UnknownMethod", "Use Read"));
+                if (notFound) return bus.send(message.createErrorReply("org.freedesktop.portal.Error.NotFound", "Missing key"));
+            } else ++legacyReads;
+            auto result = value(message.arguments().at(1).toString());
+            if (method == "Read") result = QVariant::fromValue(QDBusVariant(result));
             const auto reply = [this, message, result] { bus.send(message.createReply({QVariant::fromValue(QDBusVariant(result))})); };
             if (hold) waiting << reply; else reply();
             return true;
@@ -52,11 +65,14 @@ public:
             if (config.contains("scheme")) scheme = config.value("scheme");
             if (config.contains("rgb")) rgb = config.value("rgb").toList();
             if (config.contains("hold")) hold = config.value("hold").toBool();
+            if (config.contains("legacy")) legacy = config.value("legacy").toBool();
+            if (config.contains("notFound")) notFound = config.value("notFound").toBool();
             if (config.value("signal").toBool()) { signal("color-scheme"); signal("accent-color"); }
         } else if (method == "Release") { const auto pending = waiting; waiting.clear(); for (const auto &reply : pending) reply(); }
         else if (method == "Drop") bus.unregisterService(Portal);
         else if (method == "Acquire") bus.registerService(Portal);
         else if (method == "Pending") { bus.send(message.createReply(QVariantList{int(waiting.size())})); return true; }
+        else if (method == "Reads") return bus.send(message.createReply(QVariantList{modernReads, legacyReads}));
         bus.send(message.createReply()); return true;
     }
 };
@@ -79,8 +95,30 @@ struct PeerProcess {
 class AppearanceTest : public QObject {
     Q_OBJECT
     QtMessageHandler previousHandler = nullptr;
+    static void createNative(QQmlEngine &engine, QScopedPointer<QObject> &fixture)
+    {
+        QQmlComponent type(&engine);
+        type.setData(R"(
+import QtQml
+import AerialLock.Native 1.0
+QtObject {
+    property DesktopAppearance reader: DesktopAppearance {}
+    property int scheme: reader.scheme
+    property bool ready: reader.ready
+    function start() { reader.start() }
+}
+)", QUrl());
+        QTRY_VERIFY(type.status() != QQmlComponent::Loading);
+        QVERIFY2(type.isReady(), qPrintable(type.errorString()));
+        fixture.reset(type.create());
+        QVERIFY2(fixture, qPrintable(type.errorString()));
+        QCOMPARE(fixture->property("ready").toBool(), false);
+    }
 private slots:
-    void initTestCase() { previousHandler = qInstallMessageHandler(nullptr); }
+    void initTestCase() {
+        previousHandler = qInstallMessageHandler(nullptr);
+        qmlRegisterType<Aerial::DesktopAppearance>("AerialLock.Native", 1, 0, "DesktopAppearance");
+    }
     void cleanupTestCase() { qInstallMessageHandler(previousHandler); }
     void liveInputsAndRenderedControls()
     {
@@ -172,6 +210,77 @@ Window {
         first.call("Release"); first.call("Set", {{"scheme", uint(2)}, {"signal", true}}); QTest::qWait(50);
         QCOMPARE(other->scheme(), QString("dark")); QCOMPARE(other->colors()->accent(), QColor::fromRgbF(.6, .5, .1));
         QCOMPARE(appearance->colors()->accent(), other->colors()->accent());
+    }
+    void missingInvalidAndLegacy()
+    {
+        const auto original = QApplication::palette();
+        QPalette light = original; light.setColor(QPalette::Window, Qt::white); light.setColor(QPalette::Highlight, Qt::cyan);
+        QApplication::setPalette(light);
+        const auto restorePalette = qScopeGuard([original] { QApplication::setPalette(original); });
+        QQmlEngine engine; configureInterActive(engine); AppearanceBridge bridge(engine);
+        auto *appearance = engine.singletonInstance<InterActive::Appearance *>("InterActive.Foundation", "Appearance");
+        QScopedPointer<QObject> native; createNative(engine, native);
+        QVERIFY(native);
+        QVERIFY(QMetaObject::invokeMethod(native.data(), "start"));
+        QTRY_COMPARE(native->property("ready").toBool(), true);
+        QCOMPARE(native->property("scheme").toInt(), 0);
+        QCOMPARE(appearance->scheme(), QString("light"));
+        QCOMPARE(appearance->colors()->accent(), QColor(Qt::cyan));
+
+        PeerProcess peer; QVERIFY(peer.start(false));
+        peer.call("Set", {{"legacy", true}});
+        peer.call("Acquire");
+        QTRY_COMPARE(native->property("scheme").toInt(), 1);
+        QTRY_COMPARE(appearance->scheme(), QString("dark"));
+        QTRY_COMPARE(appearance->colors()->accent(), QColor::fromRgbF(.8, .2, .4));
+        QCOMPARE(peer.call("Reads").arguments(), (QVariantList{3, 3}));
+        peer.call("Set", {{"scheme", "1"}, {"rgb", QVariantList{.3, 2., .4}}, {"signal", true}});
+        QTRY_COMPARE(native->property("scheme").toInt(), 0);
+        QTRY_COMPARE(appearance->scheme(), QString("light"));
+        QTRY_COMPARE(appearance->colors()->accent(), QColor(Qt::cyan));
+
+        peer.call("Drop");
+        peer.call("Set", {{"legacy", false}, {"notFound", true}});
+        peer.call("Acquire");
+        QTRY_COMPARE(peer.call("Reads").arguments(), (QVariantList{6, 3}));
+        QTRY_COMPARE(native->property("ready").toBool(), true);
+        QCOMPARE(native->property("scheme").toInt(), 0);
+        QCOMPARE(appearance->scheme(), QString("light"));
+    }
+    void nativeChangesFenceLateReads()
+    {
+        PeerProcess first; QVERIFY(first.start()); first.call("Set", {{"hold", true}});
+        QQmlEngine engine;
+        QScopedPointer<QObject> native; createNative(engine, native);
+        QVERIFY(native);
+        QVERIFY(QMetaObject::invokeMethod(native.data(), "start"));
+        QTRY_COMPARE(first.call("Pending").arguments().first().toInt(), 1);
+        QCOMPARE(native->property("ready").toBool(), false);
+        first.call("Set", {{"scheme", uint(2)}, {"signal", true}});
+        QTRY_COMPARE(native->property("ready").toBool(), true);
+        QCOMPARE(native->property("scheme").toInt(), 2);
+        QSignalSpy schemeChanges(native.data(), SIGNAL(schemeChanged()));
+        first.call("Release");
+        first.call("Set", {{"scheme", uint(0)}, {"signal", true}});
+        QTRY_COMPARE(native->property("scheme").toInt(), 0);
+        QCOMPARE(schemeChanges.size(), 1);
+
+        QScopedPointer<QObject> retry; createNative(engine, retry);
+        QVERIFY(retry);
+        QVERIFY(QMetaObject::invokeMethod(retry.data(), "start"));
+        QTRY_COMPARE(first.call("Pending").arguments().first().toInt(), 1);
+        PeerProcess replacement; QVERIFY(replacement.start(false));
+        replacement.call("Set", {{"scheme", uint(1)}});
+        first.call("Drop"); replacement.call("Acquire");
+        QTRY_COMPARE(retry->property("scheme").toInt(), 1);
+        QTRY_COMPARE(native->property("scheme").toInt(), 1);
+        QSignalSpy retryChanges(retry.data(), SIGNAL(schemeChanged()));
+        first.call("Release");
+        first.call("Set", {{"scheme", uint(0)}, {"signal", true}});
+        replacement.call("Set", {{"scheme", uint(2)}, {"signal", true}});
+        QTRY_COMPARE(retry->property("scheme").toInt(), 2);
+        QCOMPARE(retryChanges.size(), 1);
+        QTRY_COMPARE(native->property("scheme").toInt(), 2);
     }
 };
 int main(int argc, char **argv)

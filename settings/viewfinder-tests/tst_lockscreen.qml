@@ -51,6 +51,24 @@ Item {
             }
         }
 
+        function test_match_desktop_appearance_saves_boolean() {
+            const key = "lockScreen.matchDesktopAppearance"
+            const row = findChild(lock, "viewMatchDesktopAppearance")
+            reveal(row)
+            tryCompare(row, "checked", false)
+            compare(row.title, "Match videos to desktop appearance")
+            compare(row.detail, "Night videos in dark mode, daytime videos in light mode")
+            const toggle = row.actions[0]
+            toggle.forceActiveFocus(Qt.TabFocusReason)
+            verify(toggle.activeFocus)
+            keyClick(Qt.Key_Space)
+            tryCompare(row, "checked", true)
+            tryVerify(() => Harness.saved(key) === true)
+            keyClick(Qt.Key_Space)
+            tryCompare(row, "checked", false)
+            tryVerify(() => Harness.saved(key) === false)
+        }
+
         function test_preview_uses_configured_fallback() {
             const image = Harness.makePreviewImage()
             Harness.externalEdit("fallbackBackground", JSON.stringify({mode: "image", imagePath: image}))

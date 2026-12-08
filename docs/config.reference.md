@@ -324,6 +324,7 @@ settings. A masked service cannot be activated; unmask before manual use.
 | `formats.clock` | `"system"` (default), `"12"` or `"24"`. Applies to the lock clock and settings time displays. |
 | `formats.sizes` | `"decimal"` (default, GB) or `"binary"` (GiB). Display only; byte limits do not change. |
 | `lockScreen.clockFonts` | Map from theme ID (filename without `.qml`) to a named font, e.g. `{"Enfield":"Inter"}`. The picker includes the bundled catalogue, Outfit and `System font`. A missing or empty entry follows that theme's default. |
+| `lockScreen.matchDesktopAppearance` | Prefer night and mixed videos in dark mode, or day and mixed videos in light mode (default `false`). |
 | `lockScreen.details.enabled` | Show video details (default `true`). |
 | `lockScreen.details.name.show` | Show the resolved title (default `true`). |
 | `lockScreen.details.caption.show` | Show timed captions when the catalogue provides them (default `true`). |
@@ -334,6 +335,15 @@ Change formats under Overview > App > Formats and the font and video details und
 Lock screen. For example, `aerialctl config set formats.clock '"24"'` sets the
 24-hour clock. An older service must be restarted after an upgrade to expose
 the new activity and clip data to Settings.
+
+Turn on **Match videos to desktop appearance** under Lock screen or run
+`aerialctl config set lockScreen.matchDesktopAppearance true`. The locker
+uses the desktop portal preference at the first playlist publication and keeps
+it for this lock, even across a locker retry. The lock itself never waits for
+the portal. If the portal gives no preference before the inventory deadline,
+or nothing matches, the initial choice is unrestricted by appearance. If
+matching videos cannot play, other ready videos from enabled sources can play,
+including unclassified local and legacy clips.
 
 ### Theme
 

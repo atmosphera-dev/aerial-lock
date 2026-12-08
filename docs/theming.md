@@ -494,6 +494,12 @@ names never match.
   full pool.
 - Matching is pure word logic (`Services/ThemeSelection.js`), not RAG.
 
+If `lockScreen.matchDesktopAppearance` is enabled and the portal reports light
+or dark mode, the locker first narrows the ready pool by appearance, then
+applies the theme's topics. If no ready clip matches the appearance, the theme
+can match against the full pool. This does not change the theme contract or
+which clips the service downloads.
+
 ## Trust and the fallback
 
 Theme QML is **trusted executable code** running inside the lock — it is

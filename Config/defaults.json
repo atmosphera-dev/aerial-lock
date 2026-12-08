@@ -2,6 +2,7 @@
   "language": "en",
   "formats": { "region": "", "clock": "system", "sizes": "decimal" },
   "lockScreen": {
+    "matchDesktopAppearance": false,
     "clockFonts": {},
     "details": {
       "enabled": true, "source": false,

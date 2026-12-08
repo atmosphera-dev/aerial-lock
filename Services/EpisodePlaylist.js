@@ -5,13 +5,42 @@ function rotateForOpener(paths, drawIndex) {
     return paths.slice(start).concat(paths.slice(0, start))
 }
 
+function parseReceipt(saved) {
+    try { return JSON.parse(saved) } catch (error) { return null }
+}
+
+function hasRing(receipt) {
+    return receipt && Array.isArray(receipt.ring) && Array.isArray(receipt.failed)
+}
+
+function storedAppearance(receipt) {
+    const scheme = receipt ? receipt.appearanceScheme : undefined
+    if (scheme === 0 || scheme === 1 || scheme === 2) return scheme
+    return hasRing(receipt) ? -1 : null
+}
+
+function waitsForAppearance(enabled, storedScheme, ready) {
+    return enabled && storedScheme === null && !ready
+}
+
+function episodeAppearance(enabled, storedScheme, scheme, ready) {
+    if (storedScheme !== null) return storedScheme
+    return enabled ? (ready ? scheme : 0) : -1
+}
+
+function filterByAppearance(entries, scheme) {
+    const preferred = scheme === 1 ? "night" : scheme === 2 ? "day" : ""
+    if (!preferred) return entries
+    const matches = entries.filter(clip => clip.daylight === preferred || clip.daylight === "mixed")
+    return matches.length ? matches : entries
+}
+
 function restoreOrChoose(saved, inventory, playable, drawIndex, unresolved = []) {
-    let receipt = null
-    try { receipt = JSON.parse(saved) } catch (error) { /* Missing or invalid receipt. */ }
+    const receipt = parseReceipt(saved)
     const owners = Object.create(null)
     for (const clip of inventory)
         owners[clip.path] = clip.sourceKey || ""
-    if (!receipt || !Array.isArray(receipt.ring) || !Array.isArray(receipt.failed)) {
+    if (!hasRing(receipt)) {
         const ring = rotateForOpener(playable, drawIndex)
         return { ring, failed: [], owners, playable: ring, chosen: ring.length > 0 || unresolved.length === 0 }
     }

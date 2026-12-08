@@ -17,6 +17,7 @@ if(NOT TARGET aerial-client)
 endif()
 add_library(aerial-settings-core STATIC settings-controller.cpp settings-controller.h window-controller.cpp window-controller.h
     ../common/still-image.cpp ../common/still-image-resolver.cpp ../common/still-image-resolver.h
+    ../common/appearance-portal.cpp ../common/appearance-portal.h
     sources-controller.cpp sources-controller.h cache-controller.cpp cache-controller.h theme-catalog.cpp theme-catalog.h
     viewfinder-fonts.cpp viewfinder-fonts.h
     activity-model.cpp activity-model.h clips-model.cpp clips-model.h poster-provider.cpp poster-provider.h

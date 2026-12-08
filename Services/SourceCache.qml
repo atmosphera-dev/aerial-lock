@@ -18,8 +18,8 @@ import "EpisodePlaylist.js" as EpisodePlaylist
 // Everything is nonblocking: FolderListModel per directory source, one
 // nonblocking FileView per remote manifest, a 2000 ms deadline from
 // begin(). The resolved snapshot is published ONCE per lock (frozen);
-// theme topics select a matching subset in original order, else the full
-// pool. The episode rotates that order once. The locker never fetches anything.
+// desktop appearance (when enabled) narrows ready clips before theme topics.
+// The episode rotates that order once. The locker never fetches anything.
 Scope {
     id: root
 
@@ -52,6 +52,10 @@ Scope {
     readonly property var vidFilters: ["*.mp4", "*.mkv", "*.webm", "*.mov"]
 
     LocalContent { id: managed }
+    DesktopAppearance {
+        id: appearance
+        onChanged: root.checkAllDone()
+    }
 
     readonly property string stateBase: {
         var xdg = Quickshell.env("XDG_STATE_HOME")
@@ -84,6 +88,10 @@ Scope {
     // ---- begin / deadline / publish -------------------------------------
 
     property bool _begun: false
+    property bool _matchAppearance: false
+    property string _savedReceipt: ""
+    property var _storedScheme: null
+    property int _appearanceScheme: -1
     property var _inventory: []
     property var _episode: ({})
     property var _failedPaths: []
@@ -94,8 +102,13 @@ Scope {
         if (_begun)
             return
         _begun = true
+        _matchAppearance = config.data.lockScreen?.matchDesktopAppearance === true
         managed.freeze(cacheBase + "/managed-v1", stateBase, sources)
         deadline.start()
+        _savedReceipt = managed.playbackReceipt()
+        _storedScheme = EpisodePlaylist.storedAppearance(EpisodePlaylist.parseReceipt(_savedReceipt))
+        if (EpisodePlaylist.waitsForAppearance(_matchAppearance, _storedScheme, appearance.ready))
+            appearance.start()
         checkAllDone()
     }
 
@@ -108,6 +121,8 @@ Scope {
 
     function checkAllDone() {
         if (!_begun || internal.resolved)
+            return
+        if (EpisodePlaylist.waitsForAppearance(_matchAppearance, _storedScheme, appearance.ready))
             return
         for (let i = 0; i < inv.count; i++) {
             const o = inv.objectAt(i)
@@ -165,9 +180,10 @@ Scope {
         }
         _inventory = inventory
         _lastPlayedPath = managed.lastPlayedPath
-        const eligible = ThemeSelection.selectPlaylist(inventory, root.topics)
+        _appearanceScheme = EpisodePlaylist.episodeAppearance(_matchAppearance, _storedScheme, appearance.scheme, appearance.ready)
+        const eligible = ThemeSelection.selectPlaylist(selectionPool(inventory), root.topics)
         const playable = availableItems(eligible).map(function (item) { return item.path })
-        _episode = EpisodePlaylist.restoreOrChoose(managed.playbackReceipt(), inventory, playable, drawOpener, unresolved)
+        _episode = EpisodePlaylist.restoreOrChoose(_savedReceipt, inventory, playable, drawOpener, unresolved)
         _failedPaths = _episode.failed
         saveEpisode()
         var out = availableItems(_episode.playable)
@@ -189,10 +205,20 @@ Scope {
     }
 
     function saveEpisode() {
-        if (!_episode.chosen)
+        if (!_episode.chosen && _appearanceScheme < 0)
             return
         managed.savePlaybackReceipt(_episode.ring, _failedPaths,
-            EpisodePlaylist.receiptOwners(_episode.ring, _failedPaths, _episode.owners))
+            EpisodePlaylist.receiptOwners(_episode.ring, _failedPaths, _episode.owners), _appearanceScheme, _episode.chosen)
+    }
+
+    function readyEntries(inventory) {
+        return inventory.filter(function (clip) {
+            return _failedPaths.indexOf(clip.path) === -1 && managed.available(clip.path)
+        })
+    }
+
+    function selectionPool(inventory) {
+        return _appearanceScheme >= 0 ? EpisodePlaylist.filterByAppearance(readyEntries(inventory), _appearanceScheme) : inventory
     }
 
     function availableItems(paths) {
@@ -208,6 +234,10 @@ Scope {
     // Recovery uses only this episode's frozen configured-source pool. Never
     // rescan current.json, resurrect a removed source or ask for a download.
     function fallbackPlaylist() {
+        if (_appearanceScheme >= 0) {
+            const pool = EpisodePlaylist.filterByAppearance(readyEntries(_inventory), _appearanceScheme)
+            return pool.map(function (clip) { return { kind: "file", path: clip.path } })
+        }
         var cached = []
         var last = ""
         for (let i = 0; i < _inventory.length; i++) {

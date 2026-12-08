@@ -147,7 +147,7 @@ Starting it again presents the existing window. The Viewfinder has six pages:
 | Activity | See downloads, checks, cleanup, and problems that need action, grouped by day. Repeated unresolved problems stay together. Routine waits and a healthy full cache appear in status, not history. `aerialctl activity --json` and `aerialctl activity clear` use the same history. |
 | Sources | Add, edit, reorder or switch off video sources. |
 | Downloads | Set automatic checks, quality, speed and storage limits, and review cache cleanup. |
-| Lock screen | Choose a theme. Set its clock font and choose where to show the video name, caption, or both. Turn off **Lock screen preview** to freeze the displayed time while continuing to preview edits. Set idle locking and the fallback background, or lock immediately. |
+| Lock screen | Choose a theme. Set its clock font and choose where to show the video name, caption, or both. Turn off **Lock screen preview** to freeze the displayed time while continuing to preview edits. Match videos to desktop appearance, set idle locking and the fallback background, or lock immediately. |
 | About | Change regional, clock and size formats; manage the optional tray and see service information. |
 
 The window follows the desktop light/dark appearance and accent live where

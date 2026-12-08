@@ -385,6 +385,14 @@ ViewPage {
     }
     LockPanel {
         Layout.fillWidth: true
+        VF.SwitchCell {
+            objectName: "viewMatchDesktopAppearance"
+            Layout.fillWidth: true
+            title: qsTr("Match videos to desktop appearance")
+            detail: qsTr("Night videos in dark mode, daytime videos in light mode")
+            checked: root.controls["lockScreen.matchDesktopAppearance"]?.on ?? false
+            onToggled: checked => root.controller.edit("lockScreen.matchDesktopAppearance", checked)
+        }
         VF.SettingRow {
             objectName: "fallbackBackgroundRow"
             Layout.fillWidth: true

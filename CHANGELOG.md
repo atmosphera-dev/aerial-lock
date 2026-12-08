@@ -23,6 +23,8 @@ Notable user-facing changes are recorded here, following
 - Ready managed clips report sampled brightness as day, night, mixed or unknown
   in `aerialctl content clips`. Older clips are classified when the service is
   idle, without replacing existing posters or taking space from the video cap.
+- The Lock screen page can match videos to desktop light or dark mode. If no
+  matching video is ready, other enabled videos can still play.
 - Bundled lock themes support independent clock font choices and optional
   video titles, timed captions and source labels. Apple titles and captions
   use the configured language when available (`9b4adca`, `383af62`).

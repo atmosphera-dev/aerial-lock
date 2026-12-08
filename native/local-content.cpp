@@ -104,15 +104,21 @@ QString LocalContent::playbackReceipt() const
     return QString::fromUtf8(file.readAll());
 }
 
-void LocalContent::savePlaybackReceipt(const QStringList &ring, const QStringList &failed, const QVariantMap &owners) const
+void LocalContent::savePlaybackReceipt(const QStringList &ring, const QStringList &failed, const QVariantMap &owners,
+                                       int appearanceScheme, bool chosen) const
 {
     const auto path = playbackReceiptPath();
     if (path.isEmpty()) return;
+    QJsonObject receipt;
+    if (appearanceScheme >= 0 && appearanceScheme <= 2) receipt.insert("appearanceScheme", appearanceScheme);
+    if (chosen) {
+        receipt.insert("ring", QJsonArray::fromStringList(ring));
+        receipt.insert("failed", QJsonArray::fromStringList(failed));
+        receipt.insert("owners", QJsonObject::fromVariantMap(owners));
+    }
+    if (receipt.isEmpty()) return;
     QSaveFile file(path);
-    const QJsonDocument document(QJsonObject{{"ring", QJsonArray::fromStringList(ring)},
-                                            {"failed", QJsonArray::fromStringList(failed)},
-                                            {"owners", QJsonObject::fromVariantMap(owners)}});
-    const auto data = document.toJson(QJsonDocument::Compact);
+    const auto data = QJsonDocument(receipt).toJson(QJsonDocument::Compact);
     if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) file.commit();
 }
 

@@ -4,11 +4,43 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const paths = ['/one', '/two', '/three']
 const inventory = paths.map(path => ({ path }))
-const { rotateForOpener, restoreOrChoose, receiptOwners } = vm.runInNewContext(
+const { rotateForOpener, restoreOrChoose, receiptOwners, filterByAppearance, storedAppearance, episodeAppearance, waitsForAppearance } = vm.runInNewContext(
     fs.readFileSync(require.resolve('../Services/EpisodePlaylist.js'), 'utf8')
-    + '\n({ rotateForOpener, restoreOrChoose, receiptOwners })')
+    + '\n({ rotateForOpener, restoreOrChoose, receiptOwners, filterByAppearance, storedAppearance, episodeAppearance, waitsForAppearance })')
 
 function noDraw() { assert.fail('must not draw again') }
+
+test('appearance admits the corresponding class and mixed, otherwise preserves the full ready pool', () => {
+    const day = { daylight: 'day' }, night = { daylight: 'night' }, mixed = { daylight: 'mixed' }
+    const pool = [night, { daylight: 'unknown' }, mixed, {}, day]
+    assert.deepEqual(filterByAppearance(pool, 1), [night, mixed])
+    assert.deepEqual(filterByAppearance(pool, 2), [mixed, day])
+    for (const scheme of [0, -1, undefined]) assert.equal(filterByAppearance(pool, scheme), pool)
+    const noMatch = [day, { daylight: 'unknown' }, {}]
+    assert.equal(filterByAppearance(noMatch, 1), noMatch)
+    assert.deepEqual(filterByAppearance([], 2), [])
+})
+
+test('only a first unsettled sample can delay publication; a retry uses the latched result', () => {
+    assert.equal(storedAppearance(null), null)
+    assert.equal(storedAppearance({ appearanceScheme: '1' }), null)
+    assert.equal(storedAppearance({ appearanceScheme: 3 }), null)
+    const oldRing = storedAppearance({ ring: [], failed: [] })
+    assert.equal(oldRing, -1)
+    assert.equal(waitsForAppearance(true, oldRing, false), false)
+    assert.equal(episodeAppearance(true, oldRing, 1, true), -1)
+    assert.equal(waitsForAppearance(false, null, false), false)
+    assert.equal(waitsForAppearance(true, null, false), true)
+    assert.equal(waitsForAppearance(true, null, true), false)
+    assert.equal(episodeAppearance(false, null, 1, true), -1)
+    assert.equal(episodeAppearance(true, null, 2, true), 2)
+    assert.equal(episodeAppearance(true, null, 1, false), 0)
+    for (const scheme of [0, 1, 2]) {
+        const stored = storedAppearance({ appearanceScheme: scheme })
+        assert.equal(waitsForAppearance(true, stored, false), false)
+        assert.equal(episodeAppearance(true, stored, 2, true), scheme)
+    }
+})
 
 test('every eligible index opens the unchanged ring', () => {
     for (const [index, expected] of [paths, ['/two', '/three', '/one'], ['/three', '/one', '/two']].entries()) {

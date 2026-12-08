@@ -181,7 +181,8 @@ add_executable(settings-visual-probe "${AERIAL_LOCK_SOURCE}/settings/tests/visua
 target_link_libraries(settings-visual-probe PRIVATE aerial-settings-core aerial-settings-resources Qt6::Test Qt6::QuickTest)
 target_compile_definitions(settings-visual-probe PRIVATE AERIAL_SETTINGS_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
 add_test(NAME settings-model COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-model-probe>")
-add_executable(settings-appearance-probe "${AERIAL_LOCK_SOURCE}/settings/tests/appearance.cpp")
+add_executable(settings-appearance-probe "${AERIAL_LOCK_SOURCE}/settings/tests/appearance.cpp"
+    "${AERIAL_LOCK_SOURCE}/native/desktop-appearance.cpp" "${AERIAL_LOCK_SOURCE}/native/desktop-appearance.h")
 set_target_properties(settings-appearance-probe PROPERTIES AUTOMOC ON)
 target_link_libraries(settings-appearance-probe PRIVATE aerial-settings-core Qt6::Test)
 add_test(NAME settings-appearance COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-appearance-probe>")

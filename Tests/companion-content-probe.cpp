@@ -861,9 +861,14 @@ private slots:
         qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", root.path().toUtf8());
         const QString pending = root.filePath("slow/clip.mp4");
         const QString owner = QStringLiteral(R"(["slow","folder","/fixture/slow"])");
-        child.savePlaybackReceipt({pending}, {pending}, {{pending, owner}});
+        child.savePlaybackReceipt({}, {}, {}, 0, false);
+        QCOMPARE(QJsonDocument::fromJson(respawn.playbackReceipt().toUtf8()).object(), (QJsonObject{{"appearanceScheme", 0}}));
+        child.savePlaybackReceipt({pending}, {pending}, {{pending, owner}}, 1, true);
         const auto receipt = QJsonDocument::fromJson(respawn.playbackReceipt().toUtf8()).object();
+        child.savePlaybackReceipt({pending}, {pending}, {{pending, owner}}, -1, true);
+        QVERIFY(!QJsonDocument::fromJson(respawn.playbackReceipt().toUtf8()).object().contains("appearanceScheme"));
         qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+        QCOMPARE(receipt.value("appearanceScheme").toInt(), 1);
         QCOMPARE(receipt.value("ring").toArray(), QJsonArray{pending});
         QCOMPARE(receipt.value("failed").toArray(), QJsonArray{pending});
         QCOMPARE(receipt.value("owners").toObject().value(pending).toString(), owner);
