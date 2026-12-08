@@ -54,7 +54,10 @@ public:
                   const QByteArray &poster = {});
     bool storePoster(const QString &key, const QByteArray &bytes);
     QString posterFile(const QString &key) const;
-    QStringList missingPosters() const;
+    double posterTime(const QJsonObject &entry) const;
+    QString daylightClass(const QString &key) const;
+    QString nextProbeBackfill(const QSet<QString> &attempted) const;
+    void storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster);
     int openCommittedForProbe(const QString &key) const;
     bool discardPartial(const QString &key);
     bool reconcile(const QSet<QString> &manifestPaths, const QSet<QString> &representationKeys);
@@ -97,9 +100,11 @@ private:
         WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool renameFile(const QString &from, const QString &to);
     bool removeFile(const QString &relative);
-    void removePoster(const QString &key);
-    void reconcilePosters();
+    void removeSidecars(const QString &key);
+    void reconcileSidecars();
     void reportPosterFailure(const QString &key);
+    bool storeDaylight(const QString &key, const QString &value);
+    bool storeBackfilledPosterTime(const QString &key, double time, const QByteArray &poster);
     bool recoverTransaction();
     bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
@@ -113,6 +118,7 @@ private:
     void observe(const QString &step) const;
     OwnedDirectory directory;
     std::unique_ptr<OwnedDirectory> thumbnails;
+    std::unique_ptr<OwnedDirectory> daylight;
     QSet<QString> reportedPosterFailures;
     Bootstrap bootstrap;
     Ledger ledger, rebuilding;

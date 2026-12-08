@@ -1,5 +1,6 @@
 #include "local-content.h"
 #include "local-content.moc"
+#include "../common/daylight-record.h"
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -18,7 +19,13 @@ void LocalContent::freeze(const QString &cacheRoot, const QString &stateRoot, co
         const auto generation = root == cacheRoot ? qEnvironmentVariable("AERIAL_LOCK_CONTENT_GENERATION") : QString();
         snapshot = std::make_unique<Aerial::ContentSnapshot>(cacheRoot, generation);
     } else snapshot = std::make_unique<Aerial::ContentSnapshot>(cacheRoot);
-    entries = snapshot->forSources(QJsonArray::fromVariantList(sources));
+    const Aerial::OwnedDirectory daylight(QFileInfo(cacheRoot).absolutePath() + "/daylight");
+    for (const auto &value : snapshot->forSources(QJsonArray::fromVariantList(sources))) {
+        auto entry = value.toObject();
+        const auto category = Aerial::readDaylight(daylight, entry.value("key").toString());
+        entry["daylight"] = category.isEmpty() ? QStringLiteral("unknown") : category;
+        entries.append(entry);
+    }
     emit changed();
 }
 
@@ -31,7 +38,7 @@ QVariantList LocalContent::forSource(const QString &sourceId) const
         const auto metadata = entry.value("metadata").toObject();
         result.append(QVariantMap{{"path", entry.value("path").toString()},
             {"matchText", metadata.value("accessibilityLabel").toString() + ' ' + metadata.value("title").toString() + ' ' + metadata.value("scene").toString()},
-            {"assetId", entry.value("assetId").toString()}});
+             {"assetId", entry.value("assetId").toString()}, {"daylight", entry.value("daylight").toString()}});
     }
     return result;
 }

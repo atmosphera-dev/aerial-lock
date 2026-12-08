@@ -69,8 +69,8 @@ private:
     void schedule();
     void armCheck();
     void pump();
-    void startPosterBackfill();
-    void cancelPosterBackfill();
+    void startProbeBackfill();
+    void cancelProbeBackfill();
     void nextManifest();
     void admitAutomatic();
     QJsonObject reclaim(EvictionBlock &block, const QSet<QString> &protectedKeys = {}, quint64 needed = 0);
@@ -130,8 +130,8 @@ private:
     QPointer<ManifestStore> observation;
     QPointer<RepresentationSizer> sizer;
     QPointer<Transfer> transfer;
-    QPointer<LocalProbe> posterBackfill;
-    QSet<QString> attemptedPosters;
+    QPointer<LocalProbe> probeBackfill;
+    QSet<QString> attemptedBackfill; // One completed/failed idle attempt per key for this classifier version.
     QStringList pending, topics;
     QString active, phase = "idle", reason, policyReason;
     QJsonObject current;

@@ -60,6 +60,7 @@
       <arg name="sources" type="aa{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="Aerial::SourceList"/>
     </method>
+    <!-- Each ready managed clip row includes daylight (s): day, night, mixed or unknown. -->
     <method name="ListClips">
       <arg name="clips" type="aa{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="Aerial::SourceList"/>

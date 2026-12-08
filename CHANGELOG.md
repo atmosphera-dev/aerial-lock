@@ -20,6 +20,9 @@ Notable user-facing changes are recorded here, following
   previews render the real theme, including when the clock is frozen.
 - Close Settings with the rail button, Ctrl+W, or Esc. Esc closes an open
   drawer or dialog first.
+- Ready managed clips report sampled brightness as day, night, mixed or unknown
+  in `aerialctl content clips`. Older clips are classified when the service is
+  idle, without replacing existing posters or taking space from the video cap.
 - Bundled lock themes support independent clock font choices and optional
   video titles, timed captions and source labels. Apple titles and captions
   use the configured language when available (`9b4adca`, `383af62`).

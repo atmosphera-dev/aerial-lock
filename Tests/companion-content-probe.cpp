@@ -1,6 +1,7 @@
 #include "../common/content-snapshot.h"
 #include "../companion/cache-store.h"
 #include "../companion/poster-format.h"
+#include "../common/daylight-record.h"
 #include "../companion/source-resolver.h"
 #include "../companion/acquisition-planner.h"
 #include "../native/local-content.h"
@@ -543,7 +544,10 @@ private slots:
         const auto first = representation("old-poster"), second = representation("kept-poster");
         QVERIFY(publish(cache, first, 1));
         QVERIFY(publish(cache, second, 2));
-        QCOMPARE(cache.missingPosters(), (QStringList{first.key, second.key}));
+        QCOMPARE(cache.nextProbeBackfill({}), first.key);
+        QCOMPARE(cache.nextProbeBackfill({first.key}), second.key);
+        QVERIFY(cache.posterFile(first.key).isEmpty());
+        QVERIFY(cache.posterFile(second.key).isEmpty());
 
         QImage image(posterExtent, 270, QImage::Format_RGB32);
         image.fill(Qt::cyan);
@@ -561,7 +565,8 @@ private slots:
         QCOMPARE(cache.entries(), prior);
         QCOMPARE(cache.usage().bytes, before);
         QCOMPARE(cache.usage().bytes, directBytes(cache.path()));
-        QVERIFY(cache.missingPosters().isEmpty());
+        QVERIFY(!cache.posterFile(first.key).isEmpty());
+        QVERIFY(!cache.posterFile(second.key).isEmpty());
 
         const auto firstPoster = cache.posterFile(first.key);
         const auto secondPoster = cache.posterFile(second.key);
@@ -829,9 +834,15 @@ private slots:
     {
         QTemporaryDir root; QVERIFY(root.isValid());
         CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0); QVERIFY(cache.valid());
-        QVERIFY(publish(cache, representation("first"), 1));
+        const auto first = representation("first");
+        QVERIFY(publish(cache, first, 1));
         ContentSnapshot supervisor(cache.path()); QVERIFY(supervisor.valid());
         QVERIFY(publish(cache, representation("second"), 2));
+        OwnedDirectory daylight(root.filePath("daylight"));
+        const auto record = daylightFileName(first.key);
+        QVERIFY(daylight.replace(record, R"({"version":1,"class":"night"})"));
+        QCOMPARE(readDaylight(daylight, first.key), "night");
+        QVERIFY(readDaylight(daylight, "../first").isEmpty());
         const QVariantList sources{QVariantMap{{"id", "fixture"}, {"type", "community"}, {"name", "Fixture"}}};
         qputenv("AERIAL_LOCK_CONTENT_ROOT", cache.path().toUtf8());
         qputenv("AERIAL_LOCK_CONTENT_GENERATION", supervisor.generation().toUtf8());
@@ -839,9 +850,14 @@ private slots:
         child.freeze(cache.path(), root.path() + "/state", sources);
         QCOMPARE(child.generation(), supervisor.generation());
         QCOMPARE(child.forSource("fixture").size(), 1);
+        QCOMPARE(child.forSource("fixture").first().toMap().value("daylight").toString(), "night");
+        QVERIFY(daylight.replace(record, R"({"version":1,"class":"dusk"})"));
+        QVERIFY(readDaylight(daylight, first.key).isEmpty());
         LocalContent respawn;
         respawn.freeze(cache.path(), root.path() + "/state", sources);
         QCOMPARE(respawn.forSource("fixture").size(), 1);
+        QCOMPARE(respawn.forSource("fixture").first().toMap().value("daylight").toString(), "unknown");
+        QCOMPARE(child.forSource("fixture").first().toMap().value("daylight").toString(), "night");
         qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", root.path().toUtf8());
         const QString pending = root.filePath("slow/clip.mp4");
         const QString owner = QStringLiteral(R"(["slow","folder","/fixture/slow"])");

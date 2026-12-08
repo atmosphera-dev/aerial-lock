@@ -509,6 +509,12 @@ an existing value is never overwritten. See the
 [configuration reference](docs/config.reference.md) for source IDs, policy,
 resolution, cache accounting and legacy migration.
 
+`aerialctl content clips` reports `daylight` for ready managed clips: `day`,
+`night`, `mixed`, or `unknown`. This describes sampled brightness, not the time
+or place a clip was filmed. Aerial classifies downloads as it validates them and
+fills in older clips when the companion is idle. Local files and old unmanaged
+caches are not sampled. The classification does not change playback selection.
+
 ### Environment overrides
 
 | Variable                    | Overrides      | Purpose                        |

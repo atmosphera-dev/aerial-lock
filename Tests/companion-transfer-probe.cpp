@@ -15,6 +15,8 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QImageReader>
+#include "common/daylight-record.h"
+#include "companion/daylight-sampling.h"
 #include "companion/poster-frame.h"
 #include "companion/poster-format.h"
 #include <QNetworkProxy>
@@ -527,10 +529,103 @@ private slots:
         QTRY_COMPARE(done.size(), 1);
         QVERIFY(worker.result().value("poster").toBool());
         QCOMPARE(worker.result().value("posterTime").toDouble(-1.), 0.3);
+        QCOMPARE(worker.result().value("daylight").toString(), "unknown"); // Fewer than five keyframes.
         QVERIFY(worker.poster().size() <= maximumPosterBytes);
         const auto image = QImage::fromData(worker.poster(), "jpeg");
         QCOMPARE(image.width(), posterExtent);
         QVERIFY(qGray(image.pixel(image.width() / 2, image.height() / 2)) > 220);
+    }
+
+    void daylightSamplingRules()
+    {
+        // Border and stride padding are not pixels in the central crop. The
+        // 81st and 82nd of 324 values straddle the nearest-rank boundary at P75.
+        std::array<uint8_t, 20 * 24> pixels;
+        pixels.fill(235);
+        for (int row = 1; row < 19; ++row) std::fill_n(pixels.begin() + row * 24 + 1, 18, 16);
+        for (int i = 0; i < 81; ++i) pixels[(1 + i / 18) * 24 + 1 + i % 18] = 235;
+        auto luma = lumaPercentiles(pixels.data(), 20, 20, 24, false);
+        QCOMPARE(luma.p50, 0); QCOMPARE(luma.p75, 0);
+        pixels[(1 + 81 / 18) * 24 + 1 + 81 % 18] = 235;
+        luma = lumaPercentiles(pixels.data(), 20, 20, 24, false);
+        QCOMPARE(luma.p50, 0); QCOMPARE(luma.p75, 255);
+        const auto full = lumaPercentiles(pixels.data(), 20, 20, 24, true);
+        QCOMPARE(full.p50, 16); QCOMPARE(full.p75, 235);
+        const auto n = Daylight::Night, d = Daylight::Day, m = Daylight::Mixed, u = Daylight::Unknown;
+        QCOMPARE(frameVote(65, 107), n); QCOMPARE(frameVote(66, 107), m);
+        QCOMPARE(frameVote(65, 108), m); QCOMPARE(frameVote(70, 105), d);
+        QCOMPARE(frameVote(69, 105), m); QCOMPARE(frameVote(70, 104), m);
+        QCOMPARE(clipDaylight({n, n, n, n, m}), n);
+        QCOMPARE(clipDaylight({d, d, d, d, m}), d);
+        QCOMPARE(clipDaylight({d, d, d, d, n}), m);
+        QCOMPARE(clipDaylight({n, n, n, m, m}), m);
+        QCOMPARE(clipDaylight({d, d, d, d, u}), u);
+
+        QList<qint64> seeks;
+        const auto good = [&](int64_t target) -> std::optional<DaylightSample> {
+            seeks.append(target);
+            return DaylightSample{target, {90, 190}};
+        };
+        const auto always = [] { return true; };
+        QCOMPARE(sampleDaylight(1000, 100, good, always), d);
+        QCOMPARE(seeks, (QList<qint64>{1010, 1030, 1050, 1070, 1090}));
+        seeks.clear();
+        QCOMPARE(sampleDaylight(1000, 0, good, always), u);
+        QVERIFY(seeks.isEmpty());
+        QCOMPARE(sampleDaylight(1000, 100, good, [&] { return seeks.size() < 3; }), u);
+        QCOMPARE(seeks.size(), 3); // No more seeks once the budget goes away.
+        seeks.clear();
+        const auto failedSeek = [&](int64_t target) -> std::optional<DaylightSample> {
+            if (target == 1030) return {};
+            return good(target);
+        };
+        QCOMPARE(sampleDaylight(1000, 100, failedSeek, always), u);
+        QCOMPARE(seeks, QList<qint64>{1010});
+        QCOMPARE(sampleDaylight(1000, 100, [](int64_t) -> std::optional<DaylightSample> {
+            return DaylightSample{1000, {100, 150}};
+        }, always), u);
+    }
+
+    void daylightProbe_data()
+    {
+        QTest::addColumn<QString>("luma");
+        QTest::addColumn<QStringList>("options");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("dark-highlights") << QString("if(lt(X,W/8),235,50)") << QStringList{} << QString("night");
+        QTest::newRow("snow-shadows") << QString("if(lt(X,W/8),25,145)") << QStringList{} << QString("day");
+        QTest::newRow("transition") << QString("if(lt(N,20),50,145)") << QStringList{} << QString("mixed");
+        QTest::newRow("black-intro-nonzero-start") << QString("if(lt(N,3),16,160)")
+            << (QStringList{"-output_ts_offset", "4"}) << QString("day");
+        QTest::newRow("full-range") << QString("if(lt(X,W*3/5),70,106)")
+            << (QStringList{"-x264-params", "fullrange=on", "-qp", "0"}) << QString("day");
+        QTest::newRow("limited-range") << QString("if(lt(X,W*3/5),76,107)")
+            << (QStringList{"-color_range", "tv", "-qp", "0"}) << QString("day");
+        QTest::newRow("reordered") << QString("145") << (QStringList{"-bf", "2"}) << QString("day");
+        QTest::newRow("pq") << QString("145")
+            << (QStringList{"-x264-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc"}) << QString("unknown");
+        QTest::newRow("hlg") << QString("145")
+            << (QStringList{"-x264-params", "colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc"}) << QString("unknown");
+    }
+
+    void daylightProbe()
+    {
+        QFETCH(QString, luma);
+        QFETCH(QStringList, options);
+        QFETCH(QString, expected);
+        const auto path = root->filePath("daylight.mp4");
+        QProcess ffmpeg;
+        ffmpeg.start("ffmpeg", QStringList{"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+            "nullsrc=size=320x180:rate=10,geq=lum='" + luma + "':cb=128:cr=128", "-frames:v", "40",
+            "-c:v", "libx264", "-threads", "1", "-bf", "0", "-g", "4", "-sc_threshold", "0"} + options + QStringList{"-y", path});
+        QVERIFY(ffmpeg.waitForFinished(20000));
+        QVERIFY2(ffmpeg.exitStatus() == QProcess::NormalExit && ffmpeg.exitCode() == 0, ffmpeg.readAllStandardError().constData());
+        LocalProbe worker(probe);
+        QSignalSpy done(&worker, &LocalProbe::finished);
+        worker.start(open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC));
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
+        QVERIFY(worker.result().value("initialFrameDecoded").toBool());
+        QVERIFY(!QImage::fromData(worker.poster(), "jpeg").isNull());
+        QCOMPARE(worker.result().value("daylight").toString(), expected);
     }
 
     void posterBackfillYieldsToJobs()
@@ -552,7 +647,8 @@ private slots:
         QVERIFY(cache.append(fd, media));
         cache.closePartial(fd);
         QVERIFY(cache.complete(legacy, {{"initialFrameDecoded", true}}, 1));
-        QCOMPARE(cache.missingPosters(), QStringList{legacy.key});
+        QCOMPARE(cache.nextProbeBackfill({}), legacy.key);
+        QVERIFY(cache.posterFile(legacy.key).isEmpty());
         PlannerState state(paths.state, [] { return 123; }, [] { return 0; });
         HttpTransport network;
         TransferQueue queue(config, cache, state, network, probe, {}, [] { return 123; });
@@ -560,15 +656,139 @@ private slots:
         const auto job = queue.acquire();
         QTRY_VERIFY(server.controlled);
         QVERIFY(!ended(queue, job));
-        QCOMPARE(cache.missingPosters(), QStringList{legacy.key});
+        QVERIFY(cache.posterFile(legacy.key).isEmpty());
         QCOMPARE(server.controlled->write(media), media.size());
         server.controlled->disconnectFromHost();
         QTRY_VERIFY(ended(queue, job));
         QCOMPARE(queue.job(job).value("state").toString(), "succeeded");
-        QTRY_VERIFY(cache.missingPosters().isEmpty());
+        QTRY_VERIFY(!cache.posterFile(legacy.key).isEmpty());
         QCOMPARE(cache.entries().size(), 2);
         for (const auto &value : cache.entries())
             QVERIFY(QImageReader(cache.posterFile(value.toObject().value("key").toString())).canRead());
+    }
+
+    void daylightBackfillAtFullCache()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("intro.mp4");
+        QProcess ffmpeg;
+        ffmpeg.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+            "nullsrc=size=320x180:rate=10,geq=lum='if(lt(N,3),16,160)':cb=128:cr=128", "-frames:v", "40",
+            "-c:v", "libx264", "-threads", "1", "-bf", "0", "-g", "4", "-sc_threshold", "0", "-y", path});
+        QVERIFY(ffmpeg.waitForFinished(20000));
+        QCOMPARE(ffmpeg.exitCode(), 0);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto clip = file.readAll();
+        LocalProbe original(probe);
+        QSignalSpy originalDone(&original, &LocalProbe::finished);
+        original.start(open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC));
+        QTRY_COMPARE(originalDone.size(), 1);
+        QVERIFY(!original.poster().isEmpty());
+        QCOMPARE(original.result().value("posterTime").toDouble(), 0.3);
+
+        HttpFixture server;
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository setupConfig(paths);
+        auto legacy = rep(server.url("/legacy.mp4"));
+        legacy.metadata = {{"pointsOfInterest", QJsonObject{{"0", "Opening"}, {"0.25", "Daylight"}}}};
+        const auto other = rep(server.url("/other.mp4"));
+        // CacheStore takes a managed directory and stores sidecars beside it.
+        const auto cacheRoot = QFileInfo(paths.cache).absolutePath();
+        const auto actualSidecarPath = cacheRoot + "/daylight";
+        const auto legacyRecord = daylightFileName(legacy.key), otherRecord = daylightFileName(other.key);
+        const auto orphanRecord = daylightFileName(contentDigest("daylight-orphan"));
+        quint64 cap = 0;
+        {
+            CacheStore cache(paths.cache); QVERIFY(cache.valid());
+            cache.configure(1000000, 0);
+            const auto settings = setupConfig.document().effective;
+            cache.setDetailsConfig(settings.value("language").toString(), settings.value("sources").toArray());
+            for (const auto &representation : {legacy, other}) {
+                const auto fd = cache.openPartial(representation.key);
+                QVERIFY(fd >= 0);
+                QVERIFY(cache.append(fd, clip)); cache.closePartial(fd);
+                auto receipt = original.result();
+                if (representation.key == legacy.key) { receipt.remove("posterTime"); receipt.remove("daylight"); }
+                QVERIFY(cache.complete(representation, receipt, representation.key == legacy.key ? 1 : 2, {}, original.poster()));
+            }
+            QVERIFY(cache.publishDetails());
+            cap = cache.usage().bytes;
+            OwnedDirectory sidecars(actualSidecarPath);
+            QVERIFY(sidecars.replace(legacyRecord, R"({"version":0,"class":"night"})"));
+            QVERIFY(sidecars.replace(orphanRecord, R"({"version":1,"class":"night"})"));
+        }
+        QVERIFY(OwnedDirectory(QFileInfo(paths.config).absolutePath()).replace("config.json", QJsonDocument(QJsonObject{
+            {"sources", QJsonArray{source(server)}}, {"cache", QJsonObject{{"maxBytes", qint64(cap)}}},
+            {"acquisition", QJsonObject{{"automatic", QJsonObject{{"enabled", false}}}}}}).toJson()));
+        ConfigRepository config(paths);
+        QCOMPARE(config.document().effective.value("cache").toObject().value("maxBytes").toInteger(), qint64(cap));
+
+        const auto blocked = directory.filePath("probe-blocked"), launched = directory.filePath("probe-launched");
+        const auto scriptPath = directory.filePath("backfill-probe"), fifo = directory.filePath("probe-fifo");
+        QCOMPARE(mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+        QFile script(scriptPath); QVERIFY(script.open(QIODevice::WriteOnly));
+        QVERIFY(script.write(QString("#!/bin/sh\nprintf 'start\\n' >> '%1'\n"
+            "if [ ! -f '%2' ]; then : > '%2'; read -r release < '%3'; exit 1; fi\nexec '%4'\n")
+            .arg(launched, blocked, fifo, probe).toUtf8()) > 0);
+        QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)); script.close();
+        {
+            CacheStore cache(paths.cache, cap); QVERIFY(cache.valid());
+            cache.configure(cap, 0);
+            QCOMPARE(cache.usage().bytes, cap);
+            OwnedDirectory sidecars(actualSidecarPath);
+            QVERIFY(sidecars.read(orphanRecord, 256).isEmpty());
+            QCOMPARE(cache.daylightClass(legacy.key), "unknown");
+            QCOMPARE(cache.daylightClass(other.key), "day");
+            QCOMPARE(cache.posterTime(cache.entries().first().toObject()), -1.);
+            QVERIFY(cache.nextProbeBackfill({legacy.key}).isEmpty());
+            const auto settings = config.document().effective;
+            cache.setDetailsConfig(settings.value("language").toString(), settings.value("sources").toArray());
+            QVERIFY(cache.publishDetails());
+            const auto priorIndex = cache.metadata("current.json");
+            const OwnedDirectory posters(cacheRoot + "/posters");
+            const auto posterName = legacy.key + ".jpg";
+            struct stat priorPoster{}, afterPoster{};
+            QVERIFY(posters.identity(posterName, priorPoster));
+            const auto scanCount = enumerations;
+            PlannerState state(paths.state, [] { return 123; }, [] { return 0; });
+            HttpTransport network;
+            TransferQueue queue(config, cache, state, network, scriptPath, {}, [] { return 123; });
+            CompanionService service(config, QDBusConnection::sessionBus());
+            service.bind(&state, &cache, &queue, nullptr);
+            QSignalSpy changed(&service, &CompanionService::ContentChanged);
+            QVERIFY(service.ListClips().first().value("posterCaption").toString().isEmpty());
+            queue.start();
+            QTRY_VERIFY(QFile::exists(blocked));
+            const auto job = queue.prune(true);
+            QVERIFY(!job.isEmpty());
+            QTRY_VERIFY(ended(queue, job)); // FIFO was never released: only cancellation allows idle work to move on.
+            QCOMPARE(queue.job(job).value("state").toString(), "succeeded");
+            QTRY_COMPARE(cache.daylightClass(legacy.key), "day");
+            QCOMPARE(cache.posterTime(cache.entries().first().toObject()), 0.3);
+            QTRY_VERIFY(!changed.isEmpty());
+            QCOMPARE(service.ListClips().first().value("daylight").toString(), "day");
+            QCOMPARE(service.ListClips().first().value("posterCaption").toString(), "Daylight");
+            QVERIFY(posters.identity(posterName, afterPoster));
+            QVERIFY(OwnedDirectory::same(priorPoster, afterPoster));
+            QCOMPARE(cache.entries().size(), 2);
+            QCOMPARE(cache.usage().bytes, cap);
+            QCOMPARE(cache.metadata("current.json"), priorIndex);
+            QCOMPARE(enumerations, scanCount);
+            QFile calls(launched); QVERIFY(calls.open(QIODevice::ReadOnly)); QCOMPARE(calls.readAll(), QByteArray("start\nstart\n"));
+        }
+        {
+            CacheStore cache(paths.cache, cap); QVERIFY(cache.valid());
+            cache.configure(cap, 0);
+            QCOMPARE(cache.daylightClass(legacy.key), "day");
+            QCOMPARE(cache.posterTime(cache.entries().first().toObject()), 0.3);
+            QVERIFY(cache.nextProbeBackfill({}).isEmpty());
+            QVERIFY(cache.evict(legacy.key));
+            QVERIFY(!QFileInfo::exists(actualSidecarPath + '/' + legacyRecord));
+            QVERIFY(!QFileInfo::exists(cacheRoot + "/posters/" + legacyRecord));
+            QCOMPARE(cache.daylightClass(other.key), "day");
+        }
     }
 
     void periodicCacheScanWaitsForPublication_data()
@@ -2328,6 +2548,14 @@ private slots:
         QVERIFY(!result.out.contains("private-token")); QCOMPARE(ContentSnapshot(cache).entries().size(), 1);
         const auto receipt = QJsonDocument::fromJson(result.out).object().value("Details").toObject();
         QCOMPARE(receipt.value("downloaded").toInt(), 1); QCOMPARE(receipt.value("assetTitle"), "one"); QCOMPARE(receipt.value("sourceName"), "fixture");
+        const auto jsonClips = cli(environment, {"content", "clips", "--json"});
+        QCOMPARE(jsonClips.code, 0);
+        result = cli(environment, {"content", "clips"});
+        QCOMPARE(result.code, 0);
+        const auto clips = QJsonDocument::fromJson(result.out).array();
+        QCOMPARE(clips.size(), 1);
+        QCOMPARE(QJsonDocument::fromJson(jsonClips.out).array(), clips);
+        QCOMPARE(clips.first().toObject().value("daylight").toString(), "unknown");
         for (const auto &request : server.requests) QVERIFY(!request.startsWith("GET /one2160.mp4"));
         // Remove the explicit source band: manual fetch bypasses automatic1080.
         selectedSource.remove("maxResolution");

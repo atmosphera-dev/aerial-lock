@@ -298,11 +298,11 @@ SourceList CompanionService::ListClips()
         const auto detail = entry.value("details").toObject();
         const auto key = entry.value("key").toString();
         const auto poster = cache->posterFile(key);
-        const auto at = entry.value("probe").toObject().value("posterTime").toDouble(-1.);
+        const auto at = poster.isEmpty() ? -1. : cache->posterTime(entry);
         result.append(QVariantMap{{"key", key}, {"sourceId", entry.value("sourceId").toString()},
             {"sourceName", detail.value("sourceName").toString()}, {"name", detail.value("name").toString()},
             {"completedAt", entry.value("completedAt").toInteger()}, {"bytes", qulonglong(entry.value("bytes").toInteger())},
-            {"height", uint(entry.value("height").toInt())}, {"posterPath", poster},
+             {"height", uint(entry.value("height").toInt())}, {"posterPath", poster}, {"daylight", cache->daylightClass(key)},
             {"posterCaption", poster.isEmpty() ? QString() : captionAt(detail.value("captions").toArray(), at)}});
     }
     return result;

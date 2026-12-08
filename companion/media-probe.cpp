@@ -1,10 +1,12 @@
 // Only this executable loads FFmpeg. It receives an already-open, read-only
 // completed local object on FD 3; demuxers can never open nested resources.
 #include <QCoreApplication>
+#include <QByteArrayView>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFile>
 #include <QScopeGuard>
+#include "daylight-sampling.h"
 #include "poster-format.h"
 #include "poster-frame.h"
 #include <algorithm>
@@ -20,16 +22,21 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/mem.h>
+#include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 }
 
 namespace {
-struct Input { int fd; qint64 read = 0; };
+using Clock = std::chrono::steady_clock;
+constexpr qint64 maximumProbeBytes = 128 * 1024 * 1024;
+constexpr int maximumProbePackets = 4096;
+struct Input { int fd; qint64 read = 0; const Clock::time_point *samplingDeadline = nullptr; };
 int readPacket(void *opaque, uint8_t *buffer, int size)
 {
     auto &in = *static_cast<Input *>(opaque);
-    if (in.read >= 128 * 1024 * 1024) return AVERROR(EIO);
-    const auto count = ::read(in.fd, buffer, std::min<qint64>(size, 128 * 1024 * 1024 - in.read));
+    if (in.samplingDeadline && Clock::now() >= *in.samplingDeadline) return AVERROR_EXIT;
+    if (in.read >= maximumProbeBytes) return AVERROR(EIO);
+    const auto count = ::read(in.fd, buffer, std::min<qint64>(size, maximumProbeBytes - in.read));
     if (count < 0) return AVERROR(errno);
     in.read += count;
     return count ? int(count) : AVERROR_EOF;
@@ -44,7 +51,7 @@ int64_t seekPacket(void *opaque, int64_t offset, int whence)
 int denyOpen(AVFormatContext *, AVIOContext **, const char *, int, AVDictionary **) { return AVERROR(EACCES); }
 int interrupted(void *opaque)
 {
-    return std::chrono::steady_clock::now() >= *static_cast<std::chrono::steady_clock::time_point *>(opaque);
+    return Clock::now() >= *static_cast<Clock::time_point *>(opaque);
 }
 void bound(int resource, rlim_t value) { const rlimit limit{value, value}; if (setrlimit(resource, &limit)) _exit(1); }
 
@@ -119,6 +126,91 @@ bool writeJpeg(const AVFrame *source, int fd)
     }
     return true;
 }
+
+bool hdrTransfer(AVColorTransferCharacteristic transfer)
+{
+    return transfer == AVCOL_TRC_SMPTE2084 || transfer == AVCOL_TRC_ARIB_STD_B67;
+}
+
+std::optional<Aerial::LumaPercentiles> sampledLuma(const AVFrame *frame, const AVCodecParameters *parameters)
+{
+    if (frame->width <= 0 || frame->height <= 0 || hdrTransfer(frame->color_trc)) return {};
+    const auto format = AVPixelFormat(frame->format);
+    const auto *descriptor = av_pix_fmt_desc_get(format);
+    if (!descriptor) return {};
+    const bool rgb = descriptor->flags & AV_PIX_FMT_FLAG_RGB;
+    const auto range = frame->color_range == AVCOL_RANGE_UNSPECIFIED ? parameters->color_range : frame->color_range;
+    const bool sourceFull = rgb || range == AVCOL_RANGE_JPEG || (range == AVCOL_RANGE_UNSPECIFIED
+        && (descriptor->nb_components == 1 || QByteArrayView(descriptor->name).startsWith("yuvj")));
+    const bool targetFull = sourceFull && !rgb;
+    constexpr int sampleExtent = 160;
+    const int longest = std::max(frame->width, frame->height);
+    const auto extent = [longest](int length) {
+        return longest <= sampleExtent ? length : int(std::max<qint64>(1, (qint64(length) * sampleExtent + longest / 2) / longest));
+    };
+    const int width = extent(frame->width), height = extent(frame->height);
+    auto *scaled = av_frame_alloc();
+    if (!scaled) return {};
+    const auto freeFrame = qScopeGuard([&] { av_frame_free(&scaled); });
+    scaled->format = AV_PIX_FMT_YUV444P;
+    scaled->width = width;
+    scaled->height = height;
+    if (av_frame_get_buffer(scaled, 0) < 0) return {};
+    auto *sws = sws_getContext(frame->width, frame->height, format, width, height, AV_PIX_FMT_YUV444P,
+                               SWS_AREA, nullptr, nullptr, nullptr);
+    if (!sws) return {};
+    const auto freeScaler = qScopeGuard([&] { sws_freeContext(sws); });
+    const auto *matrix = sws_getCoefficients(frame->colorspace);
+    // Keep Y' in the input's range for YUV. The histogram normalizes once,
+    // after filtering, rather than clipping limited-range samples beforehand.
+    if (sws_setColorspaceDetails(sws, matrix, sourceFull, matrix, targetFull, 0, 1 << 16, 1 << 16) < 0
+        || sws_scale(sws, frame->data, frame->linesize, 0, frame->height, scaled->data, scaled->linesize) != height) return {};
+    return Aerial::lumaPercentiles(scaled->data[0], width, height, scaled->linesize[0], targetFull);
+}
+
+Aerial::Daylight probeDaylight(AVFormatContext *format, int stream, AVCodecContext *decoder,
+                              AVPacket *packet, AVFrame *frame, const Input &input, Clock::time_point &deadline)
+{
+    const auto *video = format->streams[stream];
+    if (hdrTransfer(video->codecpar->color_trc)) return Aerial::Daylight::Unknown;
+    const int64_t start = video->start_time == AV_NOPTS_VALUE ? 0 : video->start_time;
+    int packets = 0;
+    const auto withinBudget = [&] { return !interrupted(&deadline) && input.read < maximumProbeBytes; };
+    const auto sampleKeyframe = [&](int64_t target) -> std::optional<Aerial::DaylightSample> {
+        if (av_seek_frame(format, stream, target, AVSEEK_FLAG_BACKWARD) < 0) return {};
+        avcodec_flush_buffers(decoder);
+        while (packets < maximumProbePackets && withinBudget()) {
+            ++packets;
+            if (av_read_frame(format, packet) < 0) return {};
+            const auto unref = qScopeGuard([&] { av_packet_unref(packet); });
+            if (packet->stream_index != stream || !(packet->flags & AV_PKT_FLAG_KEY)) continue;
+            if (!withinBudget() || avcodec_send_packet(decoder, packet) < 0) return {};
+            int received = avcodec_receive_frame(decoder, frame);
+            // Some decoders delay the frame for reordering. Drain this key
+            // packet without decoding the rest of the GOP.
+            if (received == AVERROR(EAGAIN) && withinBudget() && avcodec_send_packet(decoder, nullptr) >= 0)
+                received = avcodec_receive_frame(decoder, frame);
+            if (!withinBudget() || received < 0 || !(frame->flags & AV_FRAME_FLAG_KEY)
+                || frame->best_effort_timestamp == AV_NOPTS_VALUE) return {};
+            const auto luma = sampledLuma(frame, video->codecpar);
+            if (!luma) return {};
+            return Aerial::DaylightSample{frame->best_effort_timestamp, *luma};
+        }
+        return {};
+    };
+    return Aerial::sampleDaylight(start, video->duration, sampleKeyframe, withinBudget);
+}
+
+QString daylightName(Aerial::Daylight daylight)
+{
+    switch (daylight) {
+    case Aerial::Daylight::Day: return QStringLiteral("day");
+    case Aerial::Daylight::Night: return QStringLiteral("night");
+    case Aerial::Daylight::Mixed: return QStringLiteral("mixed");
+    case Aerial::Daylight::Unknown: break;
+    }
+    return QStringLiteral("unknown");
+}
 }
 
 int main(int argc, char **argv)
@@ -142,7 +234,7 @@ int main(int argc, char **argv)
     if (!io) { av_free(buffer); return 1; }
     AVFormatContext *format = avformat_alloc_context();
     if (!format) { av_freep(&io->buffer); avio_context_free(&io); return 1; }
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    auto deadline = Clock::now() + std::chrono::seconds(10);
     format->pb = io;
     format->flags |= AVFMT_FLAG_CUSTOM_IO;
     format->io_open = denyOpen;
@@ -177,7 +269,7 @@ int main(int argc, char **argv)
     auto *gray = poster ? av_frame_alloc() : nullptr;
     QList<double> lumas;
     if (decoder) {
-        for (int i = 0; i < 4096 && !interrupted(&deadline); ++i) {
+        for (int i = 0; i < maximumProbePackets && !interrupted(&deadline); ++i) {
             if (av_read_frame(format, packet) < 0) break;
             bool selected = false;
             if (packet->stream_index == stream && avcodec_send_packet(decoder, packet) >= 0) {
@@ -212,6 +304,12 @@ int main(int argc, char **argv)
                 : video->start_time != AV_NOPTS_VALUE ? video->start_time * av_q2d(video->time_base) : 0.;
             result["posterTime"] = std::max(0., seconds - start);
         }
+        // Spend only the remainder of the original probe window and reserve
+        // time for cleanup and the already-valid probe result.
+        deadline -= std::chrono::seconds(1);
+        input.samplingDeadline = &deadline;
+        result["daylight"] = daylightName(probeDaylight(format, stream, decoder, packet, frame, input, deadline));
+        input.samplingDeadline = nullptr;
         QFile output;
         const auto json = QJsonDocument(result).toJson(QJsonDocument::Compact);
         success = output.open(1, QIODevice::WriteOnly) && output.write(json) == json.size() && output.flush();

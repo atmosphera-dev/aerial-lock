@@ -297,7 +297,7 @@ $(OBJDIR)/formats.o: native/formats.cpp native/formats.h common/format-settings.
 $(OBJDIR)/format-settings.o: common/format-settings.cpp common/format-settings.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
-$(OBJDIR)/local-content.o: native/local-content.cpp native/local-content.h common/content-snapshot.h $(OBJDIR)/local-content.moc $(OBJDIR)/native-config
+$(OBJDIR)/local-content.o: native/local-content.cpp native/local-content.h common/content-snapshot.h common/daylight-record.h $(OBJDIR)/local-content.moc $(OBJDIR)/native-config
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
 $(OBJDIR)/companion-client.moc: native/companion-client.h | $(OBJDIR)
@@ -419,10 +419,10 @@ $(OBJDIR)/source-resolver.o: companion/source-resolver.cpp companion/source-reso
 $(OBJDIR)/cache-store.moc: companion/cache-store.h | $(OBJDIR)
 	/usr/lib/qt6/moc $< -o $@
 
-$(OBJDIR)/cache-store.o: companion/cache-store.cpp companion/cache-store.h companion/source-resolver.h common/owned-directory.h common/content-snapshot.h common/clip-details.h $(OBJDIR)/cache-store.moc
+$(OBJDIR)/cache-store.o: companion/cache-store.cpp companion/cache-store.h companion/source-resolver.h common/owned-directory.h common/content-snapshot.h common/clip-details.h common/daylight-record.h $(OBJDIR)/cache-store.moc
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core Qt6Gui) -o $@
 
-$(OBJDIR)/media-probe.o: companion/media-probe.cpp companion/poster-frame.h companion/poster-format.h
+$(OBJDIR)/media-probe.o: companion/media-probe.cpp companion/daylight-sampling.h companion/poster-frame.h companion/poster-format.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core libavformat libavcodec libavutil libswscale) -o $@
 
 companion/aerial-media-probe: $(PROBE_OBJS)

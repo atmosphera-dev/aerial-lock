@@ -162,6 +162,14 @@ write directly into the managed cache: edits by other processes can escape
 that accounting until the next validation (batched at 200 ms during downloads).
 When a mismatch is detected, appends stop until usage can be re-established.
 
+Optional poster and daylight sidecars are stored beside `managed-v1/`, in
+`posters/` and `daylight/`, and do not count toward `cache.maxBytes`. The
+companion fills missing posters and classifications in one idle probe per clip,
+yielding to jobs. The class is `unknown` if five distinct SDR keyframes cannot
+be sampled within the probe budget or the optional record is unavailable.
+Evicting a clip removes its sidecars. If a backfill reproduces an older untimed
+poster, the real frame time is retained so its preview can show the right caption.
+
 In the app's meter, Stored data includes completed clips and managed metadata;
 partial downloads are its separate, non-overlapping segment. Reservations add
 only the bytes still to be received.
@@ -300,7 +308,7 @@ URLs. Settings inspection can reveal configured URLs; treat that output as priva
 | 5 | `aerialctl content pause` / `resume` | Persist automatic enabled false/true; playback and manual fetch remain available. |
 | 6 | `aerialctl jobs [--watch]` / `cancel <job-path>` | Observe durable work or cancel, retaining resumable partials. |
 | 7 | `aerialctl cache status` / `prune [--dry-run]` | Managed accounting and safe reclamation only. |
-| 8 | `aerialctl content clips [--json]` | Ready clips, localized names and available poster paths. |
+| 8 | `aerialctl content clips [--json]` | Ready clips, localized names, available poster paths and `daylight` (`day`, `night`, `mixed` or `unknown`). |
 | 9 | `aerialctl activity [--json]` / `activity clear` | Read or clear persisted check, download and cleanup history. |
 
 CLI exits: 0 accepted/success (`--wait` requires the requested ready outcome),
