@@ -31,6 +31,7 @@
       "imagePath": {"type": "string"}
     }},
     "theme": {"type": "string"},
+    "randomTheme": {"type": "boolean"},
     "sources": {"type": "array", "sourceItem": {"type": "object", "properties": {
       "type": {"type": "string", "enum": ["file", "folder", "apple", "community"]},
       "name": {"type": "string", "minLength": 1},

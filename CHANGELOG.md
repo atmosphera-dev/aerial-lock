@@ -25,6 +25,9 @@ Notable user-facing changes are recorded here, following
   idle, without replacing existing posters or taking space from the video cap.
 - The Lock screen page can match videos to desktop light or dark mode. If no
   matching video is ready, other enabled videos can still play.
+- **Random theme for each lock** picks one bundled theme for all monitors and
+  keeps it across locker retries. Previewing a theme does not change the saved
+  fixed theme.
 - Bundled lock themes support independent clock font choices and optional
   video titles, timed captions and source labels. Apple titles and captions
   use the configured language when available (`9b4adca`, `383af62`).

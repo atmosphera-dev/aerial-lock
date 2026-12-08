@@ -12,10 +12,15 @@ ViewPage {
     required property SettingsController controller
     readonly property var controls: controller.controls
     readonly property var idleNotice: controller.notices.idle
-    readonly property var themes: controller.themes.rows
-    readonly property string selectedTheme: controls.theme?.value ?? "Macintosh.qml"
+    readonly property bool randomTheme: controls.randomTheme?.on ?? false
+    readonly property var themes: randomTheme ? controller.themes.bundledRows : controller.themes.rows
+    readonly property string fixedTheme: controls.theme?.value ?? "Macintosh.qml"
+    property string randomPreviewTheme: ""
+    readonly property string selectedTheme: randomTheme ? randomPreviewTarget() : fixedTheme
     readonly property var selectedRow: themes.find(theme => theme.name === selectedTheme)
     readonly property string selectedTitle: selectedRow?.title ?? selectedTheme
+    readonly property string randomPreviewTitle: selectedTitle.length > 0
+        ? qsTr("Random - previewing %1").arg(selectedTitle) : qsTr("Random")
     property bool live: true
     property date clockTime: wallClock.now
     property date sampleTime: new Date()
@@ -32,6 +37,15 @@ ViewPage {
     readonly property color backgroundColor: controls.backgroundColor?.color ?? "black"
     readonly property bool detailsEnabled: controls["lockScreen.details.enabled"]?.on ?? true
 
+    function randomPreviewTarget(): string {
+        if (themes.some(theme => theme.name === randomPreviewTheme)) return randomPreviewTheme
+        if (themes.some(theme => theme.name === fixedTheme)) return fixedTheme
+        return themes[0]?.name ?? ""
+    }
+    function activateTheme(theme: string): void {
+        if (randomTheme) randomPreviewTheme = theme
+        else controller.edit("theme", theme)
+    }
     function preview(theme: string): var {
         // Read the notify-backed dependencies before querying the projection.
         if (!controls.theme) return ({})
@@ -230,6 +244,12 @@ ViewPage {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 420
                 spacing: 4
+                VF.Readout {
+                    objectName: "randomPreviewTitle"
+                    Layout.fillWidth: true
+                    visible: root.randomTheme
+                    text: root.randomPreviewTitle
+                }
                 VF.Panel {
                     id: previewPanel
                     Layout.fillWidth: true
@@ -251,7 +271,7 @@ ViewPage {
                 }
                 VF.SwitchCell {
                     objectName: "lockPreviewClock"
-                    Layout.fillWidth: true; title: qsTr("Lock screen preview"); detail: root.selectedTitle; checked: root.live
+                    Layout.fillWidth: true; title: qsTr("Lock screen preview"); detail: root.randomTheme ? "" : root.selectedTitle; checked: root.live
                     onToggled: checked => root.live = checked
                 }
             }
@@ -278,7 +298,20 @@ ViewPage {
     }
     LockPanel {
         Layout.fillWidth: true
-        VF.Readout { text: "Theme" }
+        RowLayout {
+            Layout.fillWidth: true
+            VF.Readout { text: "Theme" }
+            VF.Txt {
+                objectName: "randomThemeChip"
+                visible: root.randomTheme
+                text: qsTr("Random")
+                color: VF.Viewfinder.ink
+                leftPadding: 8; rightPadding: 8
+                topPadding: 3; bottomPadding: 3
+                Rectangle { anchors.fill: parent; z: -1; radius: height / 2; color: VF.Viewfinder.raised }
+            }
+            Item { Layout.fillWidth: true }
+        }
         GridLayout {
             Layout.fillWidth: true; columns: root.compact ? 3 : 5; columnSpacing: 8; rowSpacing: 6
             Repeater {
@@ -287,7 +320,7 @@ ViewPage {
                     id: themeTile
                     required property var modelData
                     objectName: "viewTheme_" + modelData.name
-                    selected: root.selectedTheme === modelData.name
+                    selected: !root.randomTheme && root.selectedTheme === modelData.name
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: 1
@@ -298,8 +331,8 @@ ViewPage {
                     surfaceRadius: 8
                     implicitHeight: previewTile.implicitHeight + 8
                     text: modelData.title
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.checkable: true
+                    Accessible.role: root.randomTheme ? Accessible.Button : Accessible.RadioButton
+                    Accessible.checkable: !root.randomTheme
                     Accessible.checked: selected
                     contentItem: ColumnLayout {
                         id: previewTile
@@ -323,9 +356,17 @@ ViewPage {
                         }
                         VF.Readout { Layout.fillWidth: true; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; text: themeTile.text }
                     }
-                    onClicked: root.controller.edit("theme", modelData.name)
+                    onClicked: root.activateTheme(modelData.name)
                 }
             }
+        }
+        VF.SwitchCell {
+            objectName: "viewRandomTheme"
+            Layout.fillWidth: true
+            enabled: root.controller.panel === "settings"
+            title: qsTr("Random theme for each lock")
+            checked: root.randomTheme
+            onToggled: checked => root.controller.edit("randomTheme", checked)
         }
     }
     LockPanel {

@@ -830,6 +830,62 @@ private slots:
         if (operation == "remove" && committed) QVERIFY(!QFileInfo::exists(path + "/objects/" + key + ".media"));
     }
 
+    void nativeEpisodeTheme()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        const auto previous = qgetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+        const auto restoreEnv = qScopeGuard([&] {
+            if (previous.isNull()) qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+            else qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", previous);
+        });
+        const QString bundle = QStringLiteral(AERIAL_TEST_SOURCE);
+        LocalContent content;
+        const QStringList expected{"Macintosh.qml", "Windows7.qml", "MaterialYou.qml", "Enfield.qml", "Clockwork.qml"};
+        QCOMPARE(content.episodeThemeCandidates(bundle), expected);
+        QVERIFY(QDir(root.path()).mkdir("Themes"));
+        const OwnedDirectory themes(root.filePath("Themes"));
+        QVERIFY(themes.replace("Macintosh.qml", "bundled fixture"));
+        QVERIFY(themes.replace("Custom.qml", "not an installed bundled ID"));
+        QCOMPARE(content.episodeThemeCandidates(root.path()), QStringList{"Macintosh.qml"});
+
+        QVERIFY(QDir(root.path()).mkdir("first"));
+        QVERIFY(QDir(root.path()).mkdir("next"));
+        qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", root.filePath("first").toUtf8());
+        QVERIFY(content.storedEpisodeTheme().isEmpty());
+        content.saveEpisodeTheme("Custom.qml");
+        QVERIFY(!QFile::exists(root.filePath("first/theme")));
+        const OwnedDirectory first(root.filePath("first"));
+        QVERIFY(first.replace("theme", "../Enfield.qml"));
+        QVERIFY(content.storedEpisodeTheme().isEmpty());
+        content.savePlaybackReceipt({"/video"}, {}, {}, 1, true);
+        const auto playlist = content.playbackReceipt();
+        QVERIFY(!playlist.isEmpty());
+        content.saveEpisodeTheme("Enfield.qml");
+        QCOMPARE(content.playbackReceipt(), playlist);
+        content.savePlaybackReceipt({"/video"}, {"/video"}, {}, 1, true);
+        QCOMPARE(content.storedEpisodeTheme(), QString("Enfield.qml"));
+
+        const auto child = ::fork();
+        QVERIFY(child >= 0);
+        if (child == 0) {
+            LocalContent replacement;
+            ::_exit(replacement.storedEpisodeTheme() == QStringLiteral("Enfield.qml") ? 0 : 1);
+        }
+        int status = 0;
+        QCOMPARE(::waitpid(child, &status, 0), child);
+        QVERIFY(WIFEXITED(status));
+        QCOMPARE(WEXITSTATUS(status), 0);
+
+        qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", root.filePath("next").toUtf8());
+        QVERIFY(content.storedEpisodeTheme().isEmpty());
+        content.saveEpisodeTheme("Clockwork.qml");
+        QCOMPARE(content.storedEpisodeTheme(), QString("Clockwork.qml"));
+        qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+        content.saveEpisodeTheme("Windows7.qml");
+        QVERIFY(content.storedEpisodeTheme().isEmpty());
+        QCOMPARE(first.read("theme", 255), QByteArray("Enfield.qml"));
+    }
+
     void nativeEpisodeGeneration()
     {
         QTemporaryDir root; QVERIFY(root.isValid());

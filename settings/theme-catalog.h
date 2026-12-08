@@ -6,10 +6,12 @@ namespace Aerial::Settings {
 class ThemeCatalog : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList rows READ rows NOTIFY changed)
+    Q_PROPERTY(QVariantList bundledRows READ bundledRows NOTIFY changed)
     Q_PROPERTY(QVariantList clockFonts READ clockFonts NOTIFY clockFontsChanged)
 public:
     explicit ThemeCatalog(Client::ServiceConnection &service, QObject *parent = nullptr);
     QVariantList rows() const { return themes; }
+    QVariantList bundledRows() const { return bundledThemes; }
     QVariantList clockFonts() const { return fonts; }
 signals:
     void changed();
@@ -18,7 +20,7 @@ private:
     void sample();
     Client::ServiceConnection &service;
     QFileSystemWatcher watcher;
-    QVariantList themes, fonts;
+    QVariantList themes, bundledThemes, fonts;
     QString bundle, user;
     QMap<QByteArray, bool> validatedPreviews;
 };

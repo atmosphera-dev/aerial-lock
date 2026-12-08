@@ -1,5 +1,6 @@
 #include "local-content.h"
 #include "local-content.moc"
+#include "../common/bundled-themes.h"
 #include "../common/daylight-record.h"
 #include <QDateTime>
 #include <QFileInfo>
@@ -93,6 +94,27 @@ QString LocalContent::playbackReceiptPath() const
 {
     const QString episode = qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE");
     return episode.startsWith('/') ? episode + QStringLiteral("/playlist.json") : QString();
+}
+
+QStringList LocalContent::episodeThemeCandidates(const QString &bundleRoot) const
+{
+    return Aerial::installedBundledThemes(bundleRoot);
+}
+
+QString LocalContent::storedEpisodeTheme() const
+{
+    const Aerial::OwnedDirectory episode(qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE"));
+    const auto theme = QString::fromUtf8(episode.read("theme", 255));
+    return Aerial::bundledThemeIds().contains(theme) ? theme : QString();
+}
+
+void LocalContent::saveEpisodeTheme(const QString &theme) const
+{
+    if (!Aerial::bundledThemeIds().contains(theme)) return;
+    // Separate atomic record in the same supervisor-owned directory: a theme
+    // is chosen before video inventory, and playlist updates cannot erase it.
+    const Aerial::OwnedDirectory episode(qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE"));
+    episode.replace("theme", theme.toUtf8());
 }
 
 QString LocalContent::playbackReceipt() const

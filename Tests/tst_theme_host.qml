@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import Quickshell as QS
 import "../Services" as Services
 import "../Modules/Lock" as LockModule
 
@@ -7,6 +8,7 @@ Item {
     id: root
     width: 640
     height: 480
+    readonly property var shell: QS.Quickshell
 
     Component {
         id: contextComponent
@@ -20,7 +22,8 @@ Item {
             height: 480
             // Keep the fallback editor from claiming our synthetic writer.
             visible: false
-            config: null
+            configDir: "/profile"
+            effectiveTheme: "Enfield.qml"
             logger: Services.Logger
             promptGraceClock: Timer { interval: 60000 }
         }
@@ -39,6 +42,41 @@ Item {
     Component {
         id: manualClockComponent
         Timer { interval: 60000 }
+    }
+
+    TestCase {
+        name: "ThemeHostEpisodeSelection"
+        when: windowShown
+
+        function test_probe_path_data() {
+            return [
+                {tag: "random-ignores-shadow", bundled: true, path: "/Themes/Enfield.qml"},
+                {tag: "fixed-probes-user-first", bundled: false, path: "/profile/themes/Enfield.qml"}
+            ]
+        }
+
+        function test_probe_path(data) {
+            failOnWarning(/.*/)
+            const ctx = contextComponent.createObject(root) as Services.LockContext
+            const host = hostComponent.createObject(root, {context: ctx, bundledOnly: data.bundled}) as LockModule.ThemeHost
+            try {
+                root.shell.testFilePaths = []
+                host.allowLoading = true
+                compare(host.activeThemePath, data.path)
+                compare(root.shell.testFilePaths, [data.path])
+                const secondOutput = createTemporaryObject(sceneryComponent, root)
+                host.attachTo(root, null)
+                host.attachTo(secondOutput, null)
+                compare(host.activeThemePath, data.path)
+                compare(root.shell.testFilePaths, [data.path])
+            } finally {
+                host.destroy()
+                wait(0)
+                ctx.destroy()
+                root.shell.testFilePaths = null
+                wait(0)
+            }
+        }
     }
 
     TestCase {

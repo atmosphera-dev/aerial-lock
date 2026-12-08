@@ -4,6 +4,17 @@
 // enough (OR semantics). No stemming, embeddings, semantic categories,
 // ranking, or network.
 
+// draw() supplies a uniform value in [0, 1). A valid receipt never draws again.
+function chooseEpisodeTheme(candidates, stored, draw) {
+    if (candidates.length === 0)
+        return ""
+    for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i] === stored)
+            return stored
+    }
+    return candidates[Math.floor(draw() * candidates.length)]
+}
+
 function normalizeWords(s) {
     if (typeof s !== "string" || s.length === 0)
         return []

@@ -251,7 +251,7 @@ void SettingsController::performOutcomeAction(const QString &action, const QStri
                 const auto group = path.section('.', 0, 0);
                 if (group == "sources") { page = "sources"; break; }
                 if (group == "acquisition" || group == "cache") { page = "downloads"; break; }
-                if (group == "lockScreen" || group == "theme" || group == "idle" || group == "powerActions") { page = "lock"; break; }
+                if (group == "lockScreen" || group == "theme" || group == "randomTheme" || group == "idle" || group == "powerActions") { page = "lock"; break; }
             }
         }
         emit pageRequested(page); return;
@@ -312,10 +312,17 @@ QJsonObject SettingsController::projectedDetails() const
 
 QVariantMap SettingsController::themePreview(const QString &theme, const QDateTime &at) const
 {
-    for (const auto &entry : themeCatalog.rows()) {
+    const bool random = projectEdit("randomTheme").value("value").toBool();
+    const auto rows = random ? themeCatalog.bundledRows() : themeCatalog.rows();
+    bool bundled = false;
+    for (const auto &entry : rows) {
         const auto row = entry.toMap();
-        if (row.value("name") == theme && row.value("user").toBool()) return {};
+        if (row.value("name") != theme) continue;
+        if (row.value("user").toBool()) return {};
+        bundled = true;
+        break;
     }
+    if (random && !bundled) return {};
     const auto &snapshot = service.snapshot();
     const auto bundle = snapshot.properties.value("Paths").toMap().value("bundle").toString();
     const auto fallback = fallbackBackgroundControl(projectEdit("fallbackBackground")).value("preview").toUrl();
@@ -404,7 +411,7 @@ QVariantMap SettingsController::controls() const
         "acquisition.automatic.connectionTypes.cellular", "acquisition.automatic.connectionTypes.bluetooth", "acquisition.automatic.connectionTypes.vpn",
         "acquisition.automatic.connectionTypes.other", "acquisition.automatic.connectionTypes.unknown", "acquisition.automatic.power.ac",
         "acquisition.automatic.power.battery", "acquisition.automatic.power.unknown", "cache.maxBytes", "cache.rotationDays",
-        "theme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock",
+        "theme", "randomTheme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock",
         "lockScreen.details.enabled", "lockScreen.details.name.show", "lockScreen.details.name.position",
         "lockScreen.details.caption.show", "lockScreen.details.caption.position", "lockScreen.details.source",
         "lockScreen.matchDesktopAppearance",

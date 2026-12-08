@@ -1,12 +1,11 @@
 #include "theme-preview.h"
-#include <QStringList>
+#include "common/bundled-themes.h"
 
 namespace Aerial::Settings {
 QVariantMap ThemePreview::build(const QString &bundle, const QJsonObject &settings, const FormatSettings &formats, const QDateTime &now,
                                 const QString &theme, const QVariantMap &clip, const QUrl &fallback)
 {
-    static const QStringList bundled{"Macintosh.qml", "Clockwork.qml", "Enfield.qml", "MaterialYou.qml", "Windows7.qml"};
-    if (!bundled.contains(theme) || bundle.isEmpty()) return {};
+    if (!bundledThemeIds().contains(theme) || bundle.isEmpty()) return {};
     const auto lock = settings.value("lockScreen").toObject();
     const auto details = lock.value("details").toObject();
     auto backdrop = clip.value("poster").toUrl();

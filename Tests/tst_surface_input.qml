@@ -58,7 +58,8 @@ Item {
             width: 640; height: 480
             visible: false
             windowActive: false
-            config: null
+            configDir: ""
+            effectiveTheme: ""
             logger: Services.Logger
         }
     }

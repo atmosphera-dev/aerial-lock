@@ -22,6 +22,12 @@ is read **once per lock**: no live theme replacement, and editing files
 mid-lock can never reload away a partially entered response (the shell's
 `watchFiles` is off).
 
+With `"randomTheme": true`, Aerial draws once from the installed bundled
+themes for the entire lock episode, including normal locker retries. It never
+probes the user themes directory in this mode. The drawn theme supplies its
+own clock face and topic preferences. The saved fixed theme and per-theme
+clock font preferences remain intact.
+
 The lock first shows its opaque background. After the compositor confirms
 coverage, the theme has 10 seconds to load and prepare its editor. A known failure
 or an expired grace period shows the built-in panel for the rest of that lock.
@@ -65,7 +71,9 @@ about 3 MiB of PNG data in total. Earlier previews consume space available to
 later ones. A PNG larger than the remaining budget has no thumbnail even when
 its dimensions meet the limit; the theme still appears by name. Resize or
 recompress the PNG to retain its thumbnail. A user theme with a bundled
-name replaces the bundled entry, thumbnail included, exactly as at lock time.
+name replaces the bundled entry, thumbnail included, in fixed mode. In random
+mode the picker shows the bundled scenes instead. Choosing a tile changes only
+the preview and which theme's clock font the picker edits.
 Adding, removing or replacing files updates the list while the window is open.
 
 ## Writing a theme

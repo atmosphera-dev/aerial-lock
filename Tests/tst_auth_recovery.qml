@@ -13,7 +13,8 @@ Item {
         LockModule.ThemeHost {
             width: 640
             height: 480
-            config: null
+            configDir: ""
+            effectiveTheme: ""
             logger: Services.Logger
             promptGraceClock: Timer { interval: 60000 }
         }

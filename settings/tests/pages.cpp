@@ -536,6 +536,14 @@ private slots:
         QTRY_VERIFY(catalog->rows().first().toMap().value("user").toBool());
         QCOMPARE(catalog->rows().first().toMap().value("preview").toString(), QString());
         QVERIFY(f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
+        QCOMPARE(catalog->bundledRows().size(), 5);
+        QVERIFY(!catalog->bundledRows().first().toMap().value("user").toBool());
+        f.controller->edit("randomTheme", true);
+        QTRY_VERIFY(f.controller->controls().value("randomTheme").toMap().value("on").toBool());
+        QVERIFY(!f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
+        f.controller->edit("randomTheme", false);
+        QTRY_VERIFY(!f.controller->controls().value("randomTheme").toMap().value("on").toBool());
+        QVERIFY(f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
         QVERIFY(QDir().mkpath(dir + "/previews"));
         QImage image(16, 10, QImage::Format_RGB32); image.fill(Qt::blue); QVERIFY(image.save(dir + "/previews/Macintosh.png"));
         QTRY_VERIFY(!catalog->rows().first().toMap().value("preview").toString().isEmpty());

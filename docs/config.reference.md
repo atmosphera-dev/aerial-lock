@@ -45,6 +45,7 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 | `fallbackBackground.mode` | string | `"desktop"` | `desktop` (Atmosphera wallpaper, otherwise solid), `solid`, or `image` (a chosen file). |
 | `fallbackBackground.imagePath` | string | `""` | Absolute path to a local still raster image, used in `image` mode. |
 | `theme`            | string  | `"Macintosh.qml"`| Whole-surface theme filename (see below).      |
+| `randomTheme`      | boolean | `false`          | Use one random bundled theme for each lock.    |
 | `sources`          | array   | One Apple TV descriptor | Ordered video sources (see below). An explicit array replaces the default. |
 | `preferredResolution` | number | *(absent)*    | `1080` or `2160`. Optional and **not** in the bundle defaults — absence is the signal. See "Resolution" below. |
 | `pamService`       | string  | `"aerial-lock"`  | PAM config under `/etc/pam.d/`                 |
@@ -360,12 +361,22 @@ Bundled: `Macintosh.qml`, `Windows7.qml`, `MaterialYou.qml`, `Enfield.qml`,
 context object, and the topic-preference semantics that let a theme bias
 which of your configured clips play (Enfield prefers mountains).
 
+Enable **Random theme for each lock** on the Lock screen page or set the
+top-level `"randomTheme": true`. Each lock draws uniformly from the installed
+bundled themes. All outputs and any normal locker retries in that episode use
+the same choice, including its clock font and video topics. User themes and
+same-name user overrides are ignored in this mode. Turning the setting off
+restores the saved `theme` and its usual lookup order; font choices are kept
+in both modes.
+
 The Aerial app's Lock screen page renders the actual bundled themes in the
 hero and theme tiles. Switching off **Lock screen preview** freezes the time,
 not the settings: font, format, scenery, and details edits still render.
 Custom themes may provide `~/.config/aerial-lock/themes/previews/MyTheme.png`.
 Settings never loads user theme QML; without a PNG the tile shows its name.
-Selecting a theme writes `theme` as usual.
+Selecting a theme writes `theme` only in fixed mode. In
+random mode the tiles pick which bundled theme to preview and which clock
+font entry to edit, not the theme that the next lock will use.
 
 New managed clips play only after successful transfer, size/checksum checks when
 available, isolated initial-frame decoding, immutable publication and indexing.

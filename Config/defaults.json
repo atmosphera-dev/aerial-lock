@@ -13,6 +13,7 @@
   "backgroundColor": "#000000",
   "fallbackBackground": {"mode": "desktop", "imagePath": ""},
   "theme": "Macintosh.qml",
+  "randomTheme": false,
   "sources": [
     {
       "id": "apple-tv",

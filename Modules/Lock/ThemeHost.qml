@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Services"
+import "ClockFonts.js" as ClockFontLogic
 
 // Keep the opaque surface's background alone while preparing a candidate.
 // A ready candidate takes over the shared draft via the writer handoff;
@@ -10,8 +11,10 @@ Item {
     id: root
 
     required property LockContext context
-    required property ConfigStore config
     required property Logger logger
+    required property string configDir
+    required property string effectiveTheme
+    property bool bundledOnly: false
     property Item backdrop: null
     property bool allowLoading: false
     property bool fallbackPinned: false
@@ -89,8 +92,10 @@ Item {
         internal.presentation = useTheme ? "theme" : "fallback"
         if (!useTheme)
             root.fallbackRequested()
+        const face = useTheme && root.bundledOnly
+            ? ClockFontLogic.themeClockFace(internal.name, context.clock.fontChoice, context.clock.fontCatalogue).family : ""
         root.logger.d("ThemeHost", "loaded " + (useTheme ? "theme " + internal.selectedPath : "fallback panel")
-                      + " topics=" + JSON.stringify(topics))
+                      + " topics=" + JSON.stringify(topics) + (face ? " face=" + face : ""))
         root.ready()
         Qt.callLater(root.focusInput)
     }
@@ -137,15 +142,25 @@ Item {
         promptGraceClock.start()
         if (internal.phase !== "waiting")
             return
-        internal.name = config.data.theme
+        internal.name = root.effectiveTheme
         internal.selectedPath = String(internal.name)
         if (!validThemeFilename(internal.name)) {
             failSelected("invalid filename")
             return
         }
+        if (root.bundledOnly) {
+            probeBundled()
+            return
+        }
         internal.phase = "user"
-        internal.selectedPath = config.configDir + "/themes/" + internal.name
+        internal.selectedPath = root.configDir + "/themes/" + internal.name
         userProbe.path = internal.selectedPath
+    }
+
+    function probeBundled(): void {
+        internal.phase = "bundled"
+        internal.selectedPath = Quickshell.shellDir + "/Themes/" + internal.name
+        bundledProbe.path = internal.selectedPath
     }
 
     function loadCandidate() {
@@ -206,9 +221,7 @@ Item {
                 root.failSelected("user override: " + FileViewError.toString(error))
                 return
             }
-            internal.phase = "bundled"
-            internal.selectedPath = Quickshell.shellDir + "/Themes/" + internal.name
-            bundledProbe.path = internal.selectedPath
+            root.probeBundled()
         }
     }
 

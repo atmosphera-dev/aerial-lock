@@ -5,6 +5,7 @@ import "ClockFonts.js" as ClockFontLogic
 import Quickshell.Wayland
 import "../../Services"
 import "../../Services/ClipCaptions.js" as ClipCaptions
+import "../../Services/ThemeSelection.js" as ThemeSelection
 
 Scope {
     id: root
@@ -221,10 +222,10 @@ Scope {
     Binding { target: lockContext.details; property: "captionPosition"; value: root.detailSettings.caption?.position ?? "bottom-left" }
 
     readonly property string clockFontChoice: ClockFontLogic.choiceForTheme(
-        root.config.data.lockScreen?.clockFonts ?? ({}), root.config.data.theme ?? "")
+        root.config.data.lockScreen?.clockFonts ?? ({}), root.effectiveTheme)
     function clockFontFamily(): string {
         return ClockFontLogic.resolve(root.config.data.lockScreen?.clockFonts ?? ({}),
-                                     root.config.data.theme ?? "", root.clockFontCatalogue)
+                                     root.effectiveTheme, root.clockFontCatalogue)
     }
 
     LockContext {
@@ -508,7 +509,32 @@ Scope {
         }
     }
 
-    // d40: the configured whole-surface theme (or the built-in panel as
+    LocalContent { id: episodeContent }
+    QtObject {
+        id: episodeTheme
+        property bool chosen: false
+        property bool bundledOnly: false
+        property string name: ""
+    }
+    readonly property string effectiveTheme: episodeTheme.name
+
+    function chooseTheme(): void {
+        if (!root.locked || episodeTheme.chosen)
+            return
+        episodeTheme.bundledOnly = root.config.data.randomTheme === true
+        if (episodeTheme.bundledOnly) {
+            const stored = episodeContent.storedEpisodeTheme()
+            const candidates = episodeContent.episodeThemeCandidates(Quickshell.shellDir)
+            episodeTheme.name = ThemeSelection.chooseEpisodeTheme(candidates, stored, Math.random)
+            if (episodeTheme.name !== stored)
+                episodeContent.saveEpisodeTheme(episodeTheme.name)
+        } else {
+            episodeTheme.name = root.config.data.theme ?? ""
+        }
+        episodeTheme.chosen = true
+    }
+
+    // d40: the episode's whole-surface theme (or the built-in panel as
     // ThemeHost's fallback). Untrusted QML is never the surface component:
     // the host is owned by this Scope (QObject parent) and only its visual
     // parent moves, through attachTo(), into the selected trusted surface.
@@ -522,9 +548,11 @@ Scope {
         enabled: visible
         focus: visible && themeHost.editorActive
         context: lockContext
-        config: root.config
+        configDir: root.config.configDir
         logger: root.logger
-        allowLoading: sessionLock.secure && root.locked
+        effectiveTheme: root.effectiveTheme
+        bundledOnly: episodeTheme.bundledOnly
+        allowLoading: episodeTheme.chosen && sessionLock.secure && root.locked
         fallbackPinned: root.themeFallbackPinned
         onFallbackRequested: root.themeFallbackPinned = true
         onReady: root.publishThemeTopics()
@@ -655,6 +683,8 @@ Scope {
         logger.d("Lock", "Component.onCompleted")
         if (root.locked)
             logger.i("lock-state", "lock idle -> requested reason=startup")
+        if (sessionLock.secure)
+            root.chooseTheme()
         root.tryResolvePanel()
         root.enterPrompting("", "initial-prompt")
         root.refreshStillImages()
@@ -939,6 +969,7 @@ Scope {
             // activation remains the separate keyboard-focus backstop.
             if (root.lockEndpoint.secure) {
                 logger.i("lock-state", "lock requested -> engaged reason=compositor-confirmed")
+                root.chooseTheme()
                 root.publishThemeTopics()
                 Qt.callLater(themeHost.focusInput)
             }

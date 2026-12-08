@@ -144,6 +144,7 @@ Module {
         exports: ["AerialLock.Settings/ThemeCatalog 1.0"]
         isCreatable: false
         Property { name: "rows"; type: "QVariantList"; isReadonly: true }
+        Property { name: "bundledRows"; type: "QVariantList"; isReadonly: true; notify: "changed" }
         Property { name: "clockFonts"; type: "QVariantList"; isReadonly: true; notify: "clockFontsChanged" }
         Signal { name: "clockFontsChanged" }
         Signal { name: "changed" }

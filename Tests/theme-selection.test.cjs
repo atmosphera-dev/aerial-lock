@@ -4,10 +4,84 @@ const test = require('node:test')
 const assert = require('node:assert')
 const fs = require('node:fs')
 const path = require('node:path')
+const vm = require('node:vm')
 
 const src = fs.readFileSync(path.join(__dirname, '../Services/ThemeSelection.js'), 'utf8')
 globalThis.eval(src)
-const { normalizeWords, selectPlaylist } = globalThis
+const { chooseEpisodeTheme, normalizeWords, selectPlaylist } = globalThis
+
+const bundledThemes = ['Macintosh.qml', 'Windows7.qml', 'MaterialYou.qml', 'Enfield.qml', 'Clockwork.qml']
+
+test('episode theme gives each of the five candidates an equal draw interval', () => {
+    let calls = 0
+    for (const [i, theme] of bundledThemes.entries()) {
+        for (const draw of [i / 5, (i + 0.999) / 5]) {
+            assert.equal(chooseEpisodeTheme(bundledThemes, '', () => { calls++; return draw }), theme)
+        }
+    }
+    assert.equal(calls, 10)
+})
+
+test('episode theme reuses a valid receipt; new episodes and invalid receipts draw', () => {
+    const failDraw = () => assert.fail('must not draw')
+    assert.equal(chooseEpisodeTheme(bundledThemes, 'Enfield.qml', failDraw), 'Enfield.qml')
+    assert.equal(chooseEpisodeTheme([], 'Enfield.qml', failDraw), '')
+    assert.equal(chooseEpisodeTheme(bundledThemes, 'Custom.qml', () => 0.9), 'Clockwork.qml')
+    assert.equal(chooseEpisodeTheme(['Windows7.qml'], 'Enfield.qml', () => 0.1), 'Windows7.qml')
+    assert.equal(chooseEpisodeTheme(bundledThemes, '', () => 0), 'Macintosh.qml')
+})
+
+test('the lock latches the episode theme and projects its clock face and loaded topics', () => {
+    const lock = fs.readFileSync(require.resolve('../Modules/Lock/Lock.qml'), 'utf8')
+    const fonts = fs.readFileSync(require.resolve('../Modules/Lock/ClockFonts.js'), 'utf8').replace(/^\.pragma library/, '')
+    const overrides = { Macintosh: 'Rubik', Enfield: 'Inter' }
+    const clockFontCatalogue = JSON.parse(fs.readFileSync(require.resolve('../Themes/fonts/catalog.json'), 'utf8'))
+    let draws = 0, writes = 0, begins = 0
+    const state = vm.createContext({
+        locked: true, themeTopicsSet: false, sessionLock: { secure: true },
+        config: { data: { randomTheme: true, theme: 'Macintosh.qml', lockScreen: { clockFonts: overrides } } },
+        clockFontCatalogue, episodeTheme: { chosen: false },
+        get effectiveTheme() { return this.episodeTheme.name },
+        Math: Object.assign(Object.create(Math), { random: () => { draws++; return 0.7 } }),
+        ThemeSelection: { chooseEpisodeTheme },
+        Quickshell: { shellDir: '/bundle', screens: [{ height: 1440 }, { height: 1080 }] },
+        episodeContent: {
+            storedEpisodeTheme: () => '',
+            episodeThemeCandidates: () => bundledThemes,
+            saveEpisodeTheme: theme => { writes++; assert.equal(theme, 'Enfield.qml') },
+        },
+        sourceCache: { begin() { begins++ } },
+        companion: { ensureContent(_bundle, _profile, height, topics) {
+            assert.equal(height, 1440)
+            assert.deepEqual(topics, ['mountain', 'mountains'])
+        } },
+    })
+    state.root = state
+    state.ClockFontLogic = vm.runInNewContext(fonts + '\n({ resolve })')
+    vm.runInContext(['chooseTheme', 'clockFontFamily', 'publishThemeTopics'].map(name =>
+        lock.match(new RegExp(`^    function ${name}\\(\\)(?:: \\w+)? \\{.*?^    }`, 'ms'))[0]
+            .replace(/\(\): \w+/, '()')).join('\n'), state)
+    state.chooseTheme()
+    assert.equal(state.effectiveTheme, 'Enfield.qml')
+    assert.equal(state.clockFontFamily(), 'Inter')
+    // Simulate the one ThemeHost loading that theme before inventory starts.
+    const source = fs.readFileSync(require.resolve('../Themes/Enfield.qml'), 'utf8')
+    state.themeHost = { settled: true, preferredTopics: JSON.parse(source.match(/preferredTopics: (\[.*\])/)[1]) }
+    state.publishThemeTopics()
+    state.chooseTheme()
+    state.publishThemeTopics()
+    assert.deepEqual(state.sourceCache.topics, ['mountain', 'mountains'])
+    assert.deepEqual([draws, writes, begins], [1, 1, 1])
+
+    state.episodeTheme = { chosen: false }
+    state.config.data.randomTheme = false
+    state.episodeContent.storedEpisodeTheme = () => assert.fail('fixed mode never reads the theme receipt')
+    state.chooseTheme()
+    assert.equal(state.effectiveTheme, 'Macintosh.qml')
+    assert.equal(state.clockFontFamily(), 'Rubik')
+    assert.equal(state.episodeTheme.bundledOnly, false)
+    assert.deepEqual([draws, writes], [1, 1])
+})
 
 const inv = [
     { path: '/cache/alps-mountain-range.mp4', matchText: 'Alps Mountain Range' },

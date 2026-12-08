@@ -78,6 +78,44 @@ Item {
             tryVerify(() => String(lock.selectedFixture.backdrop) === "")
         }
 
+        function test_random_preview_does_not_write_fixed_theme() {
+            chooseTheme("Macintosh.qml")
+            const row = findChild(lock, "viewRandomTheme")
+            const chip = findChild(lock, "randomThemeChip")
+            const hero = findChild(lock, "randomPreviewTitle")
+            reveal(row)
+            compare(row.title, "Random theme for each lock")
+            verify(!row.checked && !chip.visible)
+            const toggle = row.actions[0]
+            toggle.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryVerify(() => Harness.saved("randomTheme") === true)
+            verify(chip.visible)
+            compare(chip.text, "Random")
+            verify(hero.visible)
+            compare(hero.text, "Random - previewing Macintosh")
+
+            const tile = findChild(lock, "viewTheme_Windows7.qml")
+            reveal(tile)
+            mouseClick(tile)
+            tryCompare(lock, "selectedTheme", "Windows7.qml")
+            compare(hero.text, "Random - previewing Windows 7")
+            for (const theme of lock.themes) verify(!findChild(lock, "viewTheme_" + theme.name).selected)
+            pick("Inter")
+            compare(lock.selectedFixture.theme, "Windows7.qml")
+            compare(lock.selectedFixture.clockFonts.Windows7, "Inter")
+            compare(Harness.saved("theme"), "Macintosh.qml")
+            pick("")
+
+            reveal(row)
+            toggle.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryVerify(() => Harness.saved("randomTheme") === false)
+            verify(!chip.visible && !hero.visible)
+            compare(lock.selectedTheme, "Macintosh.qml")
+            verify(findChild(lock, "viewTheme_Macintosh.qml").selected)
+        }
+
         function fontTile(choice) {
             return findChild(lock, "clockFont_" + (choice || lock.defaultFont))
         }

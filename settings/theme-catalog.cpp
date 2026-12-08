@@ -1,4 +1,5 @@
 #include "theme-catalog.h"
+#include "common/bundled-themes.h"
 #include "viewfinder-fonts.h"
 #include <QDir>
 #include <QFile>
@@ -11,6 +12,16 @@
 #include <unistd.h>
 
 namespace Aerial::Settings {
+namespace {
+QVariantMap bundledRow(const QString &name)
+{
+    QString title = QFileInfo(name).completeBaseName();
+    if (name == "Windows7.qml") title = "Windows 7";
+    if (name == "MaterialYou.qml") title = "Material You";
+    return {{"name", name}, {"title", title}, {"preview", QString()}, {"user", false}};
+}
+}
+
 ThemeCatalog::ThemeCatalog(Client::ServiceConnection &service, QObject *parent) : QObject(parent), service(service)
 {
     connect(&service, &Client::ServiceConnection::changed, this, &ThemeCatalog::sample);
@@ -34,7 +45,9 @@ void ThemeCatalog::sample()
     }
     QMap<QString, QString> files;
     for (const auto &root : {bundle, user}) for (const auto &name : QDir(root).entryList({"*.qml"}, QDir::Files, QDir::Name)) files[name] = root;
-    QStringList order{"Macintosh.qml", "Windows7.qml", "MaterialYou.qml", "Enfield.qml", "Clockwork.qml"};
+    QVariantList nextBundled;
+    for (const auto &name : installedBundledThemes(bundleRoot)) nextBundled << bundledRow(name);
+    auto order = bundledThemeIds();
     for (const auto &name : files.keys()) if (!order.contains(name)) order << name;
     QVariantList next; QStringList watches;
     // QString URLs use UTF-16. Old and new catalogs can coexist during a
@@ -48,11 +61,9 @@ void ThemeCatalog::sample()
     for (const auto &name : order) {
         if (!files.contains(name)) continue;
         const auto root = files.value(name);
-        QString title = QFileInfo(name).completeBaseName();
-        if (name == "Windows7.qml") title = "Windows 7";
-        if (name == "MaterialYou.qml") title = "Material You";
+        auto row = bundledRow(name);
         if (root != user) {
-            next << QVariantMap{{"name", name}, {"title", title}, {"preview", QString()}, {"user", false}};
+            next << row;
             continue;
         }
         const auto preview = user + "/previews/" + QFileInfo(name).completeBaseName() + ".png";
@@ -80,7 +91,9 @@ void ThemeCatalog::sample()
         if (bounded) nextValidated[hash] = valid;
         const auto url = valid ? prefix + QString::fromLatin1(bytes.toBase64()) : QString();
         remaining -= url.size() * 2;
-        next << QVariantMap{{"name", name}, {"title", title}, {"preview", url}, {"user", true}};
+        row["preview"] = url;
+        row["user"] = true;
+        next << row;
         if (QFileInfo::exists(user + "/previews")) watches << user + "/previews";
         if (QFileInfo::exists(preview)) watches << preview;
     }
@@ -89,6 +102,10 @@ void ThemeCatalog::sample()
     const auto old = watcher.directories() + watcher.files();
     for (const auto &path : old) if (!watches.contains(path)) watcher.removePath(path);
     for (const auto &path : watches) if (!old.contains(path)) watcher.addPath(path);
-    if (next != themes) { themes = next; emit changed(); }
+    if (next != themes || nextBundled != bundledThemes) {
+        themes = next;
+        bundledThemes = nextBundled;
+        emit changed();
+    }
 }
 }
