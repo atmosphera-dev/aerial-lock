@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import AerialLock.Native
+import "PlaybackDemand.js" as PlaybackDemand
 import "ClockFonts.js" as ClockFontLogic
 import Quickshell.Wayland
 import "../../Services"
@@ -760,6 +761,12 @@ Scope {
                 }
             }
 
+            OutputPower {
+                id: outputPower
+                window: bgLoader.Window.window
+                onWindowChanged: bgLoader.reportPowerSource(lockSurface.screen)
+            }
+
             // Never eager: active stays false when
             // no source is configured, so libmpv is not started for
             // nothing. This is resource isolation, not plugin-optionality:
@@ -772,6 +779,14 @@ Scope {
                 source: "LockBackground.qml"
                 readonly property LockBackground background: item as LockBackground
                 property string reportedTrack: ""
+                property bool powerSourceLogged: false
+
+                function reportPowerSource(screen: var): void {
+                    if (powerSourceLogged || !background || !outputPower.window || !screen)
+                        return
+                    powerSourceLogged = true
+                    root.logger.i("playback", "output=" + screen.name + " power-source=" + outputPower.source)
+                }
 
                 Connections {
                     target: bgLoader.background
@@ -788,6 +803,11 @@ Scope {
                 }
 
                 onLoaded: {
+                    background.playbackDemand = Qt.binding(function () {
+                        return PlaybackDemand.playbackDemand({released: !root.locked || background.stopped,
+                            terminalFailure: background.mediaFailed, power: outputPower.power})
+                    })
+                    bgLoader.reportPowerSource(lockSurface.screen)
                     // LockBackground.applySource() runs on the items change;
                     // the list is final by the time the Loader activates.
                     background.items = Qt.binding(function () { return root.bgItems })

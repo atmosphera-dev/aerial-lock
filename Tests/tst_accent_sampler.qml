@@ -108,6 +108,40 @@ TestCase {
         verify(!canvas.isImageLoaded(call.url))
         verify(!canvas.isImageLoading(call.url))
     }
+
+    function test_pause_retains_pending_slot_until_completion_after_resume() {
+        const old = firstCall()
+        fixture.sampler.suspended = true
+        fixture.fakePlayer.position = 1
+        wait(1700)
+        compare(fixture.fakePlayer.submissions, 1)
+        fixture.sampler.suspended = false
+        wait(1700)
+        compare(fixture.fakePlayer.submissions, 1, "wake alone is not decoded progress")
+        fixture.fakePlayer.position = 2
+        wait(1700)
+        compare(fixture.fakePlayer.submissions, 1, "retired command still owns the slot")
+        fixture.fakePlayer.finish(old.id, 0, true)
+        tryCompare(fixture.fakePlayer, "submissions", 2)
+        compare(frames.count, 0)
+        const next = fixture.fakePlayer.calls[1]
+        fixture.fakePlayer.finish(next.id, 0, true)
+        tryCompare(frames, "count", 1)
+    }
+
+    function test_pause_keeps_completed_accent() {
+        const call = firstCall()
+        fixture.fakePlayer.finish(call.id, 0, true)
+        tryVerify(() => fixture.sampler.accent.a > 0.99)
+        const accent = fixture.sampler.accent
+        fixture.sampler.suspended = true
+        compare(fixture.sampler.accent, accent)
+        fixture.sampler.suspended = false
+        fixture.fakePlayer.position = 1
+        wait(1700)
+        compare(fixture.sampler.accent, accent)
+        compare(fixture.fakePlayer.submissions, 1, "a completed track stays sampled")
+    }
     function test_command_deadline_does_not_free_slot() {
         var call = firstCall()
         wait(5200)

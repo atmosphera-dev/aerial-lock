@@ -70,6 +70,7 @@ APPEARANCE_SOURCES := common/appearance-portal.cpp common/appearance-portal.h co
 INPUT_OBJS := $(OBJDIR)/surface-input.o $(OBJDIR)/auth-context.o $(OBJDIR)/auth-client.o $(OBJDIR)/power-actions.o $(OBJDIR)/local-config.o $(OBJDIR)/local-content.o $(OBJDIR)/companion-hint.o $(SNAPSHOT_OBJS) $(OBJDIR)/still-image.o $(OBJDIR)/still-image-resolver.o $(OBJDIR)/moc-still-image-resolver.o $(CONFIG_OBJS)
 INPUT_OBJS += $(OBJDIR)/format-settings.o $(OBJDIR)/formats.o
 INPUT_OBJS += $(OBJDIR)/appearance-portal.o $(OBJDIR)/desktop-appearance.o $(OBJDIR)/moc-appearance-portal.o $(OBJDIR)/moc-desktop-appearance.o
+INPUT_OBJS += $(OBJDIR)/output-power.o $(OBJDIR)/moc-output-power.o
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
 
@@ -199,7 +200,7 @@ supervisor/aerial-lock-supervisor: $(SUPERVISOR_OBJS)
 native/surface-input.moc: native/surface-input.cpp native/surface-input.h native/surface-input.json native/auth-context.h native/power-actions.h native/local-config.h native/local-content.h native/companion-client.h native/formats.h
 	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Quick) $< -o $@
 
-$(OBJDIR)/surface-input.o: native/surface-input.cpp native/surface-input.h native/surface-input.moc native/power-actions.h native/local-config.h native/local-content.h native/companion-client.h $(OBJDIR)/native-config
+$(OBJDIR)/surface-input.o: native/surface-input.cpp native/surface-input.h native/surface-input.moc native/power-actions.h native/output-power.h native/local-config.h native/local-content.h native/companion-client.h $(OBJDIR)/native-config
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Quick Qt6DBus) -o $@
 
 native/auth-context.moc: native/auth-context.h
@@ -233,6 +234,14 @@ $(OBJDIR)/moc-appearance-portal.o: $(OBJDIR)/moc-appearance-portal.cpp $(OBJDIR)
 $(OBJDIR)/moc-desktop-appearance.o: $(OBJDIR)/moc-desktop-appearance.cpp $(OBJDIR)/native-config
 $(filter %appearance-portal.o %desktop-appearance.o,$(INPUT_OBJS)):
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $(filter %.cpp,$^) $$(pkg-config --cflags Qt6Core Qt6DBus) -o $@
+
+$(OBJDIR)/moc-output-power.cpp: native/output-power.h | $(OBJDIR)
+	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Gui) $< -o $@
+
+$(OBJDIR)/output-power.o: native/output-power.cpp native/output-power.h $(OBJDIR)/native-config
+$(OBJDIR)/moc-output-power.o: $(OBJDIR)/moc-output-power.cpp $(OBJDIR)/native-config
+$(filter %output-power.o,$(INPUT_OBJS)):
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $(filter %.cpp,$^) $$(pkg-config --cflags Qt6Gui) -o $@
 
 native/aerial-lock-auth: $(AUTH_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< -lpam
@@ -461,6 +470,7 @@ install: all
 	install -m 644 Modules/Lock/LockBackground.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AccentSampler.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AccentTone.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/PlaybackDemand.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/ThemeHost.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthField.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"

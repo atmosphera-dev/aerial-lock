@@ -20,6 +20,7 @@ Item {
     QtObject {
         id: fakePlayer
         property bool hasVideo: true
+        property real position: 0
         property int nextId: 1
         property int reject: 0
         property int submissions: 0

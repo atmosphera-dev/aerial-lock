@@ -23,6 +23,7 @@ Item {
     // Only a background whose accent is consumed samples; an inactive
     // sampler stays idle and settles afresh when it becomes active.
     property bool active: false
+    property bool suspended: false
     readonly property color accent: internal.accent
     signal samplingFailed(string reason)
     // A decoded frame was read successfully, independently of its palette.
@@ -45,6 +46,8 @@ Item {
         // a settle (or due retry) that found no decoded video waits here, and
         // only then does newly available video re-arm a fresh settle.
         property bool awaitingVideo: false
+        property bool awaitingResumeProgress: false
+        property bool sampled: false
         property var pending: null
         // Qt clears a typed QObject property and notifies when its receiver is
         // destroyed. A QObject wrapper nested in a JS ticket has no such signal.
@@ -102,12 +105,10 @@ Item {
             Qt.callLater(root.tryShot)
     }
 
-    function supersede() {
+    function invalidateSampling() {
         internal.generation++
-        internal.attempt = 0
         internal.eligible = false
         internal.awaitingVideo = false
-        internal.accent = "transparent"
         settleTimer.stop()
         backoff.stop()
         var ticket = internal.pending
@@ -117,12 +118,42 @@ Item {
             if (ticket.commandDone)
                 retire(ticket, false)
         }
-        if (!internal.stopped && internal.usable && root.trackKey.length > 0)
+    }
+
+    function supersede() {
+        invalidateSampling()
+        internal.attempt = 0
+        internal.sampled = false
+        internal.accent = "transparent"
+        armSettle()
+    }
+
+    function armSettle() {
+        if (!internal.stopped && internal.usable && !root.suspended && !internal.awaitingResumeProgress
+                && !internal.sampled && internal.attempt < 3 && root.trackKey.length > 0)
             settleTimer.restart()
+    }
+
+    function suspendSampling() {
+        if (!root.suspended || internal.stopped)
+            return
+        // An interrupted admission did not produce a sample or exhaust a retry.
+        if (current(internal.pending))
+            internal.attempt--
+        internal.awaitingResumeProgress = true
+        invalidateSampling()
+    }
+
+    function observeResumeProgress() {
+        if (root.suspended || !internal.awaitingResumeProgress || !root.player || !root.player.hasVideo)
+            return
+        internal.awaitingResumeProgress = false
+        armSettle()
     }
 
     function tryShot() {
         if (internal.stopped || internal.pending || !internal.eligible || !internal.usable
+                || root.suspended || internal.awaitingResumeProgress || internal.sampled
                 || internal.attempt >= 3 || root.trackKey.length === 0
                 || !root.player)
             return
@@ -213,9 +244,13 @@ Item {
 
     onTrackKeyChanged: supersede()
     onPlayerChanged: supersede()
+    onSuspendedChanged: suspendSampling()
     onShotDirectoryChanged: if (internal.usable) supersede() // a new file location
     // Initial property values may be assigned in any order during creation.
-    Component.onCompleted: supersede()
+    Component.onCompleted: {
+        suspendSampling()
+        supersede()
+    }
     Component.onDestruction: shutdown()
 
     Connections {
@@ -231,12 +266,13 @@ Item {
             return
         internal.awaitingVideo = false
         internal.eligible = false
-        settleTimer.restart()
+        armSettle()
     }
     Connections {
         target: root.player
         ignoreUnknownSignals: true
         function onHasVideoChanged() { root.videoAvailabilityChanged() }
+        function onPositionChanged() { root.observeResumeProgress() }
     }
     // Let mpv decode real content before grabbing (a shot at track start
     // can catch a black or stale frame).
@@ -304,6 +340,7 @@ Item {
                 const seed = AccentTone.seedFromPixels(pixels, width, height)
                 if (internal.pending === ticket && root.current(ticket)
                         && generation === internal.generation) {
+                    internal.sampled = true
                     internal.accent = seed ? Qt.hsla(seed.h, seed.s, seed.l, 1) : "transparent"
                     root.frameObserved(ticket.track)
                 }

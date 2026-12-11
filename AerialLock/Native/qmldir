@@ -1,2 +1,3 @@
 module AerialLock.Native
 typeinfo native.qmltypes
+depends QtQuick

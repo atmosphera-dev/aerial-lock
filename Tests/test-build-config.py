@@ -124,6 +124,7 @@ def paths(fixture, runtime):
         "local-content.o", "companion-hint.o", "owned-directory.o", "content-snapshot.o", "clip-details.o",
         "formats.o", "format-settings.o",
         "appearance-portal.o", "desktop-appearance.o", "moc-appearance-portal.o", "moc-desktop-appearance.o",
+        "output-power.o", "moc-output-power.o",
         "still-image.o", "still-image-resolver.o", "moc-still-image-resolver.o",
         "aerial-main.o", "aerial-service.o", "companion_adaptor.o", "policy-monitor.o",
         "job-object.o", "job_adaptor.o", "aerialctl.o",

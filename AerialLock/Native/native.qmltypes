@@ -2,6 +2,18 @@ import QtQuick.tooling 1.2
 
 Module {
     Component {
+        name: "Aerial::OutputPower"
+        prototype: "QObject"
+        exports: ["AerialLock.Native/OutputPower 1.0"]
+        Property { name: "window"; type: "QWindow"; isPointer: true; notify: "windowChanged" }
+        Property { name: "sysfsRoot"; type: "QString"; notify: "sysfsRootChanged" }
+        Property { name: "power"; type: "QString"; isReadonly: true; notify: "observationChanged" }
+        Property { name: "source"; type: "QString"; isReadonly: true; notify: "observationChanged" }
+        Signal { name: "windowChanged" }
+        Signal { name: "sysfsRootChanged" }
+        Signal { name: "observationChanged" }
+    }
+    Component {
         name: "Aerial::DesktopAppearance"
         prototype: "QObject"
         exports: ["AerialLock.Native/DesktopAppearance 1.0"]

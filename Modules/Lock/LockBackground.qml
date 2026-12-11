@@ -1,5 +1,6 @@
 import QtQuick
 import MpvQml
+import "PlaybackDemand.js" as PlaybackDemand
 
 // Video background for a lock surface. Pure scenery: no config access, no
 // PAM, no input. The parent (Lock.qml) injects items after load and calls
@@ -23,6 +24,10 @@ Item {
     // grabs, and whether this background's accent is the consumed one.
     property string frameDirectory: ""
     property bool samplingActive: false
+    // Lock supplies the per-output decision. The default is for standalone
+    // scenery (no output facts), including the renderer fixtures.
+    property string playbackDemand: PlaybackDemand.playbackDemand({released: stopped,
+        terminalFailure: mediaFailed, power: "unknown"})
 
     signal loadFailed(string message)
     signal frameObserved(string path)
@@ -71,7 +76,6 @@ Item {
         if (playbackStopped || !videoPlayer.coreAvailable)
             return
         playbackStopped = true
-        videoPlayer.paused = true
         videoPlayer.stop(false)
     }
 
@@ -95,7 +99,7 @@ Item {
     // not construction.
     function applySource() {
         resetPresentation()
-        if (stopped || mediaFailed || items.length === 0)
+        if (playbackDemand === "stop" || items.length === 0)
             return
         var first = true
         activePath = items[0].path || ""
@@ -146,6 +150,7 @@ Item {
         trackKey: root.currentFilename
         shotDirectory: root.frameDirectory
         active: root.samplingActive
+        suspended: root.playbackDemand === "pause"
         onSamplingFailed: function (reason) { root.loadFailed(reason) }
         onFrameObserved: function (path) {
             if (!root.stopped && !root.mediaFailed && videoPlayer.rendererReady)
@@ -161,6 +166,7 @@ Item {
         // Native readiness must be allowed before loading yields hasVideo.
         // The renderer's blank target exposes the solid surface until then.
         visible: !root.stopped && !root.mediaFailed
+        paused: root.playbackDemand !== "play"
         mute: true
         fillMode: "preserveAspectCrop"
         // A lone file loops seamlessly (loopFile); anything else is a

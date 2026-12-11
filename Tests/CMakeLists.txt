@@ -24,6 +24,11 @@ target_link_libraries(native-input-probe PRIVATE
     Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
 
 enable_testing()
+add_executable(output-power-test output-power-test.cpp
+    "${AERIAL_LOCK_SOURCE}/native/output-power.cpp" "${AERIAL_LOCK_SOURCE}/native/output-power.h")
+set_target_properties(output-power-test PROPERTIES AUTOMOC ON)
+target_link_libraries(output-power-test PRIVATE Qt6::Gui Qt6::Test)
+add_test(NAME output-power COMMAND output-power-test)
 add_executable(still-image-test still-image-test.cpp "${AERIAL_LOCK_SOURCE}/common/still-image.cpp"
     "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.h")
 set_target_properties(still-image-test PROPERTIES AUTOMOC ON)
