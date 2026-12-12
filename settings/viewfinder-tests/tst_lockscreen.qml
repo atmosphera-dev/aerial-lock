@@ -53,6 +53,40 @@ Item {
                 verify(theme.previewFontsReady)
         }
 
+        function test_builtin_edit_reset_dialog() {
+            const name = "Macintosh.qml"
+            const drawer = findChild(lock, "resetThemeDrawer")
+            const action = () => findChild(lock, "themeAction_" + name)
+            const copied = () => lock.themes.find(row => row.name === name).userCopy
+            verify(!copied())
+            try {
+                tryCompare(action(), "glyph", "pencil")
+                reveal(action())
+                mouseClick(action())
+                tryVerify(copied)
+                tryCompare(action(), "glyph", "rotate-ccw")
+                for (const confirm of [false, true]) {
+                    const reset = action()
+                    reveal(reset)
+                    reset.forceActiveFocus(Qt.TabFocusReason)
+                    verify(reset.activeFocus)
+                    keyClick(Qt.Key_Space)
+                    tryCompare(drawer, "opened", true)
+                    compare(drawer.title, "Reset Macintosh?")
+                    const cancel = findChild(drawer.contentItem, "cancelThemeReset")
+                    tryCompare(cancel, "activeFocus", true)
+                    if (confirm) mouseClick(findChild(drawer.contentItem, "confirmThemeReset"))
+                    else keyClick(Qt.Key_Space)
+                    tryCompare(drawer, "opened", false)
+                    tryVerify(() => copied() === !confirm)
+                }
+                tryCompare(action(), "glyph", "pencil")
+            } finally {
+                drawer.close()
+                if (copied()) Harness.removeUserTheme(name)
+            }
+        }
+
         function test_details_selection_and_preview() {
             const placement = findChild(lock, "detailsPosition_name_top-right")
             const captionCenter = findChild(lock, "detailsPosition_caption_center")

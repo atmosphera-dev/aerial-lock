@@ -13,10 +13,14 @@ public:
     QVariantList rows() const { return themes; }
     QVariantList bundledRows() const { return bundledThemes; }
     QVariantList clockFonts() const { return fonts; }
+    bool copyBuiltinTheme(const QString &name);
+    bool removeUserTheme(const QString &name);
 signals:
     void changed();
     void clockFontsChanged();
 private:
+    bool isInstalledBuiltin(const QString &name) const;
+    void resample();
     void sample();
     Client::ServiceConnection &service;
     QFileSystemWatcher watcher;

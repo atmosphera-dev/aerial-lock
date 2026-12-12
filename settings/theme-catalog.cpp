@@ -1,5 +1,6 @@
 #include "theme-catalog.h"
 #include "common/bundled-themes.h"
+#include "common/owned-directory.h"
 #include "viewfinder-fonts.h"
 #include <QDir>
 #include <QFile>
@@ -25,11 +26,50 @@ QVariantMap bundledRow(const QString &name)
 ThemeCatalog::ThemeCatalog(Client::ServiceConnection &service, QObject *parent) : QObject(parent), service(service)
 {
     connect(&service, &Client::ServiceConnection::changed, this, &ThemeCatalog::sample);
-    const auto invalidated = [this] { user.clear(); sample(); };
-    connect(&watcher, &QFileSystemWatcher::directoryChanged, this, invalidated);
-    connect(&watcher, &QFileSystemWatcher::fileChanged, this, invalidated);
+    connect(&watcher, &QFileSystemWatcher::directoryChanged, this, &ThemeCatalog::resample);
+    connect(&watcher, &QFileSystemWatcher::fileChanged, this, &ThemeCatalog::resample);
     sample();
 }
+
+void ThemeCatalog::resample()
+{
+    if (!service.ready()) return;
+    user.clear();
+    sample();
+}
+
+bool ThemeCatalog::isInstalledBuiltin(const QString &name) const
+{
+    return !bundle.isEmpty() && !user.isEmpty() && bundledThemeIds().contains(name)
+        && QFileInfo(bundle + '/' + name).isFile();
+}
+
+bool ThemeCatalog::copyBuiltinTheme(const QString &name)
+{
+    if (!isInstalledBuiltin(name)) return false;
+    QFile source(bundle + '/' + name);
+    if (!source.open(QIODevice::ReadOnly)) return false;
+    const auto bytes = source.readAll();
+    if (source.error() != QFileDevice::NoError || bytes.isEmpty()) return false;
+    OwnedDirectory themesDir(user, true);
+    themesDir.createFile(name, bytes);
+    const bool applied = themesDir.lastMutation() != OwnedDirectory::Mutation::NotApplied;
+    resample();
+    return applied;
+}
+
+bool ThemeCatalog::removeUserTheme(const QString &name)
+{
+    if (!isInstalledBuiltin(name)) return false;
+    OwnedDirectory themesDir(user);
+    struct stat identity{};
+    if (!themesDir.identity(name, identity)) return false;
+    themesDir.remove(name, identity);
+    const bool applied = themesDir.lastMutation() != OwnedDirectory::Mutation::NotApplied;
+    resample();
+    return applied;
+}
+
 void ThemeCatalog::sample()
 {
     if (!service.ready()) return;
@@ -46,7 +86,15 @@ void ThemeCatalog::sample()
     QMap<QString, QString> files;
     for (const auto &root : {bundle, user}) for (const auto &name : QDir(root).entryList({"*.qml"}, QDir::Files, QDir::Name)) files[name] = root;
     QVariantList nextBundled;
-    for (const auto &name : installedBundledThemes(bundleRoot)) nextBundled << bundledRow(name);
+    const auto installed = installedBundledThemes(bundleRoot);
+    for (const auto &name : installed) {
+        auto row = bundledRow(name);
+        row.insert("bundled", true);
+        row.insert("userCopy", files.value(name) == user);
+        row.insert("userOnly", false);
+        row.insert("path", bundle + '/' + name);
+        nextBundled << row;
+    }
     auto order = bundledThemeIds();
     for (const auto &name : files.keys()) if (!order.contains(name)) order << name;
     QVariantList next; QStringList watches;
@@ -62,6 +110,11 @@ void ThemeCatalog::sample()
         if (!files.contains(name)) continue;
         const auto root = files.value(name);
         auto row = bundledRow(name);
+        const bool bundled = installed.contains(name);
+        row.insert("bundled", bundled);
+        row.insert("userCopy", bundled && root == user);
+        row.insert("userOnly", !bundled && root == user);
+        row.insert("path", root + '/' + name);
         if (root != user) {
             next << row;
             continue;
@@ -94,6 +147,7 @@ void ThemeCatalog::sample()
         row["preview"] = url;
         row["user"] = true;
         next << row;
+        watches << root + '/' + name;
         if (QFileInfo::exists(user + "/previews")) watches << user + "/previews";
         if (QFileInfo::exists(preview)) watches << preview;
     }

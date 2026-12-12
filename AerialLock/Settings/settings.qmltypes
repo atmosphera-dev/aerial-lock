@@ -45,6 +45,8 @@ Module {
             Parameter { name: "scope"; type: "QStringList" }
         }
         Method { name: "themePreview"; type: "QVariantMap"; Parameter { name: "theme"; type: "QString" } Parameter { name: "at"; type: "QDateTime" } }
+        Method { name: "copyBuiltinTheme"; type: "bool"; Parameter { name: "name"; type: "QString" } }
+        Method { name: "removeUserTheme"; type: "bool"; Parameter { name: "name"; type: "QString" } }
         Method { name: "clockFontFile"; type: "QUrl"; Parameter { name: "relative"; type: "QString" } }
         Method { name: "clockFontSample"; type: "QString"; Parameter { name: "at"; type: "QDateTime" } }
         Method { name: "setClockFont"; Parameter { name: "theme"; type: "QString" } Parameter { name: "family"; type: "QString" } }

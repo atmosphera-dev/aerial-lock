@@ -559,6 +559,45 @@ private slots:
         f.controller->edit("theme", "Enfield.qml"); QTRY_VERIFY(!f.control("theme").value("pending").toBool());
         QCOMPARE(f.control("theme").value("value").toString(), QString("Enfield.qml"));
     }
+    void builtinThemeCopyAndReset()
+    {
+        Fixture f;
+        QVERIFY(f.start());
+        auto &settings = *f.controller;
+        const auto themes = QFileInfo(f.paths.config).absolutePath() + "/themes";
+        const auto path = themes + "/Macintosh.qml";
+        for (const auto &name : {"../Macintosh.qml", "User.qml", "macintosh.qml", "Macintosh.qml/"}) {
+            QVERIFY(!settings.copyBuiltinTheme(name));
+            QVERIFY(!settings.removeUserTheme(name));
+        }
+        QVERIFY(!QFileInfo::exists(themes));
+        QVERIFY(settings.copyBuiltinTheme("Macintosh.qml"));
+        QCOMPARE(QDir(themes).entryList(QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"Macintosh.qml"});
+        QFile bundled(f.paths.bundle + "/Themes/Macintosh.qml");
+        QVERIFY(bundled.open(QIODevice::ReadOnly));
+        QFile copied(path);
+        QVERIFY(copied.open(QIODevice::ReadOnly));
+        QCOMPARE(copied.readAll(), bundled.readAll());
+        copied.close();
+        QVERIFY(copied.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(copied.write("edited"), 6);
+        copied.close();
+        QVERIFY(!settings.copyBuiltinTheme("Macintosh.qml"));
+        QVERIFY(copied.open(QIODevice::ReadOnly));
+        QCOMPARE(copied.readAll(), QByteArray("edited"));
+        copied.close();
+        QFile other(themes + "/User.qml");
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        other.write("keep");
+        other.close();
+        QVERIFY(!settings.removeUserTheme("User.qml"));
+        QVERIFY(settings.themes()->rows().first().toMap().value("userCopy").toBool());
+        QVERIFY(settings.removeUserTheme("Macintosh.qml"));
+        QVERIFY(!copied.exists());
+        QVERIFY(other.exists());
+        QVERIFY(!settings.themes()->rows().first().toMap().value("userCopy").toBool());
+        QVERIFY(!settings.removeUserTheme("Macintosh.qml"));
+    }
     void previewsHaveOneCatalogBudget()
     {
         Fixture f; QVERIFY(f.start()); auto *catalog = f.controller->themes();

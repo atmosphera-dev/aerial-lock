@@ -153,13 +153,23 @@ QByteArray OwnedDirectory::read(const QString &relative, qint64 maximum, bool *o
 
 bool OwnedDirectory::replace(const QString &relative, const QByteArray &bytes) const
 {
+    return publish(relative, bytes, true);
+}
+
+bool OwnedDirectory::createFile(const QString &relative, const QByteArray &bytes) const
+{
+    return publish(relative, bytes, false);
+}
+
+bool OwnedDirectory::publish(const QString &relative, const QByteArray &bytes, bool overwrite) const
+{
     mutation = Mutation::NotApplied;
     QByteArray name;
     const int dir = parent(relative, true, name);
     if (dir < 0) return false;
     struct stat before{};
     const bool exists = fstatat(dir, name.constData(), &before, AT_SYMLINK_NOFOLLOW) == 0;
-    if (exists && (!S_ISREG(before.st_mode) || before.st_uid != getuid() || before.st_nlink != 1)) { close(dir); return false; }
+    if (exists && (!overwrite || !S_ISREG(before.st_mode) || before.st_uid != getuid() || before.st_nlink != 1)) { close(dir); return false; }
     const auto temporary = ".write-" + QUuid::createUuid().toByteArray(QUuid::Id128);
     const int file = openat(dir, temporary.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (file < 0) { close(dir); return false; }
@@ -172,7 +182,8 @@ bool OwnedDirectory::replace(const QString &relative, const QByteArray &bytes) c
     }
     const bool synced = offset == bytes.size() && fsync(file) == 0;
     close(file);
-    const bool applied = synced && renameat(dir, temporary.constData(), dir, name.constData()) == 0;
+    const bool applied = synced && (overwrite ? renameat(dir, temporary.constData(), dir, name.constData())
+                                              : renameat2(dir, temporary.constData(), dir, name.constData(), RENAME_NOREPLACE)) == 0;
     if (!applied) unlinkat(dir, temporary.constData(), 0);
     else mutation = fsync(dir) == 0 ? Mutation::Durable : Mutation::Unsynchronized;
     close(dir);

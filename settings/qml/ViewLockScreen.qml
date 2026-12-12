@@ -16,6 +16,7 @@ ViewPage {
     readonly property var themes: randomTheme ? controller.themes.bundledRows : controller.themes.rows
     readonly property string fixedTheme: controls.theme?.value ?? "Macintosh.qml"
     property string randomPreviewTheme: ""
+    property string themeActionMessage: ""
     readonly property string selectedTheme: randomTheme ? randomPreviewTarget() : fixedTheme
     readonly property var selectedRow: themes.find(theme => theme.name === selectedTheme)
     readonly property string selectedTitle: selectedRow?.title ?? selectedTheme
@@ -45,6 +46,16 @@ ViewPage {
     function activateTheme(theme: string): void {
         if (randomTheme) randomPreviewTheme = theme
         else controller.edit("theme", theme)
+    }
+    function editOrResetTheme(row: var): void {
+        themeActionMessage = ""
+        if (row.userCopy) {
+            resetTheme.themeName = row.name
+            resetTheme.themeTitle = row.title
+            resetTheme.open()
+        } else if (!controller.copyBuiltinTheme(row.name)) {
+            themeActionMessage = qsTr("Could not create an edited copy of %1.").arg(row.title)
+        }
     }
     function preview(theme: string): var {
         // Read the notify-backed dependencies before querying the projection.
@@ -360,11 +371,36 @@ ViewPage {
                                 source: visible ? themeTile.modelData.preview : ""
                             }
                         }
-                        VF.Readout { Layout.fillWidth: true; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; text: themeTile.text }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            VF.Readout { Layout.fillWidth: true; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter; text: themeTile.text }
+                            VF.Button {
+                                id: themeAction
+                                objectName: "themeAction_" + themeTile.modelData.name
+                                visible: themeTile.modelData.bundled
+                                enabled: root.controller.panel === "settings"
+                                kind: "quiet"
+                                glyph: themeTile.modelData.userCopy ? "rotate-ccw" : "pencil"
+                                implicitHeight: 28
+                                Accessible.name: themeTile.modelData.userCopy
+                                    ? qsTr("Reset %1").arg(themeTile.modelData.title)
+                                    : qsTr("Edit %1").arg(themeTile.modelData.title)
+                                C.ToolTip.visible: hovered
+                                C.ToolTip.text: Accessible.name
+                                onClicked: root.editOrResetTheme(themeTile.modelData)
+                            }
+                        }
                     }
                     onClicked: root.activateTheme(modelData.name)
                 }
             }
+        }
+        VF.Txt {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: root.themeActionMessage
+            color: VF.Viewfinder.rec
         }
         VF.SwitchCell {
             objectName: "viewRandomTheme"
@@ -492,6 +528,34 @@ ViewPage {
                 onToggled: checked => root.controller.edit(modelData[0], checked)
             }
         }
+    }
+    VF.Drawer {
+        id: resetTheme
+        objectName: "resetThemeDrawer"
+        property string themeName: ""
+        property string themeTitle: ""
+        title: qsTr("Reset %1?").arg(themeTitle)
+        onOpened: cancelThemeReset.forceActiveFocus()
+        VF.Txt {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+            maximumLineCount: 8
+            text: qsTr("Your edited copy in ~/.config/aerial-lock/themes/ will be deleted and the built-in theme will be used again.")
+        }
+        footer: [
+            VF.Button { id: cancelThemeReset; objectName: "cancelThemeReset"; text: qsTr("Cancel"); onClicked: resetTheme.close() },
+            VF.Button {
+                objectName: "confirmThemeReset"
+                kind: "destructive"
+                text: qsTr("Reset")
+                onClicked: {
+                    if (!root.controller.removeUserTheme(resetTheme.themeName))
+                        root.themeActionMessage = qsTr("Could not reset %1.").arg(resetTheme.themeTitle)
+                    resetTheme.close()
+                }
+            }
+        ]
     }
     VF.Drawer {
         id: colorDrawer
