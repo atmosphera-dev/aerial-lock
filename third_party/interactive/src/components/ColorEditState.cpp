@@ -44,8 +44,25 @@ void ColorEditState::synchronize(const QColor &value)
 {
     if (!value.isValid()) return;
     m_authority = value;
-    if (sameRgba(m_color, value)) return;
-    adopt(value);
+    if (m_opaque && m_authority.alphaF() != 1) m_authority.setAlphaF(1);
+    if (sameRgba(m_color, m_authority)) return;
+    adopt(m_authority);
+    notify();
+}
+void ColorEditState::setPlaneModel(PlaneModel model)
+{
+    if (m_planeModel == model) return;
+    m_planeModel = model;
+    emit planeModelChanged();
+}
+void ColorEditState::setOpaque(bool opaque)
+{
+    if (m_opaque == opaque) return;
+    m_opaque = opaque;
+    if (m_opaque) {
+        if (m_authority.alphaF() != 1) m_authority.setAlphaF(1);
+        if (m_color.alphaF() != 1) m_color.setAlphaF(1);
+    }
     notify();
 }
 void ColorEditState::setMode(int mode)
@@ -78,6 +95,10 @@ void ColorEditState::setDraft(const QString &field, const QString &value)
     m_drafts.insert(field, {value, {}});
     notify();
 }
+void ColorEditState::revert(const QString &field)
+{
+    if (m_drafts.remove(field)) notify();
+}
 bool ColorEditState::commit(const QString &field)
 {
     if (!pending(field)) return true;
@@ -88,17 +109,20 @@ bool ColorEditState::commit(const QString &field)
     QString message;
     if (field == "hex") {
         static const QRegularExpression hex("^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$");
-        valid = hex.match(input).hasMatch();
-        if (valid) value = QColor::fromString(input);
-        message = "Use #RRGGBB or #AARRGGBB.";
+        static const QRegularExpression opaqueHex("^(?:#?[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})$");
+        valid = (m_opaque ? opaqueHex : hex).match(input).hasMatch();
+        if (valid) value = QColor::fromString(input.startsWith('#') ? input : '#' + input);
+        message = m_opaque ? "Needs 6 hex digits" : "Use #RRGGBB or #AARRGGBB.";
     } else {
         bool parsed = false;
         channel = input.toDouble(&parsed);
         const bool rgb = field.startsWith("rgb") && !field.endsWith("Alpha");
+        static const QRegularExpression integer("^[0-9]+$");
         const double maximum = rgb ? 255 : field.endsWith("Hue") ? 360 : 100;
         valid = parsed && std::isfinite(channel) && channel >= 0 && channel <= maximum
-            && (!rgb || std::floor(channel) == channel);
-        message = rgb ? "0-255, integer"
+            && (!rgb || (m_opaque ? integer.match(input).hasMatch() : std::floor(channel) == channel))
+            && !(m_opaque && field.endsWith("Alpha"));
+        message = rgb ? (m_opaque ? "0 to 255" : "0-255, integer")
             : field.endsWith("Hue") ? "0-360 deg" : "0-100%";
         if (valid) {
             if (field == "rgbRed") value.setRedF(channel / 255);
@@ -169,15 +193,19 @@ void ColorEditState::editPlane(double saturation, double lightness)
 {
     if (unit(saturation) && unit(lightness)) publishHsl(m_hue, saturation, lightness);
 }
+void ColorEditState::editPlaneHsv(double saturation, double value)
+{
+    if (unit(saturation) && unit(value)) publishHsv(m_hue, saturation, value);
+}
 void ColorEditState::editHue(double degrees)
 {
     if (!std::isfinite(degrees) || degrees < 0 || degrees > 360) return;
-    if (m_mode == 2) publishHsv(degrees, m_hsvS, m_hsvV);
+    if (m_planeModel == Hsv || (m_planeModel == Auto && m_mode == 2)) publishHsv(degrees, m_hsvS, m_hsvV);
     else publishHsl(degrees, m_hslS, m_hslL);
 }
 void ColorEditState::editOpacity(double alpha)
 {
-    if (!unit(alpha) || opacity() == alpha) return;
+    if (m_opaque || !unit(alpha) || opacity() == alpha) return;
     QColor value = m_color;
     value.setAlphaF(alpha);
     if (value == m_color) return;

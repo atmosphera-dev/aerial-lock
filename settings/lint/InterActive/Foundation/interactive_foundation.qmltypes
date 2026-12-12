@@ -163,6 +163,11 @@ Module {
         prototype: "QQuickPaintedItem"
         exports: ["InterActive.Foundation/ColorPlaneSurface 1.0"]
         exportMetaObjectRevisions: [256]
+        Enum {
+            name: "Model"
+            lineNumber: 15
+            values: ["Hsl", "Hsv"]
+        }
         Property {
             name: "hue"
             type: "double"
@@ -173,7 +178,18 @@ Module {
             lineNumber: 12
             isFinal: true
         }
-        Signal { name: "hueChanged"; lineNumber: 26 }
+        Property {
+            name: "model"
+            type: "Model"
+            read: "model"
+            write: "setModel"
+            notify: "modelChanged"
+            index: 1
+            lineNumber: 13
+            isFinal: true
+        }
+        Signal { name: "hueChanged"; lineNumber: 31 }
+        Signal { name: "modelChanged"; lineNumber: 32 }
     }
     Component {
         file: "TokenGroups.h"

@@ -7,6 +7,74 @@ class ColorEditStateTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void opaqueHsvRoundTrip()
+    {
+        ColorEditState state;
+        state.setPlaneModel(ColorEditState::Hsv);
+        state.setOpaque(true);
+        connect(&state, &ColorEditState::colorEdited, &state, [&state](const QColor &color) {
+            state.synchronize(color.toRgb());
+        });
+        state.synchronize(QColor("#40123456"));
+        QCOMPARE(state.colorValue().alphaF(), 1.0);
+        QCOMPARE(state.currentColor(), QColor("#123456"));
+        state.editPlaneHsv(.75, .5);
+        QCOMPARE(state.hsvSaturation(), .75);
+        QCOMPARE(state.value(), .5);
+        state.editHue(120);
+        QCOMPARE(state.hsvSaturation(), .75);
+        QCOMPARE(state.value(), .5);
+        QCOMPARE(state.currentColor().name(), QString("#208020"));
+        state.editPlaneHsv(0, .5);
+        QCOMPARE(state.hue(), 120.0);
+        QCOMPARE(state.currentColor().name(), QString("#808080"));
+        state.editPlaneHsv(.75, 0);
+        state.editHue(240);
+        state.synchronize(QColor(Qt::black));
+        QCOMPARE(state.hue(), 240.0);
+        QCOMPARE(state.hsvSaturation(), .75);
+        state.editPlaneHsv(.75, .5);
+        QCOMPARE(state.currentColor().name(), QString("#202080"));
+        state.synchronize(QColor("#484848"));
+        QCOMPARE(state.hue(), 240.0);
+        state.editOpacity(.25);
+        QCOMPARE(state.opacity(), 1.0);
+    }
+    void opaqueFields()
+    {
+        ColorEditState state;
+        state.setOpaque(true);
+        connect(&state, &ColorEditState::colorEdited, &state, &ColorEditState::synchronize);
+        state.setDraft("hex", "#abc");
+        QVERIFY(state.commit("hex"));
+        QCOMPARE(state.text("hex"), QString("#AABBCC"));
+        state.setDraft("hex", "1a2233");
+        QVERIFY(state.commit("hex"));
+        QCOMPARE(state.text("hex"), QString("#1A2233"));
+        for (const auto &text : {"#601A2233", "1A223300", "#hello"}) {
+            state.setDraft("hex", text);
+            QVERIFY(!state.commit("hex"));
+            QCOMPARE(state.error("hex"), QString("Needs 6 hex digits"));
+            QCOMPARE(state.currentColor(), QColor("#1A2233"));
+        }
+        state.revert("hex");
+        QVERIFY(!state.pending("hex"));
+        QCOMPARE(state.text("hex"), QString("#1A2233"));
+        for (const auto &text : {"-1", "256", "1.0", "1e1"}) {
+            state.setDraft("rgbGreen", text);
+            QVERIFY(!state.commit("rgbGreen"));
+            QCOMPARE(state.error("rgbGreen"), QString("0 to 255"));
+            QCOMPARE(state.currentColor(), QColor("#1A2233"));
+        }
+        state.setDraft("rgbGreen", "255");
+        QVERIFY(state.commit("rgbGreen"));
+        state.setDraft("rgbBlue", "0");
+        QVERIFY(state.commit("rgbBlue"));
+        QCOMPARE(state.text("hex"), QString("#1AFF00"));
+        state.setDraft("rgbAlpha", "10");
+        QVERIFY(!state.commit("rgbAlpha"));
+        QCOMPARE(state.opacity(), 1.0);
+    }
     void precisionAndFeedback()
     {
         ColorEditState state;

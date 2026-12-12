@@ -1,0 +1,385 @@
+diff --git a/src/components/ColorEditState.cpp b/src/components/ColorEditState.cpp
+index 980a683..0089b59 100644
+--- a/src/components/ColorEditState.cpp
++++ b/src/components/ColorEditState.cpp
+@@ -44,8 +44,25 @@ void ColorEditState::synchronize(const QColor &value)
+ {
+     if (!value.isValid()) return;
+     m_authority = value;
+-    if (sameRgba(m_color, value)) return;
+-    adopt(value);
++    if (m_opaque && m_authority.alphaF() != 1) m_authority.setAlphaF(1);
++    if (sameRgba(m_color, m_authority)) return;
++    adopt(m_authority);
++    notify();
++}
++void ColorEditState::setPlaneModel(PlaneModel model)
++{
++    if (m_planeModel == model) return;
++    m_planeModel = model;
++    emit planeModelChanged();
++}
++void ColorEditState::setOpaque(bool opaque)
++{
++    if (m_opaque == opaque) return;
++    m_opaque = opaque;
++    if (m_opaque) {
++        if (m_authority.alphaF() != 1) m_authority.setAlphaF(1);
++        if (m_color.alphaF() != 1) m_color.setAlphaF(1);
++    }
+     notify();
+ }
+ void ColorEditState::setMode(int mode)
+@@ -78,6 +95,10 @@ void ColorEditState::setDraft(const QString &field, const QString &value)
+     m_drafts.insert(field, {value, {}});
+     notify();
+ }
++void ColorEditState::revert(const QString &field)
++{
++    if (m_drafts.remove(field)) notify();
++}
+ bool ColorEditState::commit(const QString &field)
+ {
+     if (!pending(field)) return true;
+@@ -88,17 +109,20 @@ bool ColorEditState::commit(const QString &field)
+     QString message;
+     if (field == "hex") {
+         static const QRegularExpression hex("^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$");
+-        valid = hex.match(input).hasMatch();
+-        if (valid) value = QColor::fromString(input);
+-        message = "Use #RRGGBB or #AARRGGBB.";
++        static const QRegularExpression opaqueHex("^(?:#?[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})$");
++        valid = (m_opaque ? opaqueHex : hex).match(input).hasMatch();
++        if (valid) value = QColor::fromString(input.startsWith('#') ? input : '#' + input);
++        message = m_opaque ? "Needs 6 hex digits" : "Use #RRGGBB or #AARRGGBB.";
+     } else {
+         bool parsed = false;
+         channel = input.toDouble(&parsed);
+         const bool rgb = field.startsWith("rgb") && !field.endsWith("Alpha");
++        static const QRegularExpression integer("^[0-9]+$");
+         const double maximum = rgb ? 255 : field.endsWith("Hue") ? 360 : 100;
+         valid = parsed && std::isfinite(channel) && channel >= 0 && channel <= maximum
+-            && (!rgb || std::floor(channel) == channel);
+-        message = rgb ? "0-255, integer"
++            && (!rgb || (m_opaque ? integer.match(input).hasMatch() : std::floor(channel) == channel))
++            && !(m_opaque && field.endsWith("Alpha"));
++        message = rgb ? (m_opaque ? "0 to 255" : "0-255, integer")
+             : field.endsWith("Hue") ? "0-360 deg" : "0-100%";
+         if (valid) {
+             if (field == "rgbRed") value.setRedF(channel / 255);
+@@ -169,15 +193,19 @@ void ColorEditState::editPlane(double saturation, double lightness)
+ {
+     if (unit(saturation) && unit(lightness)) publishHsl(m_hue, saturation, lightness);
+ }
++void ColorEditState::editPlaneHsv(double saturation, double value)
++{
++    if (unit(saturation) && unit(value)) publishHsv(m_hue, saturation, value);
++}
+ void ColorEditState::editHue(double degrees)
+ {
+     if (!std::isfinite(degrees) || degrees < 0 || degrees > 360) return;
+-    if (m_mode == 2) publishHsv(degrees, m_hsvS, m_hsvV);
++    if (m_planeModel == Hsv || (m_planeModel == Auto && m_mode == 2)) publishHsv(degrees, m_hsvS, m_hsvV);
+     else publishHsl(degrees, m_hslS, m_hslL);
+ }
+ void ColorEditState::editOpacity(double alpha)
+ {
+-    if (!unit(alpha) || opacity() == alpha) return;
++    if (m_opaque || !unit(alpha) || opacity() == alpha) return;
+     QColor value = m_color;
+     value.setAlphaF(alpha);
+     if (value == m_color) return;
+diff --git a/src/components/ColorEditState.h b/src/components/ColorEditState.h
+index 17582f4..3ca186c 100644
+--- a/src/components/ColorEditState.h
++++ b/src/components/ColorEditState.h
+@@ -17,18 +17,28 @@ class ColorEditState : public QObject
+     Q_PROPERTY(double hue READ hue NOTIFY changed FINAL)
+     Q_PROPERTY(double saturation READ saturation NOTIFY changed FINAL)
+     Q_PROPERTY(double lightness READ lightness NOTIFY changed FINAL)
++    Q_PROPERTY(double hsvSaturation READ hsvSaturation NOTIFY changed FINAL)
++    Q_PROPERTY(double value READ value NOTIFY changed FINAL)
++    Q_PROPERTY(PlaneModel planeModel READ planeModel WRITE setPlaneModel NOTIFY planeModelChanged FINAL)
++    Q_PROPERTY(bool opaque READ opaque WRITE setOpaque NOTIFY changed FINAL)
+     Q_PROPERTY(double opacity READ opacity NOTIFY changed FINAL)
+     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY changed FINAL)
+     Q_PROPERTY(int revision READ revision NOTIFY changed FINAL)
+     Q_PROPERTY(QVariantMap fields READ fields NOTIFY changed FINAL)
+     Q_PROPERTY(QString argb READ argb NOTIFY changed FINAL)
+ public:
++    enum PlaneModel { Auto, Hsl, Hsv };
++    Q_ENUM(PlaneModel)
+     explicit ColorEditState(QObject *parent = nullptr);
+     QColor colorValue() const { return m_authority; }
+     QColor currentColor() const { return m_color; }
+     double hue() const { return m_hue; }
+     double saturation() const { return m_hslS; }
+     double lightness() const { return m_hslL; }
++    double hsvSaturation() const { return m_hsvS; }
++    double value() const { return m_hsvV; }
++    PlaneModel planeModel() const { return m_planeModel; }
++    bool opaque() const { return m_opaque; }
+     double opacity() const { return m_color.alphaF(); }
+     int mode() const { return m_mode; }
+     int revision() const { return m_revision; }
+@@ -36,16 +46,21 @@ public:
+     QString argb() const { return m_color.name(QColor::HexArgb).toUpper(); }
+     void synchronize(const QColor &value);
+     void setMode(int mode);
++    void setPlaneModel(PlaneModel model);
++    void setOpaque(bool opaque);
+     Q_INVOKABLE QString text(const QString &field) const;
+     Q_INVOKABLE QString error(const QString &field) const;
+     Q_INVOKABLE bool pending(const QString &field) const;
+     Q_INVOKABLE void setDraft(const QString &field, const QString &text);
+     Q_INVOKABLE bool commit(const QString &field);
++    Q_INVOKABLE void revert(const QString &field);
+     Q_INVOKABLE void editPlane(double saturation, double lightness);
++    Q_INVOKABLE void editPlaneHsv(double saturation, double value);
+     Q_INVOKABLE void editHue(double degrees);
+     Q_INVOKABLE void editOpacity(double opacity);
+ signals:
+     void changed();
++    void planeModelChanged();
+     void colorEdited(const QColor &value);
+ private:
+     struct Draft { QString text; QString error; };
+@@ -63,6 +78,8 @@ private:
+     double m_hsvS = 0;
+     double m_hsvV = 1;
+     int m_mode = 0;
++    PlaneModel m_planeModel = Auto;
++    bool m_opaque = false;
+     int m_revision = 0;
+     QHash<QString, Draft> m_drafts;
+     QVariantMap m_fields;
+diff --git a/src/foundation/ColorPlaneSurface.cpp b/src/foundation/ColorPlaneSurface.cpp
+index 6638358..8406700 100644
+--- a/src/foundation/ColorPlaneSurface.cpp
++++ b/src/foundation/ColorPlaneSurface.cpp
+@@ -18,6 +18,13 @@ void ColorPlaneSurface::setHue(qreal hue)
+     refresh();
+     emit hueChanged();
+ }
++void ColorPlaneSurface::setModel(Model model)
++{
++    if (m_model == model) return;
++    m_model = model;
++    refresh();
++    emit modelChanged();
++}
+ void ColorPlaneSurface::geometryChange(const QRectF &geometry, const QRectF &oldGeometry)
+ {
+     QQuickPaintedItem::geometryChange(geometry, oldGeometry);
+@@ -32,25 +39,27 @@ void ColorPlaneSurface::refresh()
+ {
+     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1;
+     const QSize pixels(width() > 0 ? qCeil(width() * dpr) : 0, height() > 0 ? qCeil(height() * dpr) : 0);
+-    if (m_image.size() == pixels && m_dpr == dpr && m_cachedHue == m_hue) return;
++    if (m_image.size() == pixels && m_dpr == dpr && m_cachedHue == m_hue && m_cachedModel == m_model) return;
+     QImage image;
+     if (!pixels.isEmpty()) {
+         QElapsedTimer elapsed;
+         elapsed.start();
+         image = QImage(pixels, QImage::Format_RGB32);
+         image.setDevicePixelRatio(dpr);
++        const qreal hue = m_hue == 1 ? 0 : m_hue;
+         for (int y = 0; y < pixels.height(); ++y) {
+             auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+-            const qreal saturation = pixels.height() > 1 ? 1 - qreal(y) / (pixels.height() - 1) : 0;
++            const qreal vertical = pixels.height() > 1 ? 1 - qreal(y) / (pixels.height() - 1) : 0;
+             for (int x = 0; x < pixels.width(); ++x) {
+-                const qreal lightness = pixels.width() > 1 ? qreal(x) / (pixels.width() - 1) : 0;
+-                line[x] = QColor::fromHslF(m_hue == 1 ? 0 : m_hue, saturation, lightness).rgb();
++                const qreal horizontal = pixels.width() > 1 ? qreal(x) / (pixels.width() - 1) : 0;
++                line[x] = (m_model == Hsv ? QColor::fromHsvF(hue, horizontal, vertical)
++                                         : QColor::fromHslF(hue, vertical, horizontal)).rgb();
+             }
+         }
+         ++m_rebuilds;
+         m_lastRebuildNs = elapsed.nsecsElapsed();
+     }
+-    m_image = image; m_cachedHue = m_hue; m_dpr = dpr;
++    m_image = image; m_cachedHue = m_hue; m_cachedModel = m_model; m_dpr = dpr;
+     update();
+ }
+ void ColorPlaneSurface::paint(QPainter *painter)
+diff --git a/src/foundation/ColorPlaneSurface.h b/src/foundation/ColorPlaneSurface.h
+index 2fc7fd2..e6646dd 100644
+--- a/src/foundation/ColorPlaneSurface.h
++++ b/src/foundation/ColorPlaneSurface.h
+@@ -10,10 +10,15 @@ class INTERACTIVE_FOUNDATION_EXPORT ColorPlaneSurface : public QQuickPaintedItem
+     Q_OBJECT
+     QML_ELEMENT
+     Q_PROPERTY(qreal hue READ hue WRITE setHue NOTIFY hueChanged FINAL)
++    Q_PROPERTY(Model model READ model WRITE setModel NOTIFY modelChanged FINAL)
+ public:
++    enum Model { Hsl, Hsv };
++    Q_ENUM(Model)
+     explicit ColorPlaneSurface(QQuickItem *parent = nullptr);
+     qreal hue() const { return m_hue; }
+     void setHue(qreal hue);
++    Model model() const { return m_model; }
++    void setModel(Model model);
+     void paint(QPainter *painter) override;
+     quint64 rebuildCount() const { return m_rebuilds; }
+     qint64 lastRebuildNanoseconds() const { return m_lastRebuildNs; }
+@@ -24,10 +29,13 @@ protected:
+     void itemChange(ItemChange change, const ItemChangeData &data) override;
+ signals:
+     void hueChanged();
++    void modelChanged();
+ private:
+     void refresh();
+     qreal m_hue = 0;
+     qreal m_cachedHue = -1;
++    Model m_model = Hsl;
++    Model m_cachedModel = Hsl;
+     qreal m_dpr = 0;
+     quint64 m_rebuilds = 0;
+     qint64 m_lastRebuildNs = 0;
+diff --git a/tests/unit/CMakeLists.txt b/tests/unit/CMakeLists.txt
+index d9e0980..6057bf7 100644
+--- a/tests/unit/CMakeLists.txt
++++ b/tests/unit/CMakeLists.txt
+@@ -6,6 +6,11 @@ target_link_libraries(interactive_color_edit_state_tests PRIVATE Qt6::Test Qt6::
+ set_target_properties(interactive_color_edit_state_tests PROPERTIES OUTPUT_NAME interactive-color-edit-state-tests)
+ add_test(NAME interactive.color-edit-state COMMAND interactive_color_edit_state_tests)
+ set_tests_properties(interactive.color-edit-state PROPERTIES LABELS interactive-overview TIMEOUT 180)
++qt_add_executable(interactive_color_plane_surface_tests tst_color_plane_surface.cpp)
++target_link_libraries(interactive_color_plane_surface_tests PRIVATE InterActive::Foundation Qt6::Test Qt6::Quick)
++set_target_properties(interactive_color_plane_surface_tests PROPERTIES OUTPUT_NAME interactive-color-plane-surface-tests)
++add_test(NAME interactive.color-plane-surface COMMAND interactive_color_plane_surface_tests)
++set_tests_properties(interactive.color-plane-surface PROPERTIES LABELS interactive-overview TIMEOUT 180)
+ qt_add_executable(interactive_appearance_tests tst_appearance.cpp ../shared/TestTraceSetup.h ../shared/TestTraceSetup.cpp)
+ target_link_libraries(interactive_appearance_tests PRIVATE
+     InterActive::Foundation Qt6::Test Qt6::Gui Qt6::Qml
+diff --git a/tests/unit/tst_color_edit_state.cpp b/tests/unit/tst_color_edit_state.cpp
+index 5181976..c1990db 100644
+--- a/tests/unit/tst_color_edit_state.cpp
++++ b/tests/unit/tst_color_edit_state.cpp
+@@ -7,6 +7,74 @@ class ColorEditStateTest : public QObject
+ {
+     Q_OBJECT
+ private slots:
++    void opaqueHsvRoundTrip()
++    {
++        ColorEditState state;
++        state.setPlaneModel(ColorEditState::Hsv);
++        state.setOpaque(true);
++        connect(&state, &ColorEditState::colorEdited, &state, [&state](const QColor &color) {
++            state.synchronize(color.toRgb());
++        });
++        state.synchronize(QColor("#40123456"));
++        QCOMPARE(state.colorValue().alphaF(), 1.0);
++        QCOMPARE(state.currentColor(), QColor("#123456"));
++        state.editPlaneHsv(.75, .5);
++        QCOMPARE(state.hsvSaturation(), .75);
++        QCOMPARE(state.value(), .5);
++        state.editHue(120);
++        QCOMPARE(state.hsvSaturation(), .75);
++        QCOMPARE(state.value(), .5);
++        QCOMPARE(state.currentColor().name(), QString("#208020"));
++        state.editPlaneHsv(0, .5);
++        QCOMPARE(state.hue(), 120.0);
++        QCOMPARE(state.currentColor().name(), QString("#808080"));
++        state.editPlaneHsv(.75, 0);
++        state.editHue(240);
++        state.synchronize(QColor(Qt::black));
++        QCOMPARE(state.hue(), 240.0);
++        QCOMPARE(state.hsvSaturation(), .75);
++        state.editPlaneHsv(.75, .5);
++        QCOMPARE(state.currentColor().name(), QString("#202080"));
++        state.synchronize(QColor("#484848"));
++        QCOMPARE(state.hue(), 240.0);
++        state.editOpacity(.25);
++        QCOMPARE(state.opacity(), 1.0);
++    }
++    void opaqueFields()
++    {
++        ColorEditState state;
++        state.setOpaque(true);
++        connect(&state, &ColorEditState::colorEdited, &state, &ColorEditState::synchronize);
++        state.setDraft("hex", "#abc");
++        QVERIFY(state.commit("hex"));
++        QCOMPARE(state.text("hex"), QString("#AABBCC"));
++        state.setDraft("hex", "1a2233");
++        QVERIFY(state.commit("hex"));
++        QCOMPARE(state.text("hex"), QString("#1A2233"));
++        for (const auto &text : {"#601A2233", "1A223300", "#hello"}) {
++            state.setDraft("hex", text);
++            QVERIFY(!state.commit("hex"));
++            QCOMPARE(state.error("hex"), QString("Needs 6 hex digits"));
++            QCOMPARE(state.currentColor(), QColor("#1A2233"));
++        }
++        state.revert("hex");
++        QVERIFY(!state.pending("hex"));
++        QCOMPARE(state.text("hex"), QString("#1A2233"));
++        for (const auto &text : {"-1", "256", "1.0", "1e1"}) {
++            state.setDraft("rgbGreen", text);
++            QVERIFY(!state.commit("rgbGreen"));
++            QCOMPARE(state.error("rgbGreen"), QString("0 to 255"));
++            QCOMPARE(state.currentColor(), QColor("#1A2233"));
++        }
++        state.setDraft("rgbGreen", "255");
++        QVERIFY(state.commit("rgbGreen"));
++        state.setDraft("rgbBlue", "0");
++        QVERIFY(state.commit("rgbBlue"));
++        QCOMPARE(state.text("hex"), QString("#1AFF00"));
++        state.setDraft("rgbAlpha", "10");
++        QVERIFY(!state.commit("rgbAlpha"));
++        QCOMPARE(state.opacity(), 1.0);
++    }
+     void precisionAndFeedback()
+     {
+         ColorEditState state;
+diff --git a/tests/unit/tst_color_plane_surface.cpp b/tests/unit/tst_color_plane_surface.cpp
+new file mode 100644
+index 0000000..ec521cc
+--- /dev/null
++++ b/tests/unit/tst_color_plane_surface.cpp
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: LGPL-3.0-or-later
++#include "ColorPlaneSurface.h"
++#include <QPainter>
++#include <QTest>
++
++using InterActive::ColorPlaneSurface;
++
++class ColorPlaneSurfaceTest : public QObject
++{
++    Q_OBJECT
++
++private slots:
++    void hueModels()
++    {
++        ColorPlaneSurface surface;
++        surface.setSize(QSizeF(3, 3));
++        surface.setHue(1.0 / 3);
++        QCOMPARE(surface.model(), ColorPlaneSurface::Hsl);
++
++        QImage image(3, 3, QImage::Format_RGB32);
++        QPainter painter(&image);
++        surface.paint(&painter);
++        QCOMPARE(image.pixelColor(0, 0), QColor(Qt::black));
++        QCOMPARE(image.pixelColor(2, 0), QColor(Qt::white));
++
++        const auto rebuilds = surface.rebuildCount();
++        surface.setModel(ColorPlaneSurface::Hsv);
++        QCOMPARE(surface.rebuildCount(), rebuilds + 1);
++        surface.setModel(ColorPlaneSurface::Hsv);
++        QCOMPARE(surface.rebuildCount(), rebuilds + 1);
++        surface.paint(&painter);
++        QCOMPARE(image.pixelColor(0, 0), QColor(Qt::white));
++        QCOMPARE(image.pixelColor(2, 0), QColor(Qt::green));
++        QCOMPARE(image.pixelColor(0, 2), QColor(Qt::black));
++        QCOMPARE(image.pixelColor(2, 2), QColor(Qt::black));
++
++        surface.setHue(1.0);
++        surface.paint(&painter);
++        QCOMPARE(image.pixelColor(2, 0), QColor(Qt::red));
++    }
++};
++
++QTEST_MAIN(ColorPlaneSurfaceTest)
++#include "tst_color_plane_surface.moc"
