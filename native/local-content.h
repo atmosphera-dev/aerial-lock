@@ -18,6 +18,8 @@ public:
     Q_INVOKABLE QVariantList forSource(const QString &sourceId) const;
     Q_INVOKABLE QVariantMap lookup(const QString &path) const;
     Q_INVOKABLE void reportPlayback(const QString &path);
+    Q_INVOKABLE void reportDecoder(const QString &statePath, const QString &codec, const QString &decoder,
+                                   const QString &option, const QString &renderer);
     Q_INVOKABLE bool available(const QString &path) const;
     Q_INVOKABLE int playbackStartIndex(int count) const;
     Q_INVOKABLE QStringList episodeThemeCandidates(const QString &bundleRoot) const;
@@ -34,4 +36,5 @@ private:
     QJsonArray entries;
     QString stateRoot;
     bool frozen = false;
+    bool decoderReported = false;
 };

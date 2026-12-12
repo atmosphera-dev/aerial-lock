@@ -91,6 +91,14 @@ Module {
         Method { name: "saveEpisodeTheme"; Parameter { name: "theme"; type: "QString" } }
         Method { name: "playbackReceipt"; type: "QString" }
         Method {
+            name: "reportDecoder"
+            Parameter { name: "statePath"; type: "QString" }
+            Parameter { name: "codec"; type: "QString" }
+            Parameter { name: "decoder"; type: "QString" }
+            Parameter { name: "option"; type: "QString" }
+            Parameter { name: "renderer"; type: "QString" }
+        }
+        Method {
             name: "savePlaybackReceipt"
             Parameter { name: "ring"; type: "QStringList" }
             Parameter { name: "failed"; type: "QStringList" }

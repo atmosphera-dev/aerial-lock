@@ -80,6 +80,39 @@ static quint64 directBytes(const QString &path)
 class ContentTests : public QObject {
     Q_OBJECT
 private slots:
+    void decoderReceiptIsClaimedOnce()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto episodePath = root.path() + "/episode";
+        QVERIFY(QDir().mkpath(episodePath));
+        const auto original = qgetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+        const auto restore = qScopeGuard([&] {
+            if (original.isNull()) qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+            else qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", original);
+        });
+        qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", episodePath.toUtf8());
+        const auto statePath = root.path() + "/state";
+        LocalContent first, retry;
+        first.reportDecoder(statePath, "h264", "no", "auto", "opengl");
+        const OwnedDirectory state(statePath);
+        const auto saved = state.read("last-decode.json", 4096);
+        const auto receipt = QJsonDocument::fromJson(saved).object();
+        QCOMPARE(receipt.size(), 5);
+        QCOMPARE(receipt.value("hwdecCurrent").toString(), "no");
+        QCOMPARE(receipt.value("codec").toString(), "h264");
+        QVERIFY(receipt.value("observedAt").toInteger() > 0);
+        first.reportDecoder(statePath, "hevc", "vaapi", "auto", "opengl");
+        retry.reportDecoder(statePath, "hevc", "vaapi", "auto", "opengl");
+        QCOMPARE(state.read("last-decode.json", 4096), saved);
+        qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+        LocalContent next;
+        next.reportDecoder(statePath, "/private/media.mp4", {}, "auto", "opengl");
+        const auto unknown = QJsonDocument::fromJson(state.read("last-decode.json", 4096)).object();
+        QCOMPARE(unknown.value("codec").toString(), "unknown");
+        QCOMPARE(unknown.value("hwdecCurrent").toString(), "unknown");
+    }
+
     void incrementalAccounting()
     {
         QTemporaryDir root; QVERIFY(root.isValid());

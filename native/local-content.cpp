@@ -6,9 +6,12 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <array>
+#include <fcntl.h>
 #include <random>
+#include <unistd.h>
 
 void LocalContent::freeze(const QString &cacheRoot, const QString &stateRoot, const QVariantList &sources)
 {
@@ -149,4 +152,32 @@ void LocalContent::reportPlayback(const QString &path)
     const auto key = lookup(path).value("assetKey").toString();
     if (!key.isEmpty() && Aerial::ContentSnapshot::reportPlayback(stateRoot, key, QDateTime::currentSecsSinceEpoch()))
         emit changed();
+}
+
+void LocalContent::reportDecoder(const QString &statePath, const QString &codec, const QString &decoder,
+                                 const QString &option, const QString &renderer)
+{
+    if (decoderReported)
+        return;
+    decoderReported = true;
+    // The supervisor reuses the directory when it replaces a locker within
+    // the same episode. Do not publish a second result on a retry.
+    const Aerial::OwnedDirectory episode(qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE"));
+    if (episode.valid()) {
+        const int claim = episode.open("decode-reported", O_WRONLY | O_CREAT | O_EXCL);
+        if (claim < 0)
+            return;
+        close(claim);
+    }
+    const auto token = [](const QString &value) {
+        static const QRegularExpression pattern(QStringLiteral("\\A[a-zA-Z0-9_.+,-]{1,80}\\z"));
+        return pattern.match(value).hasMatch() ? value : QStringLiteral("unknown");
+    };
+    const auto observedCodec = token(codec);
+    const auto observedDecoder = token(decoder);
+    qInfo().noquote() << "playback: decode=" + observedDecoder + " codec=" + observedCodec;
+    const QJsonObject receipt{{"observedAt", QDateTime::currentMSecsSinceEpoch()}, {"codec", observedCodec},
+        {"hwdecCurrent", observedDecoder}, {"hwdecOption", token(option)}, {"renderer", token(renderer)}};
+    const Aerial::OwnedDirectory state(statePath, true);
+    state.replace("last-decode.json", QJsonDocument(receipt).toJson(QJsonDocument::Compact));
 }

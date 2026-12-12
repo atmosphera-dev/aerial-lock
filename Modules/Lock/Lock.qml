@@ -817,6 +817,10 @@ Scope {
                     background.loadFailed.connect(function (message) {
                         root.logger.w("aerial-lock", "video background failed: " + message)
                     })
+                    background.decoderObserved.connect(function (codec, decoder, option) {
+                        // The guarded runner pins the locker's scene graph to OpenGL.
+                        episodeContent.reportDecoder(sourceCache.stateBase, codec, decoder, option, "opengl")
+                    })
                     background.frameObserved.connect(function (path) {
                         sourceCache.reportPlayback(path)
                         var info = sourceCache.lookup(path)

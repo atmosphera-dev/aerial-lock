@@ -32,8 +32,12 @@ Item {
     signal loadFailed(string message)
     signal frameObserved(string path)
     signal playbackFailed(string path)
+    signal decoderObserved(string codec, string decoder, string option)
+    property var decoderQuery: null
+    property bool decoderObservedOnce: false
     property string activePath: ""
     onCurrentFilenameChanged: {
+        decoderQuery = null
         if (currentFilename)
             activePath = currentFilename
     }
@@ -132,6 +136,42 @@ Item {
             window.update()
     }
 
+    function queryDecoder() {
+        if (decoderObservedOnce || decoderQuery || !samplingActive || stopped || mediaFailed
+                || !videoPlayer.hasVideo || videoPlayer.position <= 0 || !currentFilename)
+            return
+        const decoder = videoPlayer.readMpvPropertyAsync("hwdec-current")
+        const codec = videoPlayer.readMpvPropertyAsync("video-format")
+        decoderQuery = {track: currentFilename, decoder, codec, result: "unknown", format: "unknown"}
+        finishDecoderQuery()
+    }
+
+    function receiveDecoderReply(id, error, value) {
+        const query = decoderQuery
+        if (!query || query.track !== currentFilename || (id !== query.decoder && id !== query.codec))
+            return
+        const result = error === 0 && typeof value === "string" && value ? value : "unknown"
+        if (id === query.decoder) {
+            query.result = result
+            query.decoder = -1
+        } else {
+            query.format = result
+            query.codec = -1
+        }
+        finishDecoderQuery()
+    }
+
+    function finishDecoderQuery() {
+        const query = decoderQuery
+        if (!query || query.decoder >= 0 || query.codec >= 0)
+            return
+        decoderQuery = null
+        if (!samplingActive || stopped || mediaFailed || !videoPlayer.hasVideo)
+            return
+        decoderObservedOnce = true
+        decoderObserved(query.format, query.result, videoPlayer.hwdec)
+    }
+
     function observeSwap() {
         if (framePending && !stopped && !mediaFailed && videoPlayer.rendererReady && videoPlayer.hasVideo) {
             framePending = false
@@ -178,7 +218,11 @@ Item {
         onErrorOccurred: function (code, message) {
             root.loadFailed(message)
         }
-        onPositionChanged: root.observeFrameProgress()
+        onPositionChanged: {
+            root.observeFrameProgress()
+            root.queryDecoder()
+        }
+        onMpvPropertyReadFinished: (id, error, value) => root.receiveDecoderReply(id, error, value)
         onHasVideoChanged: if (!hasVideo) root.resetPresentation()
         onRendererReadyChanged: if (!rendererReady) root.resetPresentation()
         // endFile distinguishes unusable content from core/render failures and
