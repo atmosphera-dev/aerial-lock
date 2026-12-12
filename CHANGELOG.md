@@ -3,6 +3,27 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Settings shows live previews of user themes alongside built-in themes. Edit
+  a built-in theme by making a user copy, or reset an edited copy to the original.
+  Random theme selection includes user themes and keeps your fixed selection.
+- The background color picker offers a color plane and hue strip, Hex and RGB
+  input, a live preview, dark tones, and recent colors.
+- **Lock screen > Background** lets you turn video off, keep it off on
+  battery, and choose the first picture to try. Settings explains which steps
+  it skips. Managed downloads get full-size video stills, including older clips
+  as the service backfills them.
+
+### Changed
+
+- The picture chain tries Video still, Desktop wallpaper, Image, and Color in
+  order, starting at the selected step. If desktop wallpaper is unavailable,
+  Aerial tries your chosen image before falling back to color. Saving a color
+  no longer changes the starting step.
+
 ## [0.5.0] - 2026-12-12
 
 [Compare v0.4.2 and v0.5.0](https://github.com/atmosphera-dev/aerial-lock/compare/v0.4.2...v0.5.0)
