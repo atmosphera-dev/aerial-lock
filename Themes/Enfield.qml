@@ -1,9 +1,8 @@
 import QtQuick
 import GlassQml
 import Qt5Compat.GraphicalEffects
-import "../Services"
-import "../Modules/Lock" as LockModule
-import "../Modules/Lock/AccentTone.js" as AccentTone
+import AerialLock.Services
+import AerialLock.Lock as LockModule
 
 // Enfield (d44) — faithful adaptation of the qylock enfield reference
 // (Darkkal44/qylock @ f6561e2, GPLv3; see Themes/ATTRIBUTION.md) over
@@ -41,7 +40,7 @@ FocusScope {
 
     FontLoader {
         id: orbitron
-        source: "fonts/orbitron/Orbitron-VariableFont_wght.ttf"
+        source: LockModule.ThemeAssets.fontFile("orbitron/Orbitron-VariableFont_wght.ttf")
     }
     readonly property string uiFont: orbitron.name !== "" ? orbitron.name : "sans-serif"
     readonly property bool previewFontsReady: clockFace.ready && (orbitron.status === FontLoader.Ready || orbitron.status === FontLoader.Error)
@@ -60,7 +59,7 @@ FocusScope {
     readonly property bool seeded: seed.a > 0
 
     function tone(baseHex) {
-        return AccentTone.tone(baseHex, seed.hslHue, seed.hslSaturation)
+        return LockModule.AccentTone.tone(baseHex, seed.hslHue, seed.hslSaturation)
     }
 
     readonly property color sakuraPink: seeded ? tone("#d4849e") : "#d4849e"

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 project(aerial_settings LANGUAGES CXX)
-find_package(Qt6 6.12.0 REQUIRED COMPONENTS Core Gui Widgets DBus Qml Quick QuickControls2)
+find_package(Qt6 6.12.0 REQUIRED COMPONENTS Core Gui Widgets DBus Network Qml Quick QuickControls2)
 get_filename_component(AERIAL_SETTINGS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(AERIAL_SETTINGS_BINDIR "${CMAKE_INSTALL_PREFIX}/bin" CACHE PATH "Settings executable directory")
 set(AERIAL_INTERACTIVE_ROOT "${CMAKE_INSTALL_PREFIX}/lib/aerial-lock/interactive" CACHE PATH "Private InterActive root")
@@ -21,13 +21,13 @@ add_library(aerial-settings-core STATIC settings-controller.cpp settings-control
     sources-controller.cpp sources-controller.h cache-controller.cpp cache-controller.h theme-catalog.cpp theme-catalog.h
     viewfinder-fonts.cpp viewfinder-fonts.h
     activity-model.cpp activity-model.h clips-model.cpp clips-model.h poster-provider.cpp poster-provider.h
-    transfer-rate.cpp transfer-rate.h theme-preview.cpp theme-preview.h ../common/owned-directory.cpp
+    transfer-rate.cpp transfer-rate.h theme-preview.cpp theme-preview.h theme-runtime.cpp theme-runtime.h ../common/owned-directory.cpp
     portal-client.cpp portal-client.h systemd-controller.cpp systemd-controller.h
     status-model.cpp status-model.h notices-model.cpp notices-model.h appearance-bridge.cpp appearance-bridge.h
     decode-warning.cpp decode-warning.h
     tray-types.cpp tray-types.h menu-exporter.cpp menu-exporter.h tray-controller.cpp tray-controller.h)
 set_target_properties(aerial-settings-core PROPERTIES AUTOMOC ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(aerial-settings-core PUBLIC aerial-client Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2
+target_link_libraries(aerial-settings-core PUBLIC aerial-client Qt6::Widgets Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2
     InterActive::Foundation InterActive::Controls InterActive::Components)
 target_include_directories(aerial-settings-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 qt_add_resources(settings_resources ui.qrc)

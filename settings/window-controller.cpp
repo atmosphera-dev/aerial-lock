@@ -2,6 +2,7 @@
 #include "window-presentation.h"
 #include "settings-controller.h"
 #include "interactive-runtime.h"
+#include "theme-runtime.h"
 #include "appearance-bridge.h"
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -37,6 +38,7 @@ void WindowController::open(const QVariantMap &platform, int page)
     if (!engine) {
         engine = std::make_unique<QQmlApplicationEngine>();
         configureInterActive(*engine);
+        configureThemeRuntime(*engine, settings.bundlePath());
         engine->addImageProvider("posters", new PosterProvider(settings.posterIndex()));
         new AppearanceBridge(*engine);
         // Don't let QML map the window before presentWindow can stage the token.

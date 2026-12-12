@@ -9,7 +9,7 @@ cd /work/src
 export TMPDIR=/work/tmp XDG_RUNTIME_DIR=/work/runtime
 chmod 700 "$XDG_RUNTIME_DIR"
 export QT_QPA_PLATFORM=offscreen QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1
-export QML_IMPORT_PATH="$PWD/Tests/imports"
+export QML_IMPORT_PATH="$PWD/Tests/imports:$PWD"
 export CMAKE_BUILD_PARALLEL_LEVEL=2 MAKEFLAGS=-j2
 
 # Budget the whole cold build, so a slow test compile can use spare time from

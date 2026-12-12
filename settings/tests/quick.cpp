@@ -155,6 +155,26 @@ public:
         if (!image.save(path)) qFatal("could not write fallback image fixture");
         return path;
     }
+    Q_INVOKABLE QVariantMap foreignPreview(bool legacy)
+    {
+        const auto directory = fixture.root.filePath("foreign-preview/.config/aerial-lock/themes");
+        if (!QDir().mkpath(directory)) qFatal("could not make user themes fixture directory");
+        const auto legacyPath = directory + "/Legacy.qml";
+        const auto copiedPath = directory + "/Clockwork.qml";
+        // Publish both before Qt first lists the fixture directory.
+        if (!QFile::exists(legacyPath)) {
+            QFile file(legacyPath);
+            if (!file.open(QIODevice::WriteOnly)) qFatal("could not open legacy fixture");
+            file.write("import QtQuick\nimport \"root:/Services\"\nimport \"root:/Modules/Lock\" as LockModule\n"
+                       "FocusScope { id: root; required property LockContext context; "
+                       "LockModule.AuthField { context: root.context; objectName: \"legacyEditor\" } }\n");
+        }
+        if (!QFile::exists(copiedPath) && !QFile::copy(fixture.paths.bundle + "/Themes/Clockwork.qml", copiedPath))
+            qFatal("could not copy unchanged theme fixture");
+        auto preview = themePreview("Clockwork.qml", QDateTime::currentDateTime());
+        preview.insert("themeUrl", QUrl::fromLocalFile(legacy ? legacyPath : copiedPath));
+        return preview;
+    }
     Q_INVOKABLE void publishPreviewClip(bool present)
     {
         auto &snapshot = const_cast<Aerial::Client::ServiceConnection::Snapshot &>(fixture.service->snapshot());
@@ -428,6 +448,7 @@ public:
     }
 };
 #include "viewfinder-fonts.h"
+#include "theme-runtime.h"
 
 class Setup : public QObject {
     Q_OBJECT
@@ -446,6 +467,7 @@ public slots:
     void qmlEngineAvailable(QQmlEngine *engine)
     {
         configureInterActive(*engine);
+        configureThemeRuntime(*engine, fixture.paths.bundle);
         // Render fixtures own this engine's appearance. Live portal binding
         // and palette fallbacks have their own integration probe.
         auto *appearance = engine->singletonInstance<InterActive::Appearance *>("InterActive.Foundation", "Appearance");

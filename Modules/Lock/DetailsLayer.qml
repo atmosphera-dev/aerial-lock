@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import "../../Services" as Services
+import AerialLock.Services as Services
 import "DetailsPlacement.js" as Placement
 
 // One slot above the theme. A theme opts in with detailsOccupied; an older

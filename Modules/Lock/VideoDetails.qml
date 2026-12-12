@@ -1,5 +1,5 @@
 import QtQuick
-import "../../Services" as Services
+import AerialLock.Services as Services
 
 Column {
     id: root

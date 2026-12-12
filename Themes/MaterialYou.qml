@@ -1,9 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 import Qt5Compat.GraphicalEffects
-import "../Services"
-import "../Modules/Lock" as LockModule
-import "../Modules/Lock/AccentTone.js" as AccentTone
+import AerialLock.Services
+import AerialLock.Lock as LockModule
 
 // MaterialYou (d44) — faithful adaptation of the qylock material-you
 // reference (Darkkal44/qylock @ f6561e2, MIT per its metadata; see
@@ -39,7 +38,7 @@ FocusScope {
 
     FontLoader {
         id: gsans
-        source: "fonts/google-sans/GoogleSans-VariableFont_GRAD,opsz,wght.ttf"
+        source: LockModule.ThemeAssets.fontFile("google-sans/GoogleSans-VariableFont_GRAD,opsz,wght.ttf")
     }
     readonly property string uiFont: gsans.name !== "" ? gsans.name : "Roboto, Inter, sans-serif"
     readonly property bool previewFontsReady: clockFace.ready && (gsans.status === FontLoader.Ready || gsans.status === FontLoader.Error)
@@ -61,7 +60,7 @@ FocusScope {
     readonly property bool seeded: seed.a > 0
 
     function tone(baseHex) {
-        return AccentTone.tone(baseHex, seed.hslHue, seed.hslSaturation)
+        return LockModule.AccentTone.tone(baseHex, seed.hslHue, seed.hslSaturation)
     }
 
     readonly property color inkDark: seeded ? tone("#35243F") : "#35243F"

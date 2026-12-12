@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+export QML_IMPORT_PATH="$PWD${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 exec qs -p tools/frost-playground "$@"

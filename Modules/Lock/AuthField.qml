@@ -1,5 +1,5 @@
 import QtQuick
-import "../../Services"
+import AerialLock.Services
 
 // Theme-facing adapter. Editing and synchronization have one implementation,
 // shared with the context-free input sinks on other lock surfaces.

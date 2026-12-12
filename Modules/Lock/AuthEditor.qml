@@ -1,5 +1,5 @@
 import QtQuick
-import "../../Services"
+import AerialLock.Services
 
 // AuthEditor: the decoration-free shared input core. It supplies
 // native text/caret rendering, editing, IME handling, masking, focus,

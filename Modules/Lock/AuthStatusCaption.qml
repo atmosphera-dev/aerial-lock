@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import "../../Services"
+import AerialLock.Services
 
 Text {
     id: root

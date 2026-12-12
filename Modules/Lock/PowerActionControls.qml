@@ -1,5 +1,5 @@
 import QtQuick
-import "../../Services"
+import AerialLock.Services
 
 // Shared intent/focus adapter, deliberately without pixels or platform work.
 // Each theme supplies its existing controls/layout and a public focus callback.

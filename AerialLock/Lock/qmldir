@@ -1,0 +1,14 @@
+module AerialLock.Lock
+AuthField 1.0 ../../Modules/Lock/AuthField.qml
+AuthStatusCaption 1.0 ../../Modules/Lock/AuthStatusCaption.qml
+Avatar 1.0 ../../Modules/Lock/Avatar.qml
+ClockFontFace 1.0 ../../Modules/Lock/ClockFontFace.qml
+singleton ClockFonts 1.0 ../../Modules/Lock/ClockFonts.qml
+DetailsLayer 1.0 ../../Modules/Lock/DetailsLayer.qml
+PowerActionButton 1.0 ../../Modules/Lock/PowerActionButton.qml
+PowerActionControls 1.0 ../../Modules/Lock/PowerActionControls.qml
+PowerActionMaterial 1.0 ../../Modules/Lock/PowerActionMaterial.qml
+VideoDetails 1.0 ../../Modules/Lock/VideoDetails.qml
+AccentTone 1.0 ../../Modules/Lock/AccentTone.js
+ClockFontLogic 1.0 ../../Modules/Lock/ClockFonts.js
+singleton ThemeAssets 1.0 ThemeAssets.qml

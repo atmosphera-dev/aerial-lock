@@ -1,8 +1,8 @@
 import QtQuick
 import GlassQml
 import Qt5Compat.GraphicalEffects
-import "../Services"
-import "../Modules/Lock" as LockModule
+import AerialLock.Services
+import AerialLock.Lock as LockModule
 
 // Windows7 (d44) — faithful adaptation of the qylock windows_7 reference
 // (Darkkal44/qylock @ f6561e2, GPLv3; see Themes/ATTRIBUTION.md) over

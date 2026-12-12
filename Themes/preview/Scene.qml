@@ -1,7 +1,6 @@
 import QtQuick
 import "../../Services" as Services
-import "../../Modules/Lock" as LockModule
-import "../../Modules/Lock/ClockFonts.js" as Fonts
+import AerialLock.Lock as LockModule
 
 Item {
     id: root
@@ -10,13 +9,13 @@ Item {
     property color backgroundColor: "black"
     property int backdropPixels: 960
     readonly property var loadedTheme: themeLoader.item
-    readonly property bool ready: (loadedTheme?.previewFontsReady ?? false) && sceneryReady
+    readonly property bool ready: loadedTheme !== null && (loadedTheme.previewFontsReady ?? true) && sceneryReady
     readonly property bool sceneryReady: !scenery.source.toString().length
         || scenery.status === Image.Ready || scenery.status === Image.Error
     enabled: false
 
     function selection(): string {
-        return Fonts.resolve(fixture.clockFonts ?? ({}), fixture.theme ?? "", catalogue)
+        return LockModule.ClockFontLogic.resolve(fixture.clockFonts ?? ({}), fixture.theme ?? "", catalogue)
     }
 
     Services.LockContext { id: previewContext; _clockTimer.running: false }
@@ -65,8 +64,14 @@ Item {
         function load(): void {
             const url = root.fixture.themeUrl
             if (url && source.toString() !== url.toString())
-                setSource(url, {context: previewContext, backdrop: backdrop})
+                setSource(url, {context: previewContext})
         }
+    }
+    Binding {
+        target: themeLoader.item
+        property: "backdrop"
+        value: backdrop
+        when: themeLoader.item !== null && themeLoader.item.hasOwnProperty("backdrop")
     }
     LockModule.DetailsLayer {
         anchors.fill: parent

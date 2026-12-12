@@ -1,8 +1,8 @@
 import QtQuick
 import GlassQml
 import QtQuick.Effects
-import "../Services"
-import "../Modules/Lock" as LockModule
+import AerialLock.Services
+import AerialLock.Lock as LockModule
 
 // Clockwork/Orbital (d44) — faithful adaptation of the qylock
 // clockwork/orbital reference (Darkkal44/qylock @ f6561e2, GPLv3; see
@@ -49,7 +49,7 @@ FocusScope {
 
     FontLoader {
         id: outfitFont
-        source: "fonts/outfit/Outfit-Black.ttf"
+        source: LockModule.ThemeAssets.fontFile("outfit/Outfit-Black.ttf")
     }
     readonly property string uiFont: outfitFont.name !== "" ? outfitFont.name : "sans-serif"
     readonly property bool previewFontsReady: clockFace.ready && (outfitFont.status === FontLoader.Ready || outfitFont.status === FontLoader.Error)

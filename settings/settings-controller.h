@@ -68,6 +68,7 @@ public:
     PortalClient *portal() { return &portalClient; }
     SystemdController *systemd() { return &systemdController; }
     QVariantMap about() const;
+    const QString &bundlePath() const { return service.profilePaths().bundle; }
     QVariantMap tray() const { return trayState; }
     QVariantMap serviceProperties() const { return service.snapshot().properties; }
     QVariantMap formats() const;

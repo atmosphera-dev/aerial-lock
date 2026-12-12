@@ -48,6 +48,7 @@ export AERIAL_LOCK_CONNECTION_GUARD_OWNER_PID=$$
 export AERIAL_LOCK_SURFACE_INPUT_OWNER_PID=$$
 export QT_QPA_PLATFORM=wayland QSG_RHI_BACKEND=opengl QS_DISABLE_CRASH_HANDLER=1
 export QT_PLUGIN_PATH="$plugin_root${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+export QML_IMPORT_PATH="$shell_dir${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 export QT_QPA_GENERIC_PLUGINS=AerialLockConnectionGuard,AerialLockSurfaceInput
 qs_path=$(command -v qs 2>/dev/null || true)
 if [[ -z "$qs_path" || ! -f "$qs_path" || ! -x "$qs_path" ]]; then

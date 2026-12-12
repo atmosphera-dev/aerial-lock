@@ -9,6 +9,7 @@ Item {
     width: 816
     height: 760
     UI.ViewLockScreen { id: lock; anchors.fill: parent; controller: Harness; live: false }
+    Component { id: foreignPreview; UI.ViewThemePreview { width: 240; height: 150 } }
     FontInfo {
         id: windowsFace
         readonly property var installed: Qt.fontFamilies()
@@ -33,6 +34,23 @@ Item {
                 Harness.edit(key, saved || "bottom-left")
                 tryVerify(() => Harness.controls[key].error.length === 0)
             }
+        }
+
+        function test_foreign_theme_imports_data() {
+            return [{tag: "copied-builtin", legacy: false}, {tag: "legacy-root", legacy: true}]
+        }
+
+        function test_foreign_theme_imports(data) {
+            const fixture = Harness.foreignPreview(data.legacy)
+            verify(String(fixture.themeUrl).includes("/themes/"))
+            const preview = createTemporaryObject(foreignPreview, root, {fixture})
+            verify(preview)
+            tryCompare(preview, "ready", true)
+            const theme = preview.loadedScene.loadedTheme
+            if (data.legacy)
+                verify(findChild(theme, "legacyEditor"))
+            else
+                verify(theme.previewFontsReady)
         }
 
         function test_details_selection_and_preview() {

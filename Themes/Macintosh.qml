@@ -1,7 +1,7 @@
 import QtQuick
 import GlassQml
-import "../Services"
-import "../Modules/Lock" as LockModule
+import AerialLock.Services
+import AerialLock.Lock as LockModule
 
 // Macintosh (d40) — the default whole-surface theme, modern macOS
 // composition over Aerial's video: centered long date above a very large
