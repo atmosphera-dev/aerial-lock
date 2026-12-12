@@ -1,6 +1,7 @@
 module AerialSettings.Controls
 singleton Viewfinder 1.0 Viewfinder.qml
 Txt 1.0 Txt.qml
+SaveError 1.0 SaveError.qml
 Readout 1.0 Readout.qml
 Panel 1.0 Panel.qml
 Button 1.0 Button.qml

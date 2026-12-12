@@ -15,6 +15,28 @@ Item {
         name: "ViewfinderAboutFormats"
         when: windowShown
         function cleanup() { root.width = 816; root.showOverview = false; Harness.restoreOverviewFixture() }
+        function test_rejected_format_save_has_feedback() {
+            root.showOverview = true
+            const drawer = findChild(overview, "viewFormatsDrawer")
+            const key = "formats.sizes"
+            const saved = Harness.saved(key)
+            drawer.open()
+            try {
+                tryCompare(drawer, "opened", true)
+                Harness.edit(key, "invalid units")
+                tryVerify(() => Harness.controls[key].error.length > 0)
+                const feedback = findChild(drawer.contentItem, "formatSizesSaveError")
+                verify(feedback !== null)
+                verify(feedback.visible)
+                compare(feedback.text, Harness.controls[key].error)
+                compare(Harness.saved(key), saved)
+            } finally {
+                Harness.edit(key, saved || "decimal")
+                tryVerify(() => Harness.controls[key].error.length === 0)
+                drawer.close()
+                tryCompare(drawer, "visible", false)
+            }
+        }
         function luminance(color) {
             const toLinear = value => value <= .04045 ? value / 12.92 : Math.pow((value + .055) / 1.055, 2.4)
             return .2126 * toLinear(color.r) + .7152 * toLinear(color.g) + .0722 * toLinear(color.b)
