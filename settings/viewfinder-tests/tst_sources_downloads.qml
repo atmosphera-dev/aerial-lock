@@ -23,6 +23,17 @@ Item {
         name: "ViewfinderSourcesDownloads"
         when: windowShown
 
+        function test_drawer_disables_gestures_while_pending() {
+            verify(overflowingDrawer.interactive)
+            try {
+                overflowingDrawer.dismissible = false
+                compare(overflowingDrawer.interactive, false)
+            } finally {
+                overflowingDrawer.dismissible = true
+            }
+            compare(overflowingDrawer.interactive, true)
+        }
+
         function test_storage_selection_follows_cli() {
             const key = "cache.maxBytes"
             root.showingDownloads = true
