@@ -22,11 +22,12 @@ is read **once per lock**: no live theme replacement, and editing files
 mid-lock can never reload away a partially entered response (the shell's
 `watchFiles` is off).
 
-With `"randomTheme": true`, Aerial draws once from the installed bundled
-themes for the entire lock episode, including normal locker retries. It never
-probes the user themes directory in this mode. The drawn theme supplies its
-own clock face and topic preferences. The saved fixed theme and per-theme
-clock font preferences remain intact.
+With `"randomTheme": true`, Aerial draws uniformly from installed built-in
+themes and user theme files. A same-name user copy takes the built-in's place
+in the draw, not an extra slot. All outputs and normal locker retries use
+the chosen name as long as it is still available. A broken theme falls back
+to the built-in panel, just as in fixed mode. The saved fixed theme and
+per-theme clock font preferences remain intact.
 
 The lock first shows its opaque background. After the compositor confirms
 coverage, the theme has 10 seconds to load and prepare its editor. A known failure
@@ -54,27 +55,23 @@ progress and failure states. Unavailable actions and unimplemented user/session
 selectors are not drawn; the layout closes up. Login names are plain labels.
 Authentication submit controls (arrow/UNLOCK/ENTER KEY) use the shared input core.
 
-### Thumbnails in the Aerial app
+### Editing and previewing in the Aerial app
 
-The Aerial app's Lock screen page lists the bundled and user theme files
-read-only, with a thumbnail from a `previews/` folder beside them:
+On the Lock screen page, click a built-in tile's **Edit** pencil to copy its
+QML into `~/.config/aerial-lock/themes/` under the same name. Nothing opens
+automatically, and upgrades do not update the copy. Once a copy exists, the
+tile shows **Reset**. Confirming Reset deletes only that copy, so Aerial uses
+the built-in again. User-only tiles have neither action.
 
-```
-~/.config/aerial-lock/themes/MyTheme.qml
-~/.config/aerial-lock/themes/previews/MyTheme.png
-```
+The hero and tiles render the actual QML over a still image with a sample
+lock context. They do not accept password input or execute power actions.
+Turn off **Lock screen preview** to freeze time; settings and file edits still
+update the image. If a file fails to load or reports an error, its preview
+shows the theme name and first error line. Save a correction and the preview
+reloads. The old `themes/previews/*.png` sidecars are no longer read.
 
-The app decodes only that local PNG (at most 1,048,576 pixels, neither dimension
-above 8192) and never loads or runs
-theme QML. The whole catalog shares an 8 MiB UTF-16 data URL budget, allowing
-about 3 MiB of PNG data in total. Earlier previews consume space available to
-later ones. A PNG larger than the remaining budget has no thumbnail even when
-its dimensions meet the limit; the theme still appears by name. Resize or
-recompress the PNG to retain its thumbnail. A user theme with a bundled
-name replaces the bundled entry, thumbnail included, in fixed mode. In random
-mode the picker shows the bundled scenes instead. Choosing a tile changes only
-the preview and which theme's clock font the picker edits.
-Adding, removing or replacing files updates the list while the window is open.
+Selecting a tile in random mode changes only which theme to preview and
+which clock font to edit, not which theme the next lock will draw.
 
 ## Writing a theme
 
@@ -82,8 +79,8 @@ A theme is a QML file whose root is a `FocusScope` taking the lock context:
 
 ```qml
 import QtQuick
-import "root:/Services"               // resolves against the running shell
-import "root:/Modules/Lock" as LockModule
+import AerialLock.Services
+import AerialLock.Lock as LockModule
 
 FocusScope {
     id: root
@@ -137,7 +134,14 @@ FocusScope {
   engaged. Without it, the host force-focuses the theme root — fine when
   your field has `focus: true` inside a scope.
 
-Shared building blocks you can import from `root:/Modules/Lock`:
+Use the named theme modules so the same file works in both Aerial and the
+Quickshell locker. The built-ins use those imports and module-relative bundle
+assets, so a copy needs no import or asset changes. Existing
+`root:/Services` and `root:/Modules/Lock` imports still work. Keep theme QML
+presentation-only: previewing runs it, not a sandbox. Install only themes
+you trust and do not perform system, file, or network actions in them.
+
+Shared building blocks from `AerialLock.Lock`:
 
 - **`AuthField`** — the password input core (native editing, IME handling,
   masking, PAM echo visibility, response limit, disabled-while-busy, focus

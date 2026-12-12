@@ -147,7 +147,7 @@ Starting it again presents the existing window. The Viewfinder has six pages:
 | Activity | See downloads, checks, cleanup, and problems that need action, grouped by day. Repeated unresolved problems stay together. Routine waits and a healthy full cache appear in status, not history. `aerialctl activity --json` and `aerialctl activity clear` use the same history. |
 | Sources | Add, edit, reorder or switch off video sources. |
 | Downloads | Set automatic checks, quality, speed and storage limits, and review cache cleanup. |
-| Lock screen | Choose a theme or use a random bundled theme for each lock. Set its clock font and choose where to show the video name, caption, or both. Turn off **Lock screen preview** to freeze the displayed time while continuing to preview edits. Match videos to desktop appearance, set idle locking and the fallback background, or lock immediately. |
+| Lock screen | Choose a theme or draw from all installed and user themes for each lock. Use **Edit** to make a copy of a built-in theme, and **Reset** to return to the original. Preview your edits live, set each theme's clock font, and choose where to show the video name or caption. Turn off **Lock screen preview** to freeze the displayed time. Match videos to desktop appearance, set idle locking and the fallback background, or lock immediately. |
 | About | Change regional, clock and size formats; manage the optional tray and see service information. |
 
 The window follows the desktop light/dark appearance and accent live where
@@ -162,6 +162,9 @@ dialog first. If the tray is on, it stays available after the window closes.
   (`aerialctl` or another API client) changed the settings first, the control
   returns to the service's value and shows a conflict instead of overwriting.
   Edits from `aerialctl` appear in the open window.
+- **Theme copies are yours.** Edit copies the QML into `~/.config/aerial-lock/themes/`
+  without opening an editor or overwriting a file. Edit the copy in your own editor;
+  Reset deletes it after confirmation. See [Theming](docs/theming.md).
 - **Sources can be switched off.** A switched-off source keeps its entry, cache
   and partial downloads, is not downloaded or refreshed, and is skipped from the
   next lock on; a lock that is already showing keeps its videos. With every
