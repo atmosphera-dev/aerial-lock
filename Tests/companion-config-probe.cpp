@@ -38,6 +38,7 @@ private slots:
         QTest::newRow("sparse") << QByteArray(R"({"fallbackBackground":{"imagePath":"/wall.png"}})") << QString("desktop");
         QTest::newRow("solid") << QByteArray(R"({"fallbackBackground":{"mode":"solid"}})") << QString("solid");
         QTest::newRow("image") << QByteArray(R"({"fallbackBackground":{"mode":"image","imagePath":"/wall.png"}})") << QString("image");
+        QTest::newRow("still") << QByteArray(R"({"fallbackBackground":{"mode":"still"}})") << QString("still");
     }
 
     void effectiveStillMode()
@@ -54,6 +55,30 @@ private slots:
         QVERIFY(document.settingsDiagnostics.isEmpty());
         QCOMPARE(document.effective.value("fallbackBackground").toObject().value("mode").toString(), mode);
         QCOMPARE(QFileInfo::exists(paths.config), !user.isEmpty());
+    }
+
+    void backgroundVideoDefaultsAndSparseUpdate()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto paths = ConfigPaths::environment(source);
+        paths.config = root.filePath("config.json");
+        const auto video = [](const ConfigDocument &document) {
+            return document.effective.value("lockScreen").toObject().value("video").toObject();
+        };
+        const QJsonObject defaults{{"enabled", true}, {"onBattery", true}};
+        QCOMPARE(video(readConfig(paths)), defaults);
+        const QByteArray user = R"({"lockScreen":{"video":{"onBattery":false},"matchDesktopAppearance":true}})";
+        writeFile(paths.config, user);
+        ConfigRepository repository(paths);
+        const QJsonObject effective{{"enabled", true}, {"onBattery", false}};
+        QCOMPARE(video(repository.document()), effective);
+        const QJsonObject patch{{"lockScreen", QJsonObject{{"video", QJsonObject{{"enabled", false}}}}}};
+        QVERIFY(repository.update(repository.document().revision, patch).ok());
+        const auto saved = readConfig(paths);
+        const QJsonObject bothOff{{"enabled", false}, {"onBattery", false}};
+        QCOMPARE(video(saved), bothOff);
+        QVERIFY(saved.effective.value("lockScreen").toObject().value("matchDesktopAppearance").toBool());
     }
 
     void themeClockFontRoundTrip()

@@ -2,6 +2,9 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <sys/stat.h>
@@ -106,6 +109,52 @@ private slots:
         QVERIFY(resolver.sources().isEmpty());
         QTRY_VERIFY(!resolver.pending());
         QVERIFY(resolver.sources().isEmpty());
+    }
+
+    void orderedCandidatesPerOutput()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto still = dir.filePath("still.png");
+        const auto image = dir.filePath("image.png");
+        const auto wall = dir.filePath("wall.png");
+        QVERIFY(writeImage(still) && writeImage(image) && writeImage(wall));
+        QVERIFY(writeFile(dir.filePath("wallpapers.json"), QJsonDocument(QJsonObject{
+            {"wallpapers", QJsonObject{{"DP-1", wall}}}}).toJson()));
+        const auto oldCache = qgetenv("ATMOSPHERA_CACHE_DIR");
+        const auto oldSettings = qgetenv("ATMOSPHERA_SETTINGS_FILE");
+        const auto oldConfig = qgetenv("ATMOSPHERA_CONFIG_DIR");
+        qputenv("ATMOSPHERA_CACHE_DIR", dir.path().toUtf8());
+        qputenv("ATMOSPHERA_SETTINGS_FILE", dir.filePath("missing.json").toUtf8());
+        qputenv("ATMOSPHERA_CONFIG_DIR", dir.filePath("missing").toUtf8());
+        const auto restore = qScopeGuard([&] {
+            for (const auto &entry : {std::pair{"ATMOSPHERA_CACHE_DIR", oldCache},
+                                     std::pair{"ATMOSPHERA_SETTINGS_FILE", oldSettings},
+                                     std::pair{"ATMOSPHERA_CONFIG_DIR", oldConfig}}) {
+                if (entry.second.isNull()) qunsetenv(entry.first);
+                else qputenv(entry.first, entry.second);
+            }
+        });
+        StillImageResolver resolver;
+        const QStringList names{"DP-1", "DP-2"};
+        const QStringList steps{"still", "desktop", "image", "solid"};
+        resolver.refreshCandidates(steps, still, image, names);
+        QTRY_VERIFY(!resolver.pending());
+        for (const auto &name : names) {
+            QCOMPARE(resolver.sources().value(name).toUrl(), QUrl::fromLocalFile(still));
+            QCOMPARE(resolver.kinds().value(name).toString(), "still");
+        }
+        QCOMPARE(resolver.candidates().value("image").toMap().value("DP-1").toUrl(), QUrl::fromLocalFile(image));
+        resolver.refreshCandidates(steps, {}, image, names);
+        QTRY_VERIFY(!resolver.pending());
+        QCOMPARE(resolver.sources().value("DP-1").toUrl(), QUrl::fromLocalFile(wall));
+        QCOMPARE(resolver.kinds().value("DP-1").toString(), "desktop");
+        QCOMPARE(resolver.sources().value("DP-2").toUrl(), QUrl::fromLocalFile(image));
+        QCOMPARE(resolver.kinds().value("DP-2").toString(), "image");
+        resolver.refreshCandidates(steps, {}, dir.filePath("unreadable.png"), names);
+        QTRY_VERIFY(!resolver.pending());
+        QVERIFY(!resolver.kinds().contains("DP-2"));
+        QVERIFY(!resolver.sources().contains("DP-2"));
     }
 };
 QTEST_GUILESS_MAIN(StillImageTest)

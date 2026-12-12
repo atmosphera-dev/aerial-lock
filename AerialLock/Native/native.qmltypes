@@ -43,10 +43,18 @@ Module {
         prototype: "QObject"
         exports: ["AerialLock.Native/StillImageResolver 1.0"]
         Property { name: "sources"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "kinds"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
         Signal { name: "changed" }
         Method {
             name: "refresh"
             Parameter { name: "mode"; type: "QString" }
+            Parameter { name: "imagePath"; type: "QString" }
+            Parameter { name: "connectors"; type: "QStringList" }
+        }
+        Method {
+            name: "refreshCandidates"
+            Parameter { name: "steps"; type: "QStringList" }
+            Parameter { name: "stillPath"; type: "QString" }
             Parameter { name: "imagePath"; type: "QString" }
             Parameter { name: "connectors"; type: "QStringList" }
         }

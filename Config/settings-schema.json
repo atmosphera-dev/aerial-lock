@@ -8,6 +8,10 @@
       "sizes": {"type": "string", "enum": ["decimal", "binary"]}
     }},
     "lockScreen": {"type": "object", "properties": {
+      "video": {"type": "object", "properties": {
+        "enabled": {"type": "boolean"},
+        "onBattery": {"type": "boolean"}
+      }},
       "matchDesktopAppearance": {"type": "boolean"},
       "clockFonts": {"type": "object", "additionalProperties": {"type": "string", "enum": [
         "", "Urbanist", "Albert Sans", "Poppins", "Quicksand", "Rubik", "Barlow Condensed", "Bebas Neue", "Chakra Petch",
@@ -27,7 +31,7 @@
     }},
     "backgroundColor": {"type": "string"},
     "fallbackBackground": {"type": "object", "properties": {
-      "mode": {"type": "string", "enum": ["solid", "desktop", "image"]},
+      "mode": {"type": "string", "enum": ["solid", "desktop", "image", "still"]},
       "imagePath": {"type": "string"}
     }},
     "theme": {"type": "string"},
