@@ -53,6 +53,19 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 | `pamWatchdogTimeoutMs` | number | `60000`       | Abort a PAM call that shows no activity for this interval; keep the lock engaged and allow a fresh attempt. Time spent waiting for the user at a prompt never counts. |
 | `ignoreLeadingSpaces` | boolean | `false` | Drop literal spaces at the start of the initial password draft, including pasted text. Spaces after the first other character and answers to interactive PAM prompts are unchanged. Also applies to the emergency locker. |
 
+### Solid background color
+
+In **Lock screen > When no video is ready > Color**, **Done** writes
+`backgroundColor` as uppercase `#RRGGBB` and sets `fallbackBackground.mode`
+to `solid` in one settings revision. A saved `fallbackBackground.imagePath`
+is kept for later use. **Cancel**, Escape and the close button leave both
+keys unchanged.
+
+Hex accepts six digits with or without `#`, or shorthand such as `#ABC`.
+RGB fields accept integers from 0 to 255. Aerial keeps up to eight recently
+saved colors in `$XDG_STATE_HOME/aerial-lock/settings-recent-colors.json`
+(`~/.local/state/aerial-lock/` by default), separate from the lock configuration.
+
 ### `sources` (array)
 
 One ordered list of video sources for the looping background playlist. Each

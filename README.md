@@ -433,9 +433,14 @@ Locking shows an opaque background first, then your theme as soon as it is
 ready. If it fails to load or needs more time, the built-in prompt takes over.
 
 In **Lock screen > Appearance**, **When no video is ready** defaults to
-**Desktop wallpaper**, using Atmosphera's saved image for each display.
-Choose **Image...** for one local image on all displays or **Solid color**
-to always use **Background color**. Aerial never captures the desktop.
+**Wallpaper**, using Atmosphera's saved image for each display. Choose **Image**
+for one local image on all displays, or **Color** to open the **Background color**
+picker. Drag in the preview's color plane and hue strip, enter Hex or RGB, or
+pick from **Dark tones** and **Recent**. The preview follows your draft. Choose
+**Now** to restore the saved color, **Done** to save the color and switch to
+solid mode, or **Cancel** to leave the settings unchanged.
+
+Aerial never captures the desktop.
 It uses the background color until a still is ready or when no supported
 image can be shown. A playable video always takes priority.
 
