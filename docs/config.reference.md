@@ -42,8 +42,8 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 |--------------------|---------|------------------|------------------------------------------------|
 | `language`         | string  | `"en"`           | I18n language (`en.json`, future `ru.json`)    |
 | `backgroundColor`  | string  | `"#000000"`      | Opaque base when no video or still is ready. CSS hex (alpha ignored on the lock surface). |
-| `fallbackBackground.mode` | string | `"desktop"` | `desktop` (Atmosphera wallpaper, otherwise solid), `solid`, or `image` (a chosen file). |
-| `fallbackBackground.imagePath` | string | `""` | Absolute path to a local still raster image, used in `image` mode. |
+| `fallbackBackground.mode` | string | `"desktop"` | First picture to try: `still`, `desktop`, `image`, or `solid`. Unavailable pictures are skipped in that order. |
+| `fallbackBackground.imagePath` | string | `""` | Absolute path to a local raster image, used when the chain reaches Image. |
 | `theme`            | string  | `"Macintosh.qml"`| Whole-surface theme filename (see below).      |
 | `randomTheme`      | boolean | `false`          | Draw from installed built-in and user themes for each lock. |
 | `sources`          | array   | One Apple TV descriptor | Ordered video sources (see below). An explicit array replaces the default. |
@@ -53,13 +53,19 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 | `pamWatchdogTimeoutMs` | number | `60000`       | Abort a PAM call that shows no activity for this interval; keep the lock engaged and allow a fresh attempt. Time spent waiting for the user at a prompt never counts. |
 | `ignoreLeadingSpaces` | boolean | `false` | Drop literal spaces at the start of the initial password draft, including pasted text. Spaces after the first other character and answers to interactive PAM prompts are unchanged. Also applies to the emergency locker. |
 
-### Solid background color
+### Background and color
 
-In **Lock screen > When no video is ready > Color**, **Done** writes
-`backgroundColor` as uppercase `#RRGGBB` and sets `fallbackBackground.mode`
-to `solid` in one settings revision. A saved `fallbackBackground.imagePath`
-is kept for later use. **Cancel**, Escape and the close button leave both
-keys unchanged.
+In **Lock screen > Background**, the selected picture is the first step to try
+when video is disabled, unavailable, or starting. Missing saved stills,
+unsupported Atmosphera wallpapers, and unreadable images fall through to the
+next picture; the final Color step is always available. Existing modes don't
+need migration. With the default `desktop` start, a chosen readable image now
+takes precedence over the color if the wallpaper is unavailable.
+
+The **Change color** button opens the picker. **Done** writes only
+`backgroundColor` as uppercase `#RRGGBB`. Select the **Color** tile to write
+`fallbackBackground.mode` as `solid`. **Cancel**, Escape and the close button
+leave the color and starting step unchanged.
 
 Hex accepts six digits with or without `#`, or shorthand such as `#ABC`.
 RGB fields accept integers from 0 to 255. Aerial keeps up to eight recently
@@ -176,9 +182,9 @@ write directly into the managed cache: edits by other processes can escape
 that accounting until the next validation (batched at 200 ms during downloads).
 When a mismatch is detected, appends stop until usage can be re-established.
 
-Optional poster and daylight sidecars are stored beside `managed-v1/`, in
-`posters/` and `daylight/`, and do not count toward `cache.maxBytes`. The
-companion fills missing posters and classifications in one idle probe per clip,
+Optional poster, still and daylight sidecars are stored beside `managed-v1/`,
+in `posters/`, `stills/` and `daylight/`, and do not count toward `cache.maxBytes`.
+The companion fills missing sidecars in one idle probe per clip,
 yielding to jobs. The class is `unknown` if five distinct SDR keyframes cannot
 be sampled within the probe budget or the optional record is unavailable.
 Evicting a clip removes its sidecars. If a backfill reproduces an older untimed
@@ -339,6 +345,8 @@ settings. A masked service cannot be activated; unmask before manual use.
 | `formats.sizes` | `"decimal"` (default, GB) or `"binary"` (GiB). Display only; byte limits do not change. |
 | `lockScreen.clockFonts` | Map from theme ID (filename without `.qml`) to a named font, e.g. `{"Enfield":"Inter"}`. The picker includes the bundled catalogue, Outfit and `System font`. A missing or empty entry follows that theme's default. |
 | `lockScreen.matchDesktopAppearance` | Prefer night and mixed videos in dark mode, or day and mixed videos in light mode (default `false`). |
+| `lockScreen.video.enabled` | Play video on the lock screen (default `true`). When disabled, the picture chain takes over without starting a player. |
+| `lockScreen.video.onBattery` | Allow lock screen video on battery (default `true`). When `false`, video is held on known battery power and can resume on AC. Unknown power does not suppress playback. |
 | `lockScreen.details.enabled` | Show video details (default `true`). |
 | `lockScreen.details.name.show` | Show the resolved title (default `true`). |
 | `lockScreen.details.caption.show` | Show timed captions when the catalogue provides them (default `true`). |
@@ -392,11 +400,12 @@ New managed clips play only after successful transfer, size/checksum checks when
 available, isolated initial-frame decoding, immutable publication and indexing.
 A partial filename never means completion. Legacy nonempty `.mp4` plus `.done`
 continues to be readable without automatic adoption or pruning.
-Managed clips can have an approximately 480 px JPEG in the sibling `posters`
-directory. Posters are outside the video quota. If a poster cannot be made,
-the verified video is still kept and Settings uses drawn artwork. The service
-backfills missing posters for managed clips on upgrade; local sources do not
-get posters.
+Managed clips can have an approximately 480 px JPEG in `posters/` and a
+full-size JPEG with its frame timestamp in `stills/`. Both come from the same
+decoded frame. When the lock shows the opening clip's still, playback starts
+at that saved frame's timestamp. Missing artwork does not invalidate a video.
+The service backfills managed clips on upgrade; local files and folders do not
+get saved stills.
 
 ### Resolution
 

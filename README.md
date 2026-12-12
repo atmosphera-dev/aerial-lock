@@ -432,19 +432,26 @@ See [`docs/config.reference.md`](docs/config.reference.md) for available options
 Locking shows an opaque background first, then your theme as soon as it is
 ready. If it fails to load or needs more time, the built-in prompt takes over.
 
-In **Lock screen > Appearance**, **When no video is ready** defaults to
-**Wallpaper**, using Atmosphera's saved image for each display. Choose **Image**
-for one local image on all displays, or **Color** to open the **Background color**
-picker. Drag in the preview's color plane and hue strip, enter Hex or RGB, or
-pick from **Dark tones** and **Recent**. The preview follows your draft. Choose
-**Now** to restore the saved color, **Done** to save the color and switch to
-solid mode, or **Cancel** to leave the settings unchanged.
-
+In **Lock screen > Background**, choose whether videos play, whether they play
+on battery, and whether to prefer videos that match desktop light or dark mode.
+When video is off, unavailable, or getting ready, Aerial uses the first
+available picture from your selected starting point: **Video still**,
+**Desktop wallpaper**, **Image**, then **Color**. The default start is
+**Desktop wallpaper**, using Atmosphera's saved picture for each display.
+The panel shows what the preview can display now and explains skipped steps.
 Aerial never captures the desktop.
-It uses the background color until a still is ready or when no supported
-image can be shown. A playable video always takes priority.
+
+Use the folder button to pick an image for all displays. Use the palette
+button to open **Background color**: drag in the color plane and hue strip,
+enter Hex or RGB, or choose from **Dark tones** and **Recent**. The preview
+follows your draft. **Now** restores the saved color, **Done** saves only the
+color, and **Cancel** leaves settings unchanged. Select the **Color** tile
+itself to make it the starting point.
 
 ```sh
+aerialctl config set lockScreen.video.enabled false
+aerialctl config set lockScreen.video.onBattery false
+aerialctl config set fallbackBackground.mode '"still"'
 aerialctl config set fallbackBackground.mode '"desktop"'
 aerialctl config set fallbackBackground '{"mode":"image","imagePath":"/home/me/Pictures/Lock.png"}'
 aerialctl config set fallbackBackground.mode '"solid"'
@@ -466,9 +473,9 @@ The lock surface is a full-surface QML theme, selected by filename with the
 `theme` key (default `"Macintosh.qml"`). Five ship in the bundle —
 Macintosh, Windows7, MaterialYou, Enfield, Clockwork — and you can drop
 your own into `~/.config/aerial-lock/themes/` (user files win over
-same-named bundled ones). **Random theme for each lock** picks one bundled
-theme for all monitors, ignoring user overrides and keeping your fixed theme
-saved. The chosen theme uses its own clock font and video preferences.
+same-named bundled ones). **Random theme for each lock** picks one available
+theme, built-in or user, for all monitors and keeps your fixed theme saved.
+The chosen theme uses its own clock font and video preferences.
 Enfield prefers mountain videos; the other themes play your configured pool
 as-is. The authoring contract, the shared
 `LockContext` object, and the topic-matching semantics are documented in
