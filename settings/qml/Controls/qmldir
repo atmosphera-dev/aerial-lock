@@ -14,6 +14,13 @@ TickMeter 1.0 TickMeter.qml
 StorageBar 1.0 StorageBar.qml
 Stepper 1.0 Stepper.qml
 Field 1.0 Field.qml
+ColorPlane 1.0 ColorPlane.qml
+ColorMarker 1.0 ColorMarker.qml
+HueStrip 1.0 HueStrip.qml
+Swatch 1.0 Swatch.qml
+SwatchGroup 1.0 SwatchGroup.qml
+ColorCompare 1.0 ColorCompare.qml
+RoundedClip 1.0 RoundedClip.qml
 ChoiceTile 1.0 ChoiceTile.qml
 SettingRow 1.0 SettingRow.qml
 Drawer 1.0 Drawer.qml

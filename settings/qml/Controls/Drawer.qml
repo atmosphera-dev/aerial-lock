@@ -40,7 +40,7 @@ C.Drawer {
                 anchors.leftMargin: Viewfinder.inset
                 anchors.rightMargin: 12
                 Readout { objectName: "drawerTitle"; Layout.fillWidth: true; text: root.title; font.pixelSize: 28 }
-                Button { kind: "quiet"; glyph: "x"; small: true; enabled: root.dismissible; Accessible.name: "Close"; onClicked: root.close() }
+                Button { objectName: "drawerClose"; kind: "quiet"; glyph: "x"; small: true; enabled: root.dismissible; Accessible.name: "Close"; onClicked: root.close() }
             }
         }
         C.ScrollView {

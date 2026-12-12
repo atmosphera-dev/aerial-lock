@@ -6,6 +6,7 @@ import AerialLock.Settings
 import "../../Modules/Lock/ClockFonts.js" as Fonts
 import "../../Modules/Lock" as LockModule
 import "Controls" as VF
+import "Controls/PickerColors.js" as Colors
 
 ViewPage {
     id: root
@@ -36,6 +37,7 @@ ViewPage {
     readonly property string fontSpecimen: localizedSpecimen(fontSampleTime)
     readonly property string fontReference: localizedSpecimen(new Date(2026, 0, 1, 12, 58))
     readonly property color backgroundColor: controls.backgroundColor?.color ?? "black"
+    readonly property string fallbackMode: controls.fallbackBackground?.value?.mode ?? ""
     readonly property bool detailsEnabled: controls["lockScreen.details.enabled"]?.on ?? true
 
     function randomPreviewTarget(): string {
@@ -471,13 +473,20 @@ ViewPage {
         VF.SettingRow {
             objectName: "fallbackBackgroundRow"
             Layout.fillWidth: true
-            title: "When no video is ready"; detail: root.controls.fallbackBackground?.description ?? ""; glyph: "image"
+            title: qsTr("When no video is ready")
+            detail: root.fallbackMode === "solid" ? Colors.detail(root.backgroundColor)
+                : root.controls.fallbackBackground?.description ?? ""
+            detailMark: root.fallbackMode === "solid" ? Colors.hex(root.backgroundColor) : "transparent"
+            error: root.controls.fallbackBackground?.error ?? ""
+            glyph: "image"
             VF.Dial {
                 objectName: "fallbackBackground"
                 choices: ["Wallpaper", "Image", "Color"]
-                currentIndex: ["desktop", "image", "solid"].indexOf(root.controls.fallbackBackground?.value?.mode)
+                currentIndex: ["desktop", "image", "solid"].indexOf(root.fallbackMode)
+                enabled: root.controller.panel === "settings" && !root.controller.reconnecting && !root.controls.fallbackBackground?.pending
                 onSelected: index => {
-                    if (index === 2) colorDrawer.openForColor(root.controls.backgroundColor.value)
+                    if (index === 2) colorDrawer.openFor(root.backgroundColor, root.selectedFixture,
+                        keyboardFocus ? Qt.TabFocusReason : Qt.MouseFocusReason)
                     else root.controller.chooseFallbackBackground(["desktop", "image"][index])
                 }
             }
@@ -547,58 +556,12 @@ ViewPage {
             }
         ]
     }
-    VF.Drawer {
+    ViewColorPicker {
         id: colorDrawer
         objectName: "colorDrawer"
-        title: "Background color"
-        readonly property var presets: [{ label: "Black", value: "#000000" },
-            { label: "Graphite", value: "#1f2124" }, { label: "Midnight", value: "#101a33" }]
-        property int selection: 0
-        readonly property bool custom: selection === presets.length
-        readonly property string draft: custom ? root.controller.canonicalColor(colorValue.text) : presets[selection].value
-
-        function openForColor(value: string): void {
-            const canonical = root.controller.canonicalColor(value)
-            const matched = presets.findIndex(preset => preset.value === canonical)
-            selection = matched < 0 ? presets.length : matched
-            colorValue.text = canonical || value
-            open()
-        }
-
-        VF.Dial {
-            objectName: "backgroundColorPresets"
-            Layout.fillWidth: true
-            choices: colorDrawer.presets.map(preset => preset.label).concat(["Custom"])
-            currentIndex: colorDrawer.selection
-            onSelected: index => colorDrawer.selection = index
-        }
-        VF.Field { id: colorValue; objectName: "colorField"; Layout.fillWidth: true; visible: colorDrawer.custom; label: "Color"; placeholderText: "#000000" }
-        RowLayout {
-            Layout.fillWidth: true
-            Rectangle {
-                objectName: "colorSwatch"
-                visible: !!colorDrawer.draft
-                Layout.preferredWidth: 24; Layout.preferredHeight: 24
-                radius: 4; border.width: 1; border.color: VF.Viewfinder.line
-                color: colorDrawer.draft || "transparent"
-            }
-            VF.Txt {
-                objectName: "colorReadout"
-                Layout.fillWidth: true
-                text: !colorDrawer.custom ? colorDrawer.presets[colorDrawer.selection].label
-                    : colorDrawer.draft ? "Custom: " + colorDrawer.draft : "Enter a valid color, such as #000000."
-            }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            Item { Layout.fillWidth: true }
-            VF.Button { objectName: "cancelColor"; text: "Cancel"; onClicked: colorDrawer.close() }
-            VF.Button {
-                objectName: "applyColor"
-                kind: "primary"; text: "Use color"
-                enabled: !!colorDrawer.draft
-                onClicked: { root.controller.setColor(colorDrawer.draft); root.controller.chooseFallbackBackground("solid"); colorDrawer.close() }
-            }
-        }
+        catalogue: root.catalogue
+        recentColors: root.controller.recentColors.colors
+        onDirtyChanged: root.controller.setColorDraftChanged(dirty)
+        onChosen: hex => root.controller.chooseSolidColor(hex)
     }
 }

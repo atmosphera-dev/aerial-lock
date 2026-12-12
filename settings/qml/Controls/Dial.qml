@@ -18,9 +18,16 @@ FocusScope {
         const next = Math.max(0, Math.min(currentIndex + direction, choices.length - 1))
         if (choices.length && next !== currentIndex) selected(next)
     }
+    function reactivate(): void {
+        keyboardFocus = true
+        if (currentIndex >= 0 && currentIndex < choices.length) selected(currentIndex)
+    }
 
     Keys.onLeftPressed: { root.keyboardFocus = true; root.move(-1) }
     Keys.onRightPressed: { root.keyboardFocus = true; root.move(1) }
+    Keys.onReturnPressed: root.reactivate()
+    Keys.onEnterPressed: root.reactivate()
+    Keys.onSpacePressed: root.reactivate()
     onActiveFocusChanged: keyboardFocus = activeFocus
 
     Rectangle {

@@ -104,6 +104,7 @@ public:
     Q_INVOKABLE void setColor(const QString &color);
     Q_INVOKABLE QString canonicalColor(const QString &color) const;
     Q_INVOKABLE void chooseSolidColor(const QString &hex);
+    Q_INVOKABLE void setColorDraftChanged(bool dirty);
     Q_INVOKABLE void chooseFallbackBackground(const QString &mode);
     Q_INVOKABLE void refreshWallpaper();
     Q_INVOKABLE void openSettingsFolder();
@@ -175,6 +176,7 @@ private:
     QMap<QString, quint64> aboutRequests;
     QVariantMap aboutErrors;
     bool trayKeepsAlive = false;
+    bool colorDraftChanged = false;
 };
 class StatusFormatter {
 public:

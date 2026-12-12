@@ -717,7 +717,13 @@ bool SettingsController::canStartService() const
 }
 bool SettingsController::hasUnsavedEdits() const
 {
-    return sourceController.sheetOpen() || activeEdit || !queued.isEmpty() || !unresolved.isEmpty();
+    return colorDraftChanged || sourceController.sheetOpen() || activeEdit || !queued.isEmpty() || !unresolved.isEmpty();
+}
+void SettingsController::setColorDraftChanged(bool dirty)
+{
+    if (colorDraftChanged == dirty) return;
+    colorDraftChanged = dirty;
+    emit unsavedEditsChanged();
 }
 bool SettingsController::requestWindowClose()
 {

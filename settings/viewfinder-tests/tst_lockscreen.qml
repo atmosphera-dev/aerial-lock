@@ -36,6 +36,175 @@ Item {
             }
         }
 
+        function test_color_picker_data() {
+            return [{tag: "standard", width: 920, height: 760, compact: false},
+                    {tag: "minimum", width: 640, height: 480, compact: true}]
+        }
+
+        function test_color_picker(size) {
+            const drawer = findChild(lock, "colorDrawer")
+            const row = findChild(lock, "fallbackBackgroundRow")
+            const dial = findChild(row, "fallbackBackground")
+            const option = findChild(dial, "dialChoice_2")
+            const named = name => findChild(drawer.contentItem, name)
+            const field = name => findChild(named(name), "fieldEditor")
+            const previousWidth = root.width
+            const previousHeight = root.height
+            const previousMode = Harness.controls.fallbackBackground.value.mode
+            const previousColor = Harness.controls.backgroundColor.value
+            function openPicker() {
+                tryCompare(option, "enabled", true)
+                reveal(option)
+                verify(waitForPolish(root.Window.window))
+                mouseClick(option)
+                tryCompare(drawer, "opened", true)
+            }
+            function write(editor, value) {
+                editor.forceActiveFocus(Qt.TabFocusReason)
+                editor.selectAll()
+                for (const digit of value) keyClick(digit)
+            }
+            try {
+                root.width = size.width
+                root.height = size.height
+                verify(Harness.resizeSurface(root, size.width, size.height))
+                if (size.compact) {
+                    // Wait for the prior row's CLI restoration before enqueueing a local edit.
+                    tryCompare(dial, "currentIndex", ["desktop", "image", "solid"].indexOf(previousMode))
+                    tryVerify(() => Harness.controls.backgroundColor.value === previousColor)
+                    Harness.chooseSolidColor("#2E1214")
+                    tryVerify(() => Harness.recentColors.colors[0] === "#2E1214", 5000,
+                        "Accepted compact fixture colour is present in Recent")
+                }
+                Harness.externalEdit("backgroundColor", '"#80101A33"')
+                Harness.externalEdit("fallbackBackground.mode", '"solid"')
+                tryCompare(dial, "currentIndex", 2)
+                tryCompare(row, "detail", "Midnight, #101A33")
+                verify(!findChild(row, "settingTitle").truncated)
+                verify(findChild(row, "settingDetailMark").visible)
+                openPicker()
+                const plane = named("colorPlane"), hue = named("hueStrip"), now = named("colorNow")
+                const done = named("applyColor"), cancel = named("cancelColor")
+                const tones = named("darkTones"), recent = named("recentColors")
+                const hex = field("hexField"), red = field("rgbRed"), green = field("rgbGreen"), blue = field("rgbBlue")
+                const viewport = named("drawerViewport"), preview = named("colorPickerThemePreview")
+                compare(drawer.width, size.compact ? 640 : 450)
+                compare(drawer.twoColumn, size.compact)
+                fuzzyCompare(plane.width, size.compact ? 300 : 402, 1)
+                compare(plane.height, size.compact ? 112 : 150)
+                tryVerify(() => viewport.contentHeight <= viewport.height, 3000,
+                    `Viewport ${viewport.height}, content ${viewport.contentHeight}, drawer ${drawer.height}, footer ${named("drawerFooter").height}`)
+                compare(hex.text, "#101A33")
+                verify(Qt.colorEqual(preview.backgroundColor, "#101A33"))
+                compare(String(preview.fixture.backdrop), "")
+                const sample = preview.fixture.clock.now.getTime()
+                verify(plane.activeFocus && !plane.visualFocus)
+                verify(!now.enabled)
+                compare(recent.activeFocusOnTab, size.compact)
+                compare(tones.selectedIndex, 3)
+                const revision = Harness.settingsRevision()
+
+                const saturation = plane.saturation, brightness = plane.value
+                keyClick(Qt.Key_Right)
+                fuzzyCompare(plane.saturation, saturation + 0.01, 0.00001)
+                keyClick(Qt.Key_Left, Qt.ShiftModifier)
+                fuzzyCompare(plane.saturation, saturation - 0.09, 0.00001)
+                keyClick(Qt.Key_Up)
+                fuzzyCompare(plane.value, brightness + 0.01, 0.00001)
+                keyClick(Qt.Key_PageUp)
+                fuzzyCompare(plane.value, brightness + 0.11, 0.00001)
+                keyClick(Qt.Key_Down, Qt.ShiftModifier)
+                fuzzyCompare(plane.value, brightness + 0.01, 0.00001)
+                keyClick(Qt.Key_Tab)
+                verify(hue.activeFocus)
+                keyClick(Qt.Key_Home); compare(hue.value, 0)
+                keyClick(Qt.Key_Up, Qt.ShiftModifier); compare(hue.value, 10)
+                keyClick(Qt.Key_Left); compare(hue.value, 9)
+                keyClick(Qt.Key_End); compare(hue.value, 359)
+                compare(preview.fixture.clock.now.getTime(), sample)
+                tryCompare(Harness, "hasUnsavedEdits", true)
+                verify(!Harness.requestWindowClose())
+
+                named("drawerClose").forceActiveFocus(Qt.TabFocusReason)
+                for (const control of [now, plane, hue, hex, red, green, blue, tones]) {
+                    keyClick(Qt.Key_Tab)
+                    verify(control.activeFocus, control.objectName)
+                }
+                if (recent.activeFocusOnTab) {
+                    keyClick(Qt.Key_Tab)
+                    verify(recent.activeFocus)
+                }
+                keyClick(Qt.Key_Tab); verify(cancel.activeFocus)
+                keyClick(Qt.Key_Tab); verify(done.activeFocus)
+                tones.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_End); keyClick(Qt.Key_Space)
+                compare(hex.text, "#2E1214")
+                compare(tones.selectedIndex, 7)
+                if (size.compact) compare(recent.selectedIndex, 0)
+                now.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+                compare(hex.text, "#101A33")
+                verify(!now.enabled)
+
+                const marker = findChild(plane, "colorPlaneMarker")
+                mousePress(plane, Math.round(plane.width / 2), 15)
+                tryCompare(marker, "width", 28)
+                mouseMove(plane, Math.round(plane.width * 0.75), Math.round(plane.height / 2))
+                fuzzyCompare(plane.saturation, 0.75, 0.01)
+                fuzzyCompare(plane.value, 0.5, 0.01)
+                mouseRelease(plane, Math.round(plane.width * 0.75), Math.round(plane.height / 2))
+                tryCompare(marker, "width", 20)
+                mouseClick(now)
+                compare(hex.text, "#101A33")
+
+                write(hex, "#1A2G33")
+                keyClick(Qt.Key_Tab)
+                compare(named("hexField").error, "Needs 6 hex digits")
+                verify(!done.enabled)
+                verify(Qt.colorEqual(preview.backgroundColor, "#101A33"))
+                compare(drawer.twoColumn, size.compact)
+                verify(viewport.contentHeight <= viewport.height)
+                hex.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Escape)
+                verify(drawer.opened && done.enabled)
+                compare(hex.text, "#101A33")
+                write(hex, "#abc"); keyClick(Qt.Key_Return)
+                compare(hex.text, "#AABBCC")
+                write(red, "256"); keyClick(Qt.Key_Return)
+                compare(named("rgbRed").error, "0 to 255")
+                compare(hex.text, "#19BBCC") // The valid prefix 25 applied live.
+                keyClick(Qt.Key_Escape)
+                compare(red.text, "25")
+                write(hex, "223b4d")
+                compare(hex.text, "#223B4D")
+                verify(Qt.colorEqual(preview.backgroundColor, "#223B4D"))
+                mouseClick(cancel)
+                tryCompare(drawer, "visible", false)
+                compare(Harness.settingsRevision(), revision)
+                compare(Harness.saved("backgroundColor"), "#80101A33")
+                verify(!Harness.hasUnsavedEdits)
+
+                dial.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Space)
+                tryCompare(drawer, "opened", true)
+                write(hex, "#9A9B9C")
+                keyClick(Qt.Key_Escape)
+                tryCompare(drawer, "visible", false)
+                compare(Harness.settingsRevision(), revision)
+                compare(dial.currentIndex, 2)
+            } finally {
+                drawer.close()
+                tryCompare(drawer, "visible", false)
+                Harness.externalEdit("backgroundColor", JSON.stringify(previousColor))
+                Harness.externalEdit("fallbackBackground.mode", JSON.stringify(previousMode))
+                tryCompare(dial, "currentIndex", ["desktop", "image", "solid"].indexOf(previousMode))
+                tryVerify(() => Harness.controls.backgroundColor.value === previousColor)
+                root.width = previousWidth
+                root.height = previousHeight
+                Harness.releaseSurface(root)
+            }
+        }
+
         function test_foreign_theme_imports_data() {
             return [{tag: "copied-builtin", legacy: false}, {tag: "legacy-root", legacy: true}]
         }
@@ -115,6 +284,7 @@ Item {
                 tryCompare(action(), "glyph", "pencil")
             } finally {
                 drawer.close()
+                tryCompare(drawer, "visible", false)
                 if (copied()) Harness.removeUserTheme(name)
             }
         }

@@ -41,7 +41,7 @@ Item {
         VF.Ruler { id: ruler; Layout.fillWidth: true; Layout.minimumWidth: 220; stops: ["2", "5", "10", "25", "Unlimited"] }
         VF.Field { id: field; Layout.fillWidth: true; label: "Pack address"; placeholderText: "https://"; error: "Check the address" }
         VF.ChoiceTile { id: selectedTile; Layout.fillWidth: true; text: "Community pack"; detail: "A pack address (URL)"; glyph: "globe"; checked: true }
-        VF.SettingRow { Layout.fillWidth: true; title: "Lock screen"; glyph: "lock"; VF.Button { text: "Open"; small: true } }
+        VF.SettingRow { id: setting; Layout.fillWidth: true; title: "Lock screen"; glyph: "lock"; VF.Button { text: "Open"; small: true } }
         VF.TickMeter { Layout.fillWidth: true; fraction: 0.5; ticks: 24 }
         VF.StorageBar { Layout.fillWidth: true; segments: [{fraction: 0.5, color: VF.Viewfinder.accent}] }
         VF.ViewfinderFrame { Layout.fillWidth: true; implicitHeight: 100; VF.Readout { text: "Viewfinder"; color: "white" } }
@@ -51,10 +51,49 @@ Item {
     VF.RailButton { id: railChoice; y: 300; current: true; compact: true; glyph: "lock"; text: "Lock" }
     SignalSpy { id: clicked; target: button; signalName: "clicked" }
     SignalSpy { id: closeRequested; target: rail; signalName: "closeRequested" }
+    SignalSpy { id: dialSelected; target: dial; signalName: "selected" }
 
     TestCase {
         name: "ViewfinderControls"
         when: windowShown
+
+        function test_picker_control_extensions() {
+            const editor = findChild(field, "fieldEditor")
+            const label = findChild(field, "fieldLabel")
+            const mark = findChild(setting, "settingDetailMark")
+            try {
+                field.inlineError = true
+                field.error = ""
+                const cleanHeight = field.implicitHeight
+                field.error = "Needs 6 hex digits"
+                compare(field.implicitHeight, cleanHeight)
+                compare(label.text, field.error)
+                compare(label.color, VF.Viewfinder.rec)
+                compare(editor.Accessible.description, field.error)
+                compare(editor.Accessible.name, "Pack address")
+                setting.detail = "Midnight, #101A33"
+                verify(!mark.visible)
+                setting.detailMark = "#101A33"
+                verify(mark.visible)
+                compare(mark.width, 12)
+                compare(mark.height, 12)
+                verify(Qt.colorEqual(mark.color, "#101A33"))
+                setting.detail = ""
+                verify(!mark.visible)
+                dialSelected.clear()
+                dial.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+                keyClick(Qt.Key_Space)
+                compare(dialSelected.count, 2)
+                compare(dialSelected.signalArguments[0][0], dial.currentIndex)
+                compare(dialSelected.signalArguments[1][0], dial.currentIndex)
+            } finally {
+                field.inlineError = false
+                field.error = "Check the address"
+                setting.detail = ""
+                setting.detailMark = "transparent"
+            }
+        }
 
         function test_reconnecting_footer_data() {
             return [{tag: "compact", width: 640, height: 480, compact: true},

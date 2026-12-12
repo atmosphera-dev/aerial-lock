@@ -397,6 +397,7 @@ public:
         return value.toVariant();
     }
     Q_INVOKABLE void externalEdit(const QString &key, const QString &json) { fixture.cli({"config", "set", key, json}); }
+    Q_INVOKABLE QString settingsRevision() const { return fixture.service->snapshot().revision; }
     Q_INVOKABLE void configureTray(bool available, bool on, bool persistent = false) { setTrayState({{"available", available}, {"on", on}, {"persistent", persistent}, {"message", "Desktop tray fixture"}}); }
     Q_INVOKABLE void writePreviewTheme(const QString &name, const QString &mode)
     {

@@ -39,6 +39,7 @@ Module {
         Property { name: "sources"; type: "Aerial::Settings::SourcesController"; isPointer: true; isReadonly: true }
         Property { name: "cache"; type: "Aerial::Settings::CacheController"; isPointer: true; isReadonly: true }
         Property { name: "themes"; type: "Aerial::Settings::ThemeCatalog"; isPointer: true; isReadonly: true }
+        Property { name: "recentColors"; type: "Aerial::Settings::RecentColors"; isPointer: true; isReadonly: true }
         Property { name: "portal"; type: "Aerial::Settings::PortalClient"; isPointer: true; isReadonly: true }
         Property { name: "systemd"; type: "Aerial::Settings::SystemdController"; isPointer: true; isReadonly: true }
         Property { name: "about"; type: "QVariantMap"; isReadonly: true }
@@ -74,6 +75,8 @@ Module {
         Method { name: "openAboutTarget"; Parameter { name: "target"; type: "QString" } }
         Method { name: "setColor"; Parameter { name: "color"; type: "QString" } }
         Method { name: "canonicalColor"; type: "QString"; Parameter { name: "color"; type: "QString" } }
+        Method { name: "chooseSolidColor"; Parameter { name: "hex"; type: "QString" } }
+        Method { name: "setColorDraftChanged"; Parameter { name: "dirty"; type: "bool" } }
         Method { name: "chooseFallbackBackground"; Parameter { name: "mode"; type: "QString" } }
         Method { name: "refreshWallpaper" }
         Method { name: "openSettingsFolder" }
@@ -92,6 +95,14 @@ Module {
             Parameter { name: "key"; type: "QString" }
             Parameter { name: "token"; type: "QString" }
         }
+    }
+    Component {
+        name: "Aerial::Settings::RecentColors"
+        prototype: "QObject"
+        exports: ["AerialLock.Settings/RecentColors 1.0"]
+        isCreatable: false
+        Property { name: "colors"; type: "QStringList"; isReadonly: true; notify: "changed" }
+        Signal { name: "changed" }
     }
     Component {
         name: "Aerial::Settings::SourcesController"
