@@ -105,7 +105,7 @@ private:
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
         WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     struct DetailsCatalogue {
-        QJsonObject strings;
+        QJsonObject strings, categoryNames;
         QHash<QString, QJsonObject> representations;
     };
     const DetailsCatalogue &detailsCatalogue(const QString &sourceId);

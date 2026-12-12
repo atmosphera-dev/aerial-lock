@@ -61,11 +61,12 @@ QJsonArray resolveCaptions(const QJsonObject &metadata, const QJsonObject &strin
     return result;
 }
 
-QString resolveCategory(const QJsonObject &metadata, const QJsonObject &strings, const QString &locale)
+QString resolveCategory(const QJsonObject &metadata, const QJsonObject &strings, const QString &locale,
+                        const QJsonObject &categoryNames)
 {
     const auto ids = metadata.value("categories").toArray();
     if (ids.isEmpty()) return {};
-    const auto category = metadata.value("categoryNames").toObject().value(ids.first().toString()).toObject();
+    const auto category = categoryNames.value(ids.first().toString()).toObject();
     return resolveName(category, strings, locale, {});
 }
 
