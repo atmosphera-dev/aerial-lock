@@ -723,6 +723,57 @@ private slots:
         settings.sources()->dismiss();
         QVERIFY(settings.requestWindowClose());
     }
+    void solidColorIsAnAtomicSettingsEdit()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", "{\"backgroundColor\":\"#101A33\",\"fallbackBackground\":{\"mode\":\"desktop\",\"imagePath\":\"/keep.png\"}}"},
+                               {"holdWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(service.ready());
+        const auto fallback = [&] { return settings.controls().value("fallbackBackground").toMap(); };
+        const auto color = [&] { return settings.controls().value("backgroundColor").toMap().value("value").toString(); };
+        const QJsonObject patch{{"backgroundColor", "#223B4D"}, {"fallbackBackground", QJsonObject{{"mode", "solid"}}}};
+        settings.chooseSolidColor("#223b4d");
+        QCOMPARE(fallback().value("value").toMap().value("mode").toString(), QString("desktop"));
+        QCOMPARE(color(), QString("#101A33"));
+        QVERIFY(fallback().value("pending").toBool());
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        QCOMPARE(QJsonDocument::fromJson(peer.call("Stats").value("lastSettingsPatch").toByteArray()).object(), patch);
+        peer.call("Configure", {{"holdWrite", false}});
+        peer.call("Release");
+        QTRY_VERIFY(!fallback().value("pending").toBool());
+        QCOMPARE(service.snapshot().revision, QString("r2"));
+        QCOMPARE(color(), QString("#223B4D"));
+        const QVariantMap saved{{"mode", "solid"}, {"imagePath", "/keep.png"}};
+        QCOMPARE(fallback().value("value").toMap(), saved);
+
+        settings.chooseSolidColor("#223B4D");
+        QVERIFY(!settings.hasUnsavedEdits());
+        QCOMPARE(peer.count("UpdateSettings"), 1);
+
+        // A definite rejection is visible on the row and cannot publish either attempted key.
+        // First switch to another saved mode so both attempted keys differ.
+        settings.chooseFallbackBackground("desktop");
+        QTRY_VERIFY(!fallback().value("pending").toBool());
+        QCOMPARE(service.snapshot().revision, QString("r3"));
+        const auto beforeReject = service.snapshot().user;
+        peer.call("Configure", {{"reject", true}});
+        settings.chooseSolidColor("#F1E2D3");
+        QTRY_VERIFY(!fallback().value("pending").toBool());
+        QVERIFY(fallback().value("error").toString().contains("rejected"));
+        QCOMPARE(service.snapshot().revision, QString("r3"));
+        QCOMPARE(service.snapshot().user, beforeReject);
+        QCOMPARE(fallback().value("value").toMap().value("mode").toString(), QString("desktop"));
+        QCOMPARE(color(), QString("#223B4D"));
+        QCOMPARE(peer.count("UpdateSettings"), 3);
+    }
     void ownerLossRecovers()
     {
         Fixture fixture; QVERIFY(fixture.start());

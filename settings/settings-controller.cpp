@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QQmlEngine>
 #include <QUrlQuery>
 #include "user-theme-component.h"
@@ -361,14 +362,17 @@ EditBase SettingsController::editBase(const QString &key) const
 bool SettingsController::overlaps(const Edit &edit) const
 {
     const auto latest = editBase(edit.key);
-    return latest.user != edit.base.user || latest.effective != edit.base.effective;
+    return latest != edit.base || (edit.solidColor && editBase("backgroundColor") != edit.solidColor->colorBase);
 }
 QVariantMap SettingsController::projectEdit(const QString &key) const
 {
-    QVariant value = unresolved.value(key, editBase(key).effective.toVariant());
+    const auto saved = editBase(key).effective.toVariant();
+    QVariant value = unresolved.value(key, saved);
     const bool inFlight = activeEdit && activeEdit->edit.key == key;
-    if (inFlight) value = activeEdit->edit.value;
-    if (queued.contains(key)) value = queued.value(key).value;
+    // The solid-colour pair is only presented when both keys are in a service snapshot.
+    if (inFlight) value = activeEdit->edit.solidColor ? saved : activeEdit->edit.value;
+    const auto next = queued.constFind(key);
+    if (next != queued.cend()) value = next->solidColor ? saved : next->value;
     return {{"value", value}, {"pending", inFlight || queued.contains(key)}, {"error", errors.value(key)}};
 }
 void SettingsController::editReplied(quint64 id, const QVariant &result, const QString &error)
@@ -387,7 +391,7 @@ void SettingsController::editReplied(quint64 id, const QVariant &result, const Q
         const auto edit = activeEdit->edit;
         activeEdit.reset();
         errors[edit.key] = shortError(error);
-        unresolved[edit.key] = edit.value;
+        if (!edit.solidColor) unresolved[edit.key] = edit.value;
     }
     sampled();
 }
@@ -397,15 +401,22 @@ void SettingsController::settleEdit()
     const auto edit = activeEdit->edit;
     const auto fresh = editBase(edit.key);
     const auto confirmed = !activeEdit->revision.isEmpty() && service.snapshot().revision == activeEdit->revision;
+    const bool saved = edit.solidColor
+        ? fresh.user.toObject().value("mode") == QJsonValue("solid")
+            && editBase("backgroundColor").user == QJsonValue(edit.solidColor->hex)
+        : confirmed || fresh.user == QJsonValue::fromVariant(edit.value);
     activeEdit.reset();
-    if (confirmed || fresh.user == QJsonValue::fromVariant(edit.value)) {
+    if (saved) {
         advanceEditBaselines(edit, fresh);
         errors.remove(edit.key);
         unresolved.remove(edit.key);
     } else {
         errors[edit.key] = "Couldn't confirm whether this change was saved. Review the attempted value before trying again.";
-        unresolved[edit.key] = queued.contains(edit.key) ? queued.take(edit.key).value : edit.value;
-        editOrder.removeOne(edit.key);
+        if (!edit.solidColor) {
+            const auto next = queued.contains(edit.key) ? queued.take(edit.key) : edit;
+            if (!next.solidColor) unresolved[edit.key] = next.value;
+            editOrder.removeOne(edit.key);
+        }
     }
 }
 void SettingsController::advanceEditBaselines(const Edit &edit, const EditBase &fresh)
@@ -413,6 +424,12 @@ void SettingsController::advanceEditBaselines(const Edit &edit, const EditBase &
     // A newer intent for this key may have started while our write was pending.
     // Only confirmed local writes advance its baseline, never an external edit.
     if (queued.contains(edit.key)) queued[edit.key].base = fresh;
+    if (edit.key == "backgroundColor" || edit.solidColor) {
+        const auto color = editBase("backgroundColor");
+        if (auto next = queued.find("fallbackBackground"); next != queued.end() && next->solidColor)
+            next->solidColor->colorBase = color;
+        if (queued.contains("backgroundColor")) queued["backgroundColor"].base = color;
+    }
     if (edit.key == "fallbackBackground" && imageRequest && !(imageRequestBase != edit.base))
         imageRequestBase = fresh;
 }
@@ -540,6 +557,26 @@ void SettingsController::chooseFallbackBackground(const QString &mode)
     enqueueEdit("fallbackBackground", value, base);
 }
 
+void SettingsController::chooseSolidColor(const QString &hex)
+{
+    if (panel() != "settings") return;
+    static const QRegularExpression rgb("^#[0-9a-fA-F]{6}$");
+    if (!rgb.match(hex).hasMatch()) return;
+    const auto color = hex.toUpper();
+    const auto base = editBase("fallbackBackground");
+    const auto colorBase = editBase("backgroundColor");
+    if (imageRequest) portalClient.cancel(imageRequest);
+    // A matching saved pair needs no new revision, unless a different intent is already pending.
+    if (base.effective.toObject().value("mode") == QJsonValue("solid")
+        && QColor(colorBase.effective.toString()).name(QColor::HexRgb).toUpper() == color
+        && !projectEdit("fallbackBackground").value("pending").toBool()
+        && !projectEdit("backgroundColor").value("pending").toBool()) {
+        if (errors.remove("fallbackBackground")) emit changed();
+        return;
+    }
+    enqueueEdit("fallbackBackground", QVariantMap{{"mode", "solid"}}, base, SolidColorEdit{color, colorBase});
+}
+
 void SettingsController::imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error)
 {
     if (id != imageRequest) return;
@@ -610,13 +647,17 @@ void SettingsController::edit(const QString &key, const QVariant &value)
         ? QVariant(value.toBool() ? QVariantList{1080, 2160} : QVariantList{1080}) : value;
     enqueueEdit(key, sent, editBase(key));
 }
-QString SettingsController::enqueueEdit(const QString &key, const QVariant &value, EditBase base)
+QString SettingsController::enqueueEdit(const QString &key, const QVariant &value, EditBase base,
+                                        std::optional<SolidColorEdit> solidColor)
 {
     if (key == "sources" && queued.contains(key) && queued.value(key).base != base) return shortError(".Conflict");
     errors.remove(key);
     unresolved.remove(key);
-    if (queued.contains(key)) queued[key].value = value;
-    else { queued[key] = {key, value, std::move(base)}; editOrder.append(key); }
+    if (auto next = queued.find(key); next != queued.end()) {
+        next->value = value;
+        if (next->solidColor && solidColor) solidColor->colorBase = next->solidColor->colorBase;
+        next->solidColor = std::move(solidColor);
+    } else { queued[key] = {key, value, std::move(base), std::move(solidColor)}; editOrder.append(key); }
     dispatchEdit(); observeIdleWrites(); observeWallpaperMode(); emit changed();
     return {};
 }
@@ -647,13 +688,14 @@ void SettingsController::dispatchEdit()
         const auto edit = queued.take(editOrder.takeFirst());
         if (overlaps(edit)) {
             errors[edit.key] = shortError(".Conflict");
-            unresolved[edit.key] = edit.value;
+            if (!edit.solidColor) unresolved[edit.key] = edit.value;
             continue;
         }
         const auto value = QJsonValue::fromVariant(edit.value);
-        const auto patch = edit.key.startsWith("lockScreen.clockFonts.")
+        auto patch = edit.key.startsWith("lockScreen.clockFonts.")
             ? QJsonObject{{"lockScreen", QJsonObject{{"clockFonts", QJsonObject{{edit.key.mid(22), value}}}}}}
             : Client::settingPatch(settingPath(edit.key), value);
+        if (edit.solidColor) patch.insert("backgroundColor", edit.solidColor->hex);
         const auto id = service.updateSettings(service.snapshot().revision, patch);
         activeEdit = InFlight{edit, id, false, {}};
         break;

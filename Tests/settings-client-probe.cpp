@@ -135,6 +135,7 @@ public:
             const QList<QDBusObjectPath> jobs = flags.value("noJobs").toBool() ? QList<QDBusObjectPath>{} : QList<QDBusObjectPath>{QDBusObjectPath(jobPath)};
             reply = message.createReply(QVariantList{QVariant::fromValue(jobs)});
         } else if (method == "UpdateSettings") {
+            counts["lastSettingsPatch"] = message.arguments().value(1).toString();
             if (flags.value("conflict").toBool() || message.arguments().value(0).toString() != revision)
                 reply = message.createErrorReply("org.aeriallock.Aerial1.Error.Conflict", "do not echo https://token");
             else if (flags.value("reject").toBool()) reply = message.createErrorReply("org.aeriallock.Aerial1.Error.InvalidSetting", "invalid value");

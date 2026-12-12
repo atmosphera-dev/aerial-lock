@@ -100,6 +100,7 @@ public:
     Q_INVOKABLE void showTray(bool on) { emit trayChangeRequested(on); }
     Q_INVOKABLE void setColor(const QString &color);
     Q_INVOKABLE QString canonicalColor(const QString &color) const;
+    Q_INVOKABLE void chooseSolidColor(const QString &hex);
     Q_INVOKABLE void chooseFallbackBackground(const QString &mode);
     Q_INVOKABLE void refreshWallpaper();
     Q_INVOKABLE void openSettingsFolder();
@@ -121,11 +122,13 @@ signals:
     void trayChangeRequested(bool on);
 private:
     FormatSettings previewFormats() const;
-    struct Edit { QString key; QVariant value; EditBase base; };
+    struct SolidColorEdit { QString hex; EditBase colorBase; };
+    struct Edit { QString key; QVariant value; EditBase base; std::optional<SolidColorEdit> solidColor; };
     struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
     EditBase editBase(const QString &key) const;
     bool overlaps(const Edit &edit) const;
-    QString enqueueEdit(const QString &key, const QVariant &value, EditBase base);
+    QString enqueueEdit(const QString &key, const QVariant &value, EditBase base,
+                        std::optional<SolidColorEdit> solidColor = {});
     QString clockFont(const QString &theme) const;
     QJsonObject projectedDetails() const;
     QVariantMap projectEdit(const QString &key) const;
