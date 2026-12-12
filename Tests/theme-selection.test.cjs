@@ -10,25 +10,25 @@ const src = fs.readFileSync(path.join(__dirname, '../Services/ThemeSelection.js'
 globalThis.eval(src)
 const { chooseEpisodeTheme, normalizeWords, selectPlaylist } = globalThis
 
-const bundledThemes = ['Macintosh.qml', 'Windows7.qml', 'MaterialYou.qml', 'Enfield.qml', 'Clockwork.qml']
+const themes = ['Additional.qml', 'Clockwork.qml', 'Custom.qml', 'Enfield.qml', 'Macintosh.qml', 'MaterialYou.qml', 'Windows7.qml']
 
-test('episode theme gives each of the five candidates an equal draw interval', () => {
+test('episode theme gives bundled and user candidates equal draw intervals', () => {
     let calls = 0
-    for (const [i, theme] of bundledThemes.entries()) {
-        for (const draw of [i / 5, (i + 0.999) / 5]) {
-            assert.equal(chooseEpisodeTheme(bundledThemes, '', () => { calls++; return draw }), theme)
+    for (const [i, theme] of themes.entries()) {
+        for (const draw of [(i + 0.001) / themes.length, (i + 0.999) / themes.length]) {
+            assert.equal(chooseEpisodeTheme(themes, '', () => { calls++; return draw }), theme)
         }
     }
-    assert.equal(calls, 10)
+    assert.equal(calls, 14)
 })
 
 test('episode theme reuses a valid receipt; new episodes and invalid receipts draw', () => {
     const failDraw = () => assert.fail('must not draw')
-    assert.equal(chooseEpisodeTheme(bundledThemes, 'Enfield.qml', failDraw), 'Enfield.qml')
+    assert.equal(chooseEpisodeTheme(themes, 'Custom.qml', failDraw), 'Custom.qml')
     assert.equal(chooseEpisodeTheme([], 'Enfield.qml', failDraw), '')
-    assert.equal(chooseEpisodeTheme(bundledThemes, 'Custom.qml', () => 0.9), 'Clockwork.qml')
+    assert.equal(chooseEpisodeTheme(themes, 'Removed.qml', () => 0.9), 'Windows7.qml')
     assert.equal(chooseEpisodeTheme(['Windows7.qml'], 'Enfield.qml', () => 0.1), 'Windows7.qml')
-    assert.equal(chooseEpisodeTheme(bundledThemes, '', () => 0), 'Macintosh.qml')
+    assert.equal(chooseEpisodeTheme(themes, '', () => 0), 'Additional.qml')
 })
 
 test('the lock latches the episode theme and projects its clock face and loaded topics', () => {
@@ -39,15 +39,19 @@ test('the lock latches the episode theme and projects its clock face and loaded 
     let draws = 0, writes = 0, begins = 0
     const state = vm.createContext({
         locked: true, themeTopicsSet: false, sessionLock: { secure: true },
-        config: { data: { randomTheme: true, theme: 'Macintosh.qml', lockScreen: { clockFonts: overrides } } },
+        config: { configDir: '/profile', data: { randomTheme: true, theme: 'Macintosh.qml', lockScreen: { clockFonts: overrides } } },
         clockFontCatalogue, episodeTheme: { chosen: false },
         get effectiveTheme() { return this.episodeTheme.name },
-        Math: Object.assign(Object.create(Math), { random: () => { draws++; return 0.7 } }),
+        Math: Object.assign(Object.create(Math), { random: () => { draws++; return 0.5 } }),
         ThemeSelection: { chooseEpisodeTheme },
         Quickshell: { shellDir: '/bundle', screens: [{ height: 1440 }, { height: 1080 }] },
         episodeContent: {
             storedEpisodeTheme: () => '',
-            episodeThemeCandidates: () => bundledThemes,
+            episodeThemeCandidates: (bundle, config) => {
+                assert.equal(bundle, '/bundle')
+                assert.equal(config, '/profile')
+                return themes
+            },
             saveEpisodeTheme: theme => { writes++; assert.equal(theme, 'Enfield.qml') },
         },
         sourceCache: { begin() { begins++ } },
@@ -79,7 +83,6 @@ test('the lock latches the episode theme and projects its clock face and loaded 
     state.chooseTheme()
     assert.equal(state.effectiveTheme, 'Macintosh.qml')
     assert.equal(state.clockFontFamily(), 'Rubik')
-    assert.equal(state.episodeTheme.bundledOnly, false)
     assert.deepEqual([draws, writes], [1, 1])
 })
 

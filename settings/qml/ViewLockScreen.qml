@@ -13,7 +13,7 @@ ViewPage {
     readonly property var controls: controller.controls
     readonly property var idleNotice: controller.notices.idle
     readonly property bool randomTheme: controls.randomTheme?.on ?? false
-    readonly property var themes: randomTheme ? controller.themes.bundledRows : controller.themes.rows
+    readonly property var themes: controller.themes.rows
     readonly property string fixedTheme: controls.theme?.value ?? "Macintosh.qml"
     property string randomPreviewTheme: ""
     property string themeActionMessage: ""

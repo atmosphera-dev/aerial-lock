@@ -22,7 +22,7 @@ public:
                                    const QString &option, const QString &renderer);
     Q_INVOKABLE bool available(const QString &path) const;
     Q_INVOKABLE int playbackStartIndex(int count) const;
-    Q_INVOKABLE QStringList episodeThemeCandidates(const QString &bundleRoot) const;
+    Q_INVOKABLE QStringList episodeThemeCandidates(const QString &bundleRoot, const QString &configDir) const;
     Q_INVOKABLE QString storedEpisodeTheme() const;
     Q_INVOKABLE void saveEpisodeTheme(const QString &theme) const;
     Q_INVOKABLE QString playbackReceipt() const;

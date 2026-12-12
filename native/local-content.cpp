@@ -99,21 +99,24 @@ QString LocalContent::playbackReceiptPath() const
     return episode.startsWith('/') ? episode + QStringLiteral("/playlist.json") : QString();
 }
 
-QStringList LocalContent::episodeThemeCandidates(const QString &bundleRoot) const
+QStringList LocalContent::episodeThemeCandidates(const QString &bundleRoot, const QString &configDir) const
 {
-    return Aerial::installedBundledThemes(bundleRoot);
+    auto names = Aerial::installedBundledThemes(bundleRoot) + Aerial::userThemeNames(configDir);
+    names.removeDuplicates();
+    names.sort(Qt::CaseSensitive);
+    return names;
 }
 
 QString LocalContent::storedEpisodeTheme() const
 {
     const Aerial::OwnedDirectory episode(qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE"));
     const auto theme = QString::fromUtf8(episode.read("theme", 255));
-    return Aerial::bundledThemeIds().contains(theme) ? theme : QString();
+    return Aerial::validThemeFilename(theme) ? theme : QString();
 }
 
 void LocalContent::saveEpisodeTheme(const QString &theme) const
 {
-    if (!Aerial::bundledThemeIds().contains(theme)) return;
+    if (!Aerial::validThemeFilename(theme)) return;
     // Separate atomic record in the same supervisor-owned directory: a theme
     // is chosen before video inventory, and playlist updates cannot erase it.
     const Aerial::OwnedDirectory episode(qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE"));

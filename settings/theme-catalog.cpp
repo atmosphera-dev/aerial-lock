@@ -84,17 +84,9 @@ void ThemeCatalog::sample()
         emit clockFontsChanged();
     }
     QMap<QString, QString> files;
-    for (const auto &root : {bundle, user}) for (const auto &name : QDir(root).entryList({"*.qml"}, QDir::Files, QDir::Name)) files[name] = root;
-    QVariantList nextBundled;
     const auto installed = installedBundledThemes(bundleRoot);
-    for (const auto &name : installed) {
-        auto row = bundledRow(name);
-        row.insert("bundled", true);
-        row.insert("userCopy", files.value(name) == user);
-        row.insert("userOnly", false);
-        row.insert("path", bundle + '/' + name);
-        nextBundled << row;
-    }
+    for (const auto &name : installed) files[name] = bundle;
+    for (const auto &name : userThemeNames(QFileInfo(config).absolutePath())) files[name] = user;
     auto order = bundledThemeIds();
     for (const auto &name : files.keys()) if (!order.contains(name)) order << name;
     QVariantList next; QStringList watches;
@@ -129,9 +121,8 @@ void ThemeCatalog::sample()
     const auto old = watcher.directories() + watcher.files();
     for (const auto &path : old) if (!watches.contains(path)) watcher.removePath(path);
     for (const auto &path : watches) if (!old.contains(path)) watcher.addPath(path);
-    if (next != themes || nextBundled != bundledThemes) {
+    if (next != themes) {
         themes = next;
-        bundledThemes = nextBundled;
         emit changed();
     }
 }

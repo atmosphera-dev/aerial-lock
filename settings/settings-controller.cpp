@@ -316,8 +316,7 @@ QJsonObject SettingsController::projectedDetails() const
 
 QVariantMap SettingsController::themePreview(const QString &theme, const QDateTime &at) const
 {
-    const bool random = projectEdit("randomTheme").value("value").toBool();
-    const auto rows = random ? themeCatalog.bundledRows() : themeCatalog.rows();
+    const auto rows = themeCatalog.rows();
     QVariantMap entry;
     for (const auto &value : rows) {
         const auto row = value.toMap();

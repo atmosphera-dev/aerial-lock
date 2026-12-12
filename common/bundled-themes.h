@@ -18,4 +18,18 @@ inline QStringList installedBundledThemes(const QString &bundleRoot)
     for (const auto &id : bundledThemeIds()) if (files.contains(id)) installed << id;
     return installed;
 }
+
+inline bool validThemeFilename(const QString &name)
+{
+    return name.toUtf8().size() <= 255 && name.endsWith(".qml") && !name.contains("..")
+        && !name.contains('/') && !name.contains('\\') && !name.contains(':') && !name.contains(QChar::Null);
+}
+
+inline QStringList userThemeNames(const QString &configDir)
+{
+    if (configDir.isEmpty()) return {};
+    auto names = QDir(configDir + "/themes").entryList({"*.qml"}, QDir::Files | QDir::CaseSensitive, QDir::Name);
+    names.removeIf([](const QString &name) { return !validThemeFilename(name); });
+    return names;
+}
 }

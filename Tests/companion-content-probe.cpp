@@ -876,19 +876,29 @@ private slots:
         });
         const QString bundle = QStringLiteral(AERIAL_TEST_SOURCE);
         LocalContent content;
-        const QStringList expected{"Macintosh.qml", "Windows7.qml", "MaterialYou.qml", "Enfield.qml", "Clockwork.qml"};
-        QCOMPARE(content.episodeThemeCandidates(bundle), expected);
+        const QStringList expected{"Clockwork.qml", "Enfield.qml", "Macintosh.qml", "MaterialYou.qml", "Windows7.qml"};
+        QCOMPARE(content.episodeThemeCandidates(bundle, {}), expected);
+        QVERIFY(QDir(root.path()).mkdir("themes"));
+        const OwnedDirectory user(root.filePath("themes"));
+        QVERIFY(user.replace("Macintosh.qml", "edited"));
+        QVERIFY(user.replace("Custom.qml", "user fixture"));
+        QVERIFY(user.replace("Additional.qml", "user fixture"));
+        QVERIFY(user.replace("Invalid..qml", "invalid name"));
+        QVERIFY(user.replace("Upper.QML", "not a theme"));
+        QVERIFY(QDir(root.filePath("themes")).mkdir("Directory.qml"));
+        QCOMPARE(content.episodeThemeCandidates(bundle, root.path()),
+                 (QStringList{"Additional.qml", "Clockwork.qml", "Custom.qml", "Enfield.qml", "Macintosh.qml", "MaterialYou.qml", "Windows7.qml"}));
         QVERIFY(QDir(root.path()).mkdir("Themes"));
         const OwnedDirectory themes(root.filePath("Themes"));
         QVERIFY(themes.replace("Macintosh.qml", "bundled fixture"));
         QVERIFY(themes.replace("Custom.qml", "not an installed bundled ID"));
-        QCOMPARE(content.episodeThemeCandidates(root.path()), QStringList{"Macintosh.qml"});
+        QCOMPARE(content.episodeThemeCandidates(root.path(), {}), QStringList{"Macintosh.qml"});
 
         QVERIFY(QDir(root.path()).mkdir("first"));
         QVERIFY(QDir(root.path()).mkdir("next"));
         qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", root.filePath("first").toUtf8());
         QVERIFY(content.storedEpisodeTheme().isEmpty());
-        content.saveEpisodeTheme("Custom.qml");
+        content.saveEpisodeTheme("../Custom.qml");
         QVERIFY(!QFile::exists(root.filePath("first/theme")));
         const OwnedDirectory first(root.filePath("first"));
         QVERIFY(first.replace("theme", "../Enfield.qml"));
@@ -896,16 +906,16 @@ private slots:
         content.savePlaybackReceipt({"/video"}, {}, {}, 1, true);
         const auto playlist = content.playbackReceipt();
         QVERIFY(!playlist.isEmpty());
-        content.saveEpisodeTheme("Enfield.qml");
+        content.saveEpisodeTheme("Custom.qml");
         QCOMPARE(content.playbackReceipt(), playlist);
         content.savePlaybackReceipt({"/video"}, {"/video"}, {}, 1, true);
-        QCOMPARE(content.storedEpisodeTheme(), QString("Enfield.qml"));
+        QCOMPARE(content.storedEpisodeTheme(), QString("Custom.qml"));
 
         const auto child = ::fork();
         QVERIFY(child >= 0);
         if (child == 0) {
             LocalContent replacement;
-            ::_exit(replacement.storedEpisodeTheme() == QStringLiteral("Enfield.qml") ? 0 : 1);
+            ::_exit(replacement.storedEpisodeTheme() == QStringLiteral("Custom.qml") ? 0 : 1);
         }
         int status = 0;
         QCOMPARE(::waitpid(child, &status, 0), child);
@@ -919,7 +929,7 @@ private slots:
         qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
         content.saveEpisodeTheme("Windows7.qml");
         QVERIFY(content.storedEpisodeTheme().isEmpty());
-        QCOMPARE(first.read("theme", 255), QByteArray("Enfield.qml"));
+        QCOMPARE(first.read("theme", 255), QByteArray("Custom.qml"));
     }
 
     void nativeEpisodeGeneration()

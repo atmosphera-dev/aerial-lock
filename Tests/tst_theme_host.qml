@@ -50,15 +50,15 @@ Item {
 
         function test_probe_path_data() {
             return [
-                {tag: "random-ignores-shadow", bundled: true, path: "/Themes/Enfield.qml"},
-                {tag: "fixed-probes-user-first", bundled: false, path: "/profile/themes/Enfield.qml"}
+                {tag: "bundled-name", name: "Enfield.qml", path: "/profile/themes/Enfield.qml"},
+                {tag: "user-only-name", name: "Custom.qml", path: "/profile/themes/Custom.qml"}
             ]
         }
 
         function test_probe_path(data) {
             failOnWarning(/.*/)
             const ctx = contextComponent.createObject(root) as Services.LockContext
-            const host = hostComponent.createObject(root, {context: ctx, bundledOnly: data.bundled}) as LockModule.ThemeHost
+            const host = hostComponent.createObject(root, {context: ctx, effectiveTheme: data.name}) as LockModule.ThemeHost
             try {
                 root.shell.testFilePaths = []
                 host.allowLoading = true

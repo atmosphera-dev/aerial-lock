@@ -535,11 +535,10 @@ private slots:
         QTRY_VERIFY(catalog->rows().first().toMap().value("userCopy").toBool());
         const auto preview = [&] { return f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()); };
         QVERIFY(preview().value("userTheme").toBool());
-        QCOMPARE(catalog->bundledRows().size(), 5);
-        QVERIFY(catalog->bundledRows().first().toMap().value("revision").isNull());
+        QCOMPARE(catalog->rows().size(), 5);
         f.controller->edit("randomTheme", true);
         QTRY_VERIFY(f.controller->controls().value("randomTheme").toMap().value("on").toBool());
-        QVERIFY(!preview().value("userTheme").toBool());
+        QVERIFY(preview().value("userTheme").toBool());
         f.controller->edit("randomTheme", false);
         QTRY_VERIFY(!f.controller->controls().value("randomTheme").toMap().value("on").toBool());
         QVERIFY(preview().value("userTheme").toBool());

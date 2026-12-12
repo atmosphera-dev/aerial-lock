@@ -514,7 +514,6 @@ Scope {
     QtObject {
         id: episodeTheme
         property bool chosen: false
-        property bool bundledOnly: false
         property string name: ""
     }
     readonly property string effectiveTheme: episodeTheme.name
@@ -522,10 +521,9 @@ Scope {
     function chooseTheme(): void {
         if (!root.locked || episodeTheme.chosen)
             return
-        episodeTheme.bundledOnly = root.config.data.randomTheme === true
-        if (episodeTheme.bundledOnly) {
+        if (root.config.data.randomTheme === true) {
             const stored = episodeContent.storedEpisodeTheme()
-            const candidates = episodeContent.episodeThemeCandidates(Quickshell.shellDir)
+            const candidates = episodeContent.episodeThemeCandidates(Quickshell.shellDir, root.config.configDir)
             episodeTheme.name = ThemeSelection.chooseEpisodeTheme(candidates, stored, Math.random)
             if (episodeTheme.name !== stored)
                 episodeContent.saveEpisodeTheme(episodeTheme.name)
@@ -552,7 +550,6 @@ Scope {
         configDir: root.config.configDir
         logger: root.logger
         effectiveTheme: root.effectiveTheme
-        bundledOnly: episodeTheme.bundledOnly
         allowLoading: episodeTheme.chosen && sessionLock.secure && root.locked
         fallbackPinned: root.themeFallbackPinned
         onFallbackRequested: root.themeFallbackPinned = true

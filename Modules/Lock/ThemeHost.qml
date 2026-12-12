@@ -14,7 +14,6 @@ Item {
     required property Logger logger
     required property string configDir
     required property string effectiveTheme
-    property bool bundledOnly: false
     property Item backdrop: null
     property bool allowLoading: false
     property bool fallbackPinned: false
@@ -92,7 +91,7 @@ Item {
         internal.presentation = useTheme ? "theme" : "fallback"
         if (!useTheme)
             root.fallbackRequested()
-        const face = useTheme && root.bundledOnly
+        const face = useTheme && internal.selectedPath === Quickshell.shellDir + "/Themes/" + internal.name
             ? ClockFontLogic.themeClockFace(internal.name, context.clock.fontChoice, context.clock.fontCatalogue).family : ""
         root.logger.d("ThemeHost", "loaded " + (useTheme ? "theme " + internal.selectedPath : "fallback panel")
                       + " topics=" + JSON.stringify(topics) + (face ? " face=" + face : ""))
@@ -146,10 +145,6 @@ Item {
         internal.selectedPath = String(internal.name)
         if (!validThemeFilename(internal.name)) {
             failSelected("invalid filename")
-            return
-        }
-        if (root.bundledOnly) {
-            probeBundled()
             return
         }
         internal.phase = "user"
