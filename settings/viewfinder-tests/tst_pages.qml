@@ -19,11 +19,51 @@ Item {
         name: "ViewfinderPages"
         when: windowShown
         function cleanup() {
+            verify(Harness.setDecodeFixture("", "", 0))
             Harness.restoreOverviewFixture()
             root.width = 816
             root.activitySelected = false
             activity.filter = ""
             pages.clear()
+        }
+        function test_decode_banner() {
+            const banner = findChild(overview, "decoderWarningBanner")
+            const hero = findChild(overview, "viewfinderHero")
+            verify(Harness.setDecodeFixture("h264", "no", -1))
+            compare(Harness.coldController().decoderWarning, false, "a stale software receipt is hidden")
+            verify(Harness.setDecodeFixture("h264", "vaapi", 1))
+            compare(Harness.coldController().decoderWarning, false)
+            verify(Harness.setDecodeFixture("h264", "unknown", 2))
+            compare(Harness.coldController().decoderWarning, false)
+            verify(Harness.setDecodeFixture("h264", "no", 3))
+            tryCompare(banner, "visible", true)
+            for (const width of [816, 550]) {
+                root.width = width
+                tryCompare(banner, "width", hero.width)
+                verify(waitForPolish(root.Window.window))
+                verify(banner.y + banner.height <= hero.y)
+                const detail = findChild(banner, "decoderWarningDetail")
+                const action = findChild(banner, "dismissDecoderWarning")
+                const title = findChild(banner, "decoderWarningTitle")
+                verify(!detail.truncated && !title.truncated)
+                verify(Math.ceil(detail.height) >= Math.ceil(detail.contentHeight),
+                       "description height " + detail.height + " contains text " + detail.contentHeight)
+                const end = action.mapToItem(banner, action.width, action.height)
+                verify(end.x <= banner.width - 15 && end.y <= banner.height - 15)
+                verify(detail.mapToItem(banner, 0, detail.height).y <= action.mapToItem(banner, 0, 0).y)
+            }
+            mouseClick(findChild(banner, "dismissDecoderWarning"))
+            tryCompare(banner, "visible", false)
+            verify(Harness.setDecodeFixture("h264", "no", 4))
+            compare(Harness.coldController().decoderWarning, false, "same result remains dismissed after restart")
+            verify(Harness.setDecodeFixture("hevc", "no", 5))
+            tryCompare(banner, "visible", true)
+            mouseClick(findChild(banner, "dismissDecoderWarning"))
+            tryCompare(banner, "visible", false)
+            verify(Harness.setDecodeFixture("hevc", "vaapi", 6))
+            compare(Harness.coldController().decoderWarning, false)
+            verify(Harness.setDecodeFixture("hevc", "no", 7))
+            tryCompare(banner, "visible", true)
         }
         function test_activity_and_clear_round_trip() {
             Harness.seedHistory()

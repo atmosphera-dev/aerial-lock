@@ -12,6 +12,7 @@ Module {
         Method { name: "previewFrame"; type: "QVariantMap"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "previewTexturePixels"; type: "QSize"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "coldController"; type: "Aerial::Settings::SettingsController"; isPointer: true }
+        Method { name: "setDecodeFixture"; type: "bool"; Parameter { name: "codec"; type: "QString" } Parameter { name: "decoder"; type: "QString" } Parameter { name: "serial"; type: "int" } }
         Signal { name: "windowCloseRequested" }
         Method { name: "makePreviewImage"; type: "QString" }
         Method { name: "publishPreviewClip"; Parameter { name: "present"; type: "bool" } }

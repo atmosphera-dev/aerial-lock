@@ -37,6 +37,7 @@ public:
     QString errorName() const { return error; }
     QString uniqueOwner() const { return owner; }
     const Snapshot &snapshot() const { return published; }
+    const ConfigPaths &profilePaths() const { return paths; }
     quint64 updateSettings(const QString &revision, const QJsonObject &patch);
     quint64 setPaused(bool paused);
     quint64 acquire(const QStringList &sources = {}, const QVariantMap &options = {});

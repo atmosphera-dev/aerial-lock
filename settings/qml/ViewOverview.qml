@@ -26,6 +26,59 @@ ViewPage {
         if (flick) flick.contentY = Math.max(0, flick.contentHeight - flick.height)
     }
 
+    VF.Panel {
+        objectName: "decoderWarningBanner"
+        visible: root.controller.decoderWarning
+        Layout.fillWidth: true
+        implicitHeight: warningContent.implicitHeight + 2 * warningContent.anchors.margins
+        border.color: VF.Viewfinder.amber
+
+        RowLayout {
+            id: warningContent
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
+
+            VF.Icon {
+                objectName: "decoderWarningIcon"
+                glyph: "circle-alert"
+                color: VF.Viewfinder.amber
+                Layout.alignment: Qt.AlignTop
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 4
+
+                VF.Txt {
+                    objectName: "decoderWarningTitle"
+                    Layout.fillWidth: true
+                    weight: Font.DemiBold
+                    text: qsTr("Video is decoded in software")
+                }
+                VF.Txt {
+                    objectName: "decoderWarningDetail"
+                    Layout.fillWidth: true
+                    text: qsTr("The last lock screen playback used the CPU to decode video. That means more heat, fan noise and battery use. Installing your GPU's VA-API driver (for example intel-media-driver or mesa-va-drivers) usually enables hardware decoding.")
+                    color: VF.Viewfinder.ink2
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideNone
+                    maximumLineCount: 2147483647
+                }
+                VF.Button {
+                    objectName: "dismissDecoderWarning"
+                    Layout.alignment: Qt.AlignRight
+                    kind: "quiet"
+                    small: true
+                    text: qsTr("Dismiss")
+                    onClicked: root.controller.dismissDecodeWarning()
+                }
+            }
+        }
+    }
+
     Loader {
         objectName: "servicePanel"
         sourceComponent: root.recoveryContent

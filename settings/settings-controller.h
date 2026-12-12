@@ -7,6 +7,7 @@
 #include "systemd-controller.h"
 #include "theme-catalog.h"
 #include "notices-model.h"
+#include "decode-warning.h"
 #include "activity-model.h"
 #include "poster-provider.h"
 #include "transfer-rate.h"
@@ -41,6 +42,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(QVariantMap viewfinder READ viewfinder NOTIFY changed)
     Q_PROPERTY(bool activityAvailable READ activityAvailable NOTIFY changed)
     Q_PROPERTY(bool activityMore READ activityMore NOTIFY changed)
+    Q_PROPERTY(bool decoderWarning READ decoderWarning NOTIFY changed)
 public:
     enum Page { OverviewPage = 0, SourcesPage, DownloadsPage, LockPage, ActivityPage, AboutPage };
     Q_ENUM(Page)
@@ -75,6 +77,8 @@ public:
     std::shared_ptr<PosterIndex> posterIndex() const { return posters; }
     bool activityAvailable() const { return service.snapshot().activityAvailable; }
     bool activityMore() const { return moreActivity && !loadingActivity && !history.isEmpty(); }
+    bool decoderWarning() const { return decodeWarning.visible(); }
+    Q_INVOKABLE void dismissDecodeWarning() { decodeWarning.dismiss(); }
     Q_INVOKABLE QVariantMap activity(const QString &filter = {}) const;
     Q_INVOKABLE void loadMoreActivity();
     Q_INVOKABLE void clearActivity();
@@ -139,6 +143,7 @@ private:
     ThemeCatalog themeCatalog;
     SystemdController systemdController;
     NoticesModel noticesModel;
+    DecodeWarning decodeWarning;
     StillImageResolver wallpaper;
     ClipsModel clips;
     TransferRate rate;

@@ -4,6 +4,8 @@ Module {
         name: "Aerial::Settings::SettingsController"
         prototype: "QObject"
         exports: ["AerialLock.Settings/SettingsController 1.0"]
+        Property { name: "decoderWarning"; type: "bool"; isReadonly: true; notify: "changed" }
+        Method { name: "dismissDecodeWarning" }
         isCreatable: false
         Enum { name: "Page"; values: ["OverviewPage", "SourcesPage", "DownloadsPage", "LockPage", "ActivityPage", "AboutPage"] }
         Property { name: "controls"; type: "QVariantMap"; isReadonly: true }

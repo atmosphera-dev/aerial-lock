@@ -62,6 +62,21 @@ public:
             fixture.paths, fixture.paths.bundle, this);
         return new SettingsController(*service, service);
     }
+    Q_INVOKABLE bool setDecodeFixture(const QString &codec, const QString &decoder, int serial)
+    {
+        const QDir dir(fixture.paths.state);
+        const auto path = dir.filePath("last-decode.json");
+        if (serial == 0) {
+            QFile::remove(dir.filePath("settings-decode-dismissed.json"));
+            return !QFile::exists(path) || QFile::remove(path);
+        }
+        if (!QDir().mkpath(dir.absolutePath())) return false;
+        const auto observed = serial < 0 ? qint64(1) : QDateTime::currentMSecsSinceEpoch() + serial * qint64(1000);
+        QSaveFile file(path);
+        const auto bytes = QJsonDocument(QJsonObject{{"codec", codec}, {"hwdecCurrent", decoder}, {"observedAt", observed},
+            {"hwdecOption", "auto"}, {"renderer", "opengl"}}).toJson(QJsonDocument::Compact);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    }
 signals:
     void windowCloseRequested();
 public:

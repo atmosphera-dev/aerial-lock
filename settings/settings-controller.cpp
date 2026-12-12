@@ -45,8 +45,10 @@ bool isUncertainReply(const QString &error)
 SettingsController::SettingsController(Client::ServiceConnection &service, QObject *parent)
     : QObject(parent), service(service), portalClient(QDBusConnection::sessionBus()), sourceController(service, portalClient),
       cacheController(service), themeCatalog(service), systemdController(QDBusConnection::sessionBus()),
-      noticesModel(service, sourceController, systemdController, *cacheController.statusModel())
+      noticesModel(service, sourceController, systemdController, *cacheController.statusModel()),
+      decodeWarning(service.profilePaths())
 {
+    connect(&decodeWarning, &DecodeWarning::changed, this, &SettingsController::changed);
     sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
         if (panel() != "settings") return QString("Repair the settings file before saving sources.");
         return enqueueEdit("sources", array.toVariantList(), std::move(base));
