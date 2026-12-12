@@ -15,6 +15,7 @@ C.Drawer {
     modal: true
     focus: true
     dragMargin: 0
+    interactive: dismissible
     closePolicy: dismissible ? C.Popup.CloseOnEscape : C.Popup.NoAutoClose
     padding: 0
     leftInset: 0
