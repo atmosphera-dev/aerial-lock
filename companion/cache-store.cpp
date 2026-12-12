@@ -61,16 +61,17 @@ void removeSidecar(const OwnedDirectory &directory, const QString &name)
     if (directory.identity(name, identity)) directory.remove(name, identity);
 }
 
-bool validPoster(const QByteArray &bytes)
+bool validJpeg(const QByteArray &bytes, qsizetype maximumBytes, int maximumExtent, bool exactExtent)
 {
-    if (bytes.size() < 4 || bytes.size() > maximumPosterBytes || !bytes.startsWith("\xff\xd8") || !bytes.endsWith("\xff\xd9")) return false;
+    if (bytes.size() < 4 || bytes.size() > maximumBytes || !bytes.startsWith("\xff\xd8") || !bytes.endsWith("\xff\xd9")) return false;
     QBuffer device;
     device.setData(bytes);
     device.open(QIODevice::ReadOnly);
     QImageReader reader(&device, "jpeg");
     reader.setAutoDetectImageFormat(false);
     const auto size = reader.size();
-    if (size.isEmpty() || std::max(size.width(), size.height()) != posterExtent) return false;
+    const auto extent = std::max(size.width(), size.height());
+    if (size.isEmpty() || extent > maximumExtent || (exactExtent && extent != maximumExtent)) return false;
     return !reader.read().isNull();
 }
 
@@ -166,6 +167,7 @@ bool CacheStore::recover()
     owned = true;
     const auto cacheRoot = QFileInfo(directory.path()).absolutePath();
     thumbnails = std::make_unique<OwnedDirectory>(cacheRoot + "/posters", true);
+    stills = std::make_unique<OwnedDirectory>(cacheRoot + "/stills", true);
     daylight = std::make_unique<OwnedDirectory>(cacheRoot + "/daylight", true);
     pending = metadata("pending.json");
     struct stat pendingStat{};
@@ -865,6 +867,10 @@ void CacheStore::removeSidecars(const QString &key)
         removeSidecar(*thumbnails, posterName(key));
         removeSidecar(*thumbnails, posterTimeName(key));
     }
+    if (stills) {
+        removeSidecar(*stills, key + ".jpg");
+        removeSidecar(*stills, key + ".json");
+    }
     if (daylight) removeSidecar(*daylight, daylightFileName(key));
 }
 
@@ -875,6 +881,11 @@ QString CacheStore::posterFile(const QString &key) const
     struct stat st{};
     if (!thumbnails->identity(relative, st) || st.st_size <= 0 || st.st_size > maximumPosterBytes) return {};
     return thumbnails->path() + '/' + relative;
+}
+
+StillRecord CacheStore::stillRecord(const QString &key) const
+{
+    return stills && contains(key) ? readStill(*stills, key) : StillRecord{};
 }
 
 void CacheStore::reconcileSidecars()
@@ -898,6 +909,7 @@ void CacheStore::reconcileSidecars()
         }) == OwnedDirectory::Scan::Result::More) {}
     };
     reconcile(thumbnails, true);
+    reconcile(stills, true);
     reconcile(daylight, false);
 }
 
@@ -921,7 +933,8 @@ QString CacheStore::nextProbeBackfill(const QSet<QString> &attempted) const
         if (detailsSourcesConfigured && !detailsSources.contains(entry.value("sourceId").toString())) continue;
         const auto key = entry.value("key").toString();
         if (attempted.contains(key)) continue;
-        if (posterFile(key).isEmpty() || (daylight && daylight->valid() && readDaylight(*daylight, key).isEmpty())) return key;
+        if (posterFile(key).isEmpty() || (stills && stills->valid() && stillRecord(key).path.isEmpty())
+            || (daylight && daylight->valid() && readDaylight(*daylight, key).isEmpty())) return key;
     }
     return {};
 }
@@ -942,7 +955,7 @@ bool CacheStore::storePoster(const QString &key, const QByteArray &bytes)
 {
     if (!contentKey(key) || !contains(key)) return false;
     if (!posterFile(key).isEmpty()) return true;
-    if (thumbnails && validPoster(bytes) && thumbnails->replace(posterName(key), bytes)) {
+    if (thumbnails && validJpeg(bytes, maximumPosterBytes, posterExtent, true) && thumbnails->replace(posterName(key), bytes)) {
         QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
         return true;
     }
@@ -979,12 +992,23 @@ bool CacheStore::storeDaylight(const QString &key, const QString &value)
         && daylight->replace(daylightFileName(key), encoded({{"version", daylightVersion}, {"class", value}}));
 }
 
-void CacheStore::storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster)
+bool CacheStore::storeStill(const QString &key, const QByteArray &bytes, double time)
+{
+    if (!stills || !contentKey(key) || !contains(key) || !std::isfinite(time) || time < 0.
+        || !stillRecord(key).path.isEmpty() || !validJpeg(bytes, maximumStillBytes, stillExtent, false)) return false;
+    const auto jpg = key + ".jpg";
+    struct stat st{};
+    return stills->replace(jpg, bytes) && stills->identity(jpg, st)
+        && stills->replace(key + ".json", encoded({{"version", 1}, {"time", time}, {"identity", stillIdentity(st)}}));
+}
+
+void CacheStore::storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster, const QByteArray &still)
 {
     if (posterFile(key).isEmpty()) storePoster(key, poster);
     const bool timeAdded = storeBackfilledPosterTime(key, probe.value("posterTime").toDouble(-1.), poster);
     const bool classAdded = storeDaylight(key, probe.value("daylight").toString());
-    if (timeAdded || classAdded) QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
+    const bool stillAdded = storeStill(key, still, probe.value("stillTime").toDouble(-1.));
+    if (timeAdded || classAdded || stillAdded) QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
 }
 
 bool CacheStore::discardPartial(const QString &key)
@@ -1039,7 +1063,7 @@ bool CacheStore::publishedBy(const QString &key, const QString &job) const
 }
 
 bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob,
-                          const QByteArray &poster)
+                          const QByteArray &poster, const QByteArray &still)
 {
     if (!contentKey(rep.key) || !probe.value("initialFrameDecoded").toBool() || containsReceipt(rep.key)) return false;
     releaseReservation();
@@ -1050,6 +1074,7 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
         {"seconds", qint64(st.st_mtim.tv_sec)}, {"nanoseconds", qint64(st.st_mtim.tv_nsec)}};
     auto receipt = probe;
     receipt.remove("daylight"); // Class lives only in the disposable sidecar.
+    receipt.remove("stillTime"); // Publish the time with the JPEG identity, not the media receipt.
     auto entry = mediaEntry(rep, receipt, st.st_size, identity, now);
     entry["fileName"] = rep.url.fileName();
     entry["details"] = clipDetails(entry);
@@ -1079,7 +1104,8 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     if (!removeFile("pending.json")) owned = false;
     if (owned) {
         if (probe.contains("poster")) storePoster(rep.key, poster);
-        if (storeDaylight(rep.key, probe.value("daylight").toString()))
+        const bool stillAdded = storeStill(rep.key, still, probe.value("stillTime").toDouble(-1.));
+        if (storeDaylight(rep.key, probe.value("daylight").toString()) || stillAdded)
             QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
     }
     return true;

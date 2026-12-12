@@ -413,7 +413,7 @@ $(OBJDIR)/%.moc: companion/%.h | $(OBJDIR)
 
 $(OBJDIR)/http-operation.o: companion/http-operation.cpp companion/http-operation.h companion/source-resolver.h $(OBJDIR)/http-operation.moc
 $(OBJDIR)/manifest-store.o: companion/manifest-store.cpp companion/manifest-store.h companion/cache-store.h $(OBJDIR)/manifest-store.moc
-$(OBJDIR)/local-probe.o: companion/local-probe.cpp companion/local-probe.h $(OBJDIR)/local-probe.moc
+$(OBJDIR)/local-probe.o: companion/local-probe.cpp companion/local-probe.h companion/poster-format.h common/still-record.h $(OBJDIR)/local-probe.moc
 $(OBJDIR)/transfer.o: companion/transfer.cpp companion/transfer.h companion/cache-store.h companion/http-operation.h $(OBJDIR)/transfer.moc
 $(OBJDIR)/planner-state.o: companion/planner-state.cpp companion/planner-state.h common/owned-directory.h
 $(OBJDIR)/acquisition-planner.o: companion/acquisition-planner.cpp companion/acquisition-planner.h companion/planner-state.h companion/source-resolver.h
@@ -443,10 +443,10 @@ $(OBJDIR)/source-resolver.o: companion/source-resolver.cpp companion/source-reso
 $(OBJDIR)/cache-store.moc: companion/cache-store.h | $(OBJDIR)
 	/usr/lib/qt6/moc $< -o $@
 
-$(OBJDIR)/cache-store.o: companion/cache-store.cpp companion/cache-store.h companion/source-resolver.h common/owned-directory.h common/content-snapshot.h common/clip-details.h common/daylight-record.h $(OBJDIR)/cache-store.moc
+$(OBJDIR)/cache-store.o: companion/cache-store.cpp companion/cache-store.h companion/source-resolver.h common/owned-directory.h common/content-snapshot.h common/clip-details.h common/daylight-record.h common/still-record.h $(OBJDIR)/cache-store.moc
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c $< $$(pkg-config --cflags Qt6Core Qt6Gui) -o $@
 
-$(OBJDIR)/media-probe.o: companion/media-probe.cpp companion/daylight-sampling.h companion/poster-frame.h companion/poster-format.h
+$(OBJDIR)/media-probe.o: companion/media-probe.cpp companion/daylight-sampling.h companion/poster-frame.h companion/poster-format.h common/still-record.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core libavformat libavcodec libavutil libswscale) -o $@
 
 companion/aerial-media-probe: $(PROBE_OBJS)

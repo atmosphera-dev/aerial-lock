@@ -353,6 +353,9 @@ private slots:
         QCOMPARE(QImageReader(poster).format(), QByteArray("jpeg"));
         QCOMPARE(QImageReader(poster).size().width(), posterExtent);
         QVERIFY(QFileInfo(poster).size() <= maximumPosterBytes);
+        const auto still = cache.stillRecord(representation.key);
+        QCOMPARE(QImageReader(still.path).size(), QSize(96, 64));
+        QCOMPARE(still.time, entry.value("probe").toObject().value("posterTime").toDouble(-1.));
         QFile file(entry.value("path").toString()); QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), media);
     }
 
@@ -546,8 +549,8 @@ private slots:
         const auto path = root->filePath("dark-first.mp4");
         QProcess ffmpeg;
         ffmpeg.start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-            "nullsrc=size=96x64:rate=10,geq=lum='if(lt(N,3),16,235)':cb=128:cr=128", "-frames:v", "10",
-            "-c:v", "libx264", "-bf", "0", "-y", path});
+            "nullsrc=size=960x640:rate=10,geq=lum='if(lt(N,3),16,235)':cb=128:cr=128", "-frames:v", "10",
+            "-c:v", "libx264", "-threads", "1", "-bf", "0", "-y", path});
         QVERIFY(ffmpeg.waitForFinished(20000));
         QCOMPARE(ffmpeg.exitCode(), 0);
         LocalProbe worker(probe);
@@ -555,12 +558,31 @@ private slots:
         worker.start(open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC));
         QTRY_COMPARE(done.size(), 1);
         QVERIFY(worker.result().value("poster").toBool());
-        QCOMPARE(worker.result().value("posterTime").toDouble(-1.), 0.3);
+        const double posterTime = worker.result().value("posterTime").toDouble(-1.);
+        QCOMPARE(posterTime, 0.3);
         QCOMPARE(worker.result().value("daylight").toString(), "unknown"); // Fewer than five keyframes.
         QVERIFY(worker.poster().size() <= maximumPosterBytes);
         const auto image = QImage::fromData(worker.poster(), "jpeg");
         QCOMPARE(image.width(), posterExtent);
         QVERIFY(qGray(image.pixel(image.width() / 2, image.height() / 2)) > 220);
+        QCOMPARE(worker.result().value("stillTime").toDouble(-1.), posterTime);
+        const auto still = QImage::fromData(worker.still(), "jpeg");
+        QCOMPARE(still.size(), QSize(960, 640));
+        const auto thumbnail = still.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        qint64 red = 0, green = 0, blue = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const auto a = image.pixel(x, y), b = thumbnail.pixel(x, y);
+                red += std::abs(qRed(a) - qRed(b));
+                green += std::abs(qGreen(a) - qGreen(b));
+                blue += std::abs(qBlue(a) - qBlue(b));
+            }
+        }
+        // Compare mean error independently for each channel in 8-bit units.
+        const qint64 limit = qint64(image.width()) * image.height() * 2;
+        QVERIFY(red <= limit);
+        QVERIFY(green <= limit);
+        QVERIFY(blue <= limit);
     }
 
     void daylightSamplingRules()
@@ -738,7 +760,8 @@ private slots:
                 QVERIFY(cache.append(fd, clip)); cache.closePartial(fd);
                 auto receipt = original.result();
                 if (representation.key == legacy.key) { receipt.remove("posterTime"); receipt.remove("daylight"); }
-                QVERIFY(cache.complete(representation, receipt, representation.key == legacy.key ? 1 : 2, {}, original.poster()));
+                QVERIFY(cache.complete(representation, receipt, representation.key == legacy.key ? 1 : 2, {}, original.poster(),
+                                       representation.key == legacy.key ? QByteArray() : original.still()));
             }
             QVERIFY(cache.publishDetails());
             cap = cache.usage().bytes;
@@ -786,6 +809,7 @@ private slots:
             service.bind(&state, &cache, &queue, nullptr);
             QSignalSpy changed(&service, &CompanionService::ContentChanged);
             QVERIFY(service.ListClips().first().value("posterCaption").toString().isEmpty());
+            QVERIFY(service.ListClips().first().value("stillPath").toString().isEmpty());
             queue.start();
             QTRY_VERIFY(QFile::exists(blocked));
             const auto job = queue.prune(true);
@@ -797,6 +821,10 @@ private slots:
             QTRY_VERIFY(!changed.isEmpty());
             QCOMPARE(service.ListClips().first().value("daylight").toString(), "day");
             QCOMPARE(service.ListClips().first().value("posterCaption").toString(), "Daylight");
+            const auto still = cache.stillRecord(legacy.key);
+            QCOMPARE(QImageReader(still.path).size(), QSize(320, 180));
+            QCOMPARE(service.ListClips().first().value("stillPath").toString(), still.path);
+            QCOMPARE(service.ListClips().first().value("stillTime").toDouble(), 0.3);
             QVERIFY(posters.identity(posterName, afterPoster));
             QVERIFY(OwnedDirectory::same(priorPoster, afterPoster));
             QCOMPARE(cache.entries().size(), 2);
@@ -811,7 +839,12 @@ private slots:
             QCOMPARE(cache.daylightClass(legacy.key), "day");
             QCOMPARE(cache.posterTime(cache.entries().first().toObject()), 0.3);
             QVERIFY(cache.nextProbeBackfill({}).isEmpty());
+            const auto still = cache.stillRecord(legacy.key);
+            QCOMPARE(still.time, 0.3);
+            QVERIFY(QFileInfo::exists(still.path));
             QVERIFY(cache.evict(legacy.key));
+            QVERIFY(!QFileInfo::exists(still.path));
+            QVERIFY(!QFileInfo::exists(cacheRoot + "/stills/" + legacyRecord));
             QVERIFY(!QFileInfo::exists(actualSidecarPath + '/' + legacyRecord));
             QVERIFY(!QFileInfo::exists(cacheRoot + "/posters/" + legacyRecord));
             QCOMPARE(cache.daylightClass(other.key), "day");

@@ -684,7 +684,7 @@ void TransferQueue::startProbeBackfill()
             attemptedBackfill.insert(key);
             probeBackfill = nullptr;
             worker->deleteLater();
-            cache.storeBackfill(key, worker->result(), worker->poster());
+            cache.storeBackfill(key, worker->result(), worker->poster(), worker->still());
             schedule();
         });
         worker->start(input);

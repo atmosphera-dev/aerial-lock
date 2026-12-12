@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../common/still-record.h"
+
 #include "source-resolver.h"
 #include "../common/owned-directory.h"
 #include <QJsonArray>
@@ -51,13 +53,14 @@ public:
     int openForProbe(const QString &key) const;
     bool append(int fd, const QByteArray &chunk);
     bool complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob = {},
-                  const QByteArray &poster = {});
+                  const QByteArray &poster = {}, const QByteArray &still = {});
     bool storePoster(const QString &key, const QByteArray &bytes);
     QString posterFile(const QString &key) const;
     double posterTime(const QJsonObject &entry) const;
+    StillRecord stillRecord(const QString &key) const;
     QString daylightClass(const QString &key) const;
     QString nextProbeBackfill(const QSet<QString> &attempted) const;
-    void storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster);
+    void storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster, const QByteArray &still);
     int openCommittedForProbe(const QString &key) const;
     bool discardPartial(const QString &key);
     bool reconcile(const QSet<QString> &manifestPaths, const QSet<QString> &representationKeys);
@@ -105,6 +108,7 @@ private:
     void reportPosterFailure(const QString &key);
     bool storeDaylight(const QString &key, const QString &value);
     bool storeBackfilledPosterTime(const QString &key, double time, const QByteArray &poster);
+    bool storeStill(const QString &key, const QByteArray &bytes, double time);
     bool recoverTransaction();
     bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
@@ -118,6 +122,7 @@ private:
     void observe(const QString &step) const;
     OwnedDirectory directory;
     std::unique_ptr<OwnedDirectory> thumbnails;
+    std::unique_ptr<OwnedDirectory> stills;
     std::unique_ptr<OwnedDirectory> daylight;
     QSet<QString> reportedPosterFailures;
     Bootstrap bootstrap;

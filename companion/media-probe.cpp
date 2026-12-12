@@ -9,6 +9,7 @@
 #include "daylight-sampling.h"
 #include "poster-format.h"
 #include "poster-frame.h"
+#include "../common/still-record.h"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -88,7 +89,7 @@ double meanLuma(const AVFrame *source, AVFrame *gray)
     return double(sum) / (qint64(source->width) * source->height);
 }
 
-bool writeJpeg(const AVFrame *source, int fd)
+bool writeJpeg(const AVFrame *source, int fd, int outputExtent, int quantizer, qsizetype maximumBytes)
 {
     const auto *codec = avcodec_find_encoder(AV_CODEC_ID_MJPEG);
     if (!codec) return false;
@@ -98,17 +99,17 @@ bool writeJpeg(const AVFrame *source, int fd)
     const auto cleanup = qScopeGuard([&] { av_packet_free(&packet); av_frame_free(&frame); avcodec_free_context(&encoder); });
     if (!encoder || !frame || !packet) return false;
     const auto longest = std::max(source->width, source->height);
-    const auto extent = [](int length, int longest) {
-        return std::max<qint64>(1, (qint64(length) * Aerial::posterExtent + longest / 2) / longest);
+    const auto extent = [outputExtent, longest](int length) {
+        return std::max<qint64>(1, (qint64(length) * outputExtent + longest / 2) / longest);
     };
-    encoder->width = extent(source->width, longest);
-    encoder->height = extent(source->height, longest);
+    encoder->width = extent(source->width);
+    encoder->height = extent(source->height);
     encoder->pix_fmt = AV_PIX_FMT_YUVJ444P;
     encoder->color_range = AVCOL_RANGE_JPEG;
     encoder->time_base = {1, 1};
     encoder->thread_count = 1;
     encoder->flags |= AV_CODEC_FLAG_QSCALE;
-    constexpr int quality = 4 * FF_QP2LAMBDA;
+    const int quality = quantizer * FF_QP2LAMBDA;
     encoder->global_quality = quality;
     if (avcodec_open2(encoder, codec, nullptr) < 0
         || !scale(source, frame, encoder->width, encoder->height, encoder->pix_fmt)) return false;
@@ -116,7 +117,7 @@ bool writeJpeg(const AVFrame *source, int fd)
     frame->quality = quality;
     frame->color_range = AVCOL_RANGE_JPEG;
     if (avcodec_send_frame(encoder, frame) < 0 || avcodec_receive_packet(encoder, packet) < 0
-        || packet->size <= 0 || packet->size > Aerial::maximumPosterBytes) return false;
+        || packet->size <= 0 || packet->size > maximumBytes) return false;
     int offset = 0;
     while (offset < packet->size) {
         const auto count = write(fd, packet->data + offset, packet->size - offset);
@@ -224,7 +225,8 @@ int main(int argc, char **argv)
     struct stat st{};
     if (fstat(3, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (fcntl(3, F_GETFL) & O_ACCMODE) != O_RDONLY) return 1;
     const bool posterPipe = writablePipe(4);
-    if (posterPipe) std::signal(SIGPIPE, SIG_IGN);
+    const bool stillPipe = writablePipe(5);
+    if (posterPipe || stillPipe) std::signal(SIGPIPE, SIG_IGN);
     av_log_set_level(AV_LOG_QUIET);
     av_max_alloc(256 * 1024 * 1024);
     Input input{3};
@@ -265,7 +267,7 @@ int main(int argc, char **argv)
     }
     success = false;
     int width = 0, height = 0;
-    auto *poster = posterPipe ? av_frame_alloc() : nullptr;
+    auto *poster = posterPipe || stillPipe ? av_frame_alloc() : nullptr;
     auto *gray = poster ? av_frame_alloc() : nullptr;
     QList<double> lumas;
     if (decoder) {
@@ -290,19 +292,26 @@ int main(int argc, char **argv)
             if (selected) break;
         }
     }
-    const bool hasPoster = success && poster && poster->data[0] && writeJpeg(poster, 4);
-    const auto posterPts = hasPoster ? poster->best_effort_timestamp : AV_NOPTS_VALUE;
+    const bool frameSelected = success && poster && poster->data[0];
+    const bool hasPoster = frameSelected && posterPipe
+        && writeJpeg(poster, 4, Aerial::posterExtent, 4, Aerial::maximumPosterBytes);
+    const auto posterPts = frameSelected ? poster->best_effort_timestamp : AV_NOPTS_VALUE;
+    const bool hasStill = stillPipe && posterPts != AV_NOPTS_VALUE
+        && writeJpeg(poster, 5, std::min(Aerial::stillExtent, std::max(poster->width, poster->height)),
+                     3, Aerial::maximumStillBytes);
     av_frame_free(&gray); av_frame_free(&poster);
     if (success) {
         QJsonObject result{{"container", QString::fromUtf8(format->iformat->name)},
             {"codec", QString::fromUtf8(avcodec_get_name(decoder->codec_id))}, {"width", width},
             {"height", height}, {"initialFrameDecoded", true}, {"poster", hasPoster}};
-        if (posterPts != AV_NOPTS_VALUE) {
+        if (posterPts != AV_NOPTS_VALUE && (hasPoster || hasStill)) {
             const auto *video = format->streams[stream];
             const double seconds = posterPts * av_q2d(video->time_base);
             const double start = format->start_time != AV_NOPTS_VALUE ? double(format->start_time) / AV_TIME_BASE
                 : video->start_time != AV_NOPTS_VALUE ? video->start_time * av_q2d(video->time_base) : 0.;
-            result["posterTime"] = std::max(0., seconds - start);
+            const double at = std::max(0., seconds - start);
+            if (hasPoster) result["posterTime"] = at;
+            if (hasStill) result["stillTime"] = at;
         }
         // Spend only the remainder of the original probe window and reserve
         // time for cleanup and the already-valid probe result.
