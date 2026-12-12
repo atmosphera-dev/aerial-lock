@@ -18,6 +18,22 @@ Item {
     TestCase {
         name: "ViewfinderLockScreen"
         when: windowShown
+        function test_rejected_details_save_has_feedback() {
+            const key = "lockScreen.details.name.position"
+            const saved = Harness.saved(key)
+            try {
+                Harness.edit(key, "invalid placement")
+                tryVerify(() => Harness.controls[key].error.length > 0)
+                const feedback = findChild(lock, "detailNameSaveError")
+                verify(feedback !== null)
+                verify(feedback.visible)
+                compare(feedback.text, Harness.controls[key].error)
+                compare(Harness.saved(key), saved)
+            } finally {
+                Harness.edit(key, saved || "bottom-left")
+                tryVerify(() => Harness.controls[key].error.length === 0)
+            }
+        }
 
         function test_details_selection_and_preview() {
             const placement = findChild(lock, "detailsPosition_name_top-right")

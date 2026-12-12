@@ -8,6 +8,7 @@ VF.Drawer {
     id: root
     required property SettingsController controller
     readonly property var formats: controller.formats
+    readonly property var controls: controller.controls
     property bool chooseRegion: false
     title: "Formats"
     onOpened: { chooseRegion = formats.region.length > 0; search.text = "" }
@@ -62,6 +63,7 @@ VF.Drawer {
             onClicked: root.controller.edit("formats.region", modelData.id)
         }
     }
+    VF.SaveError { text: root.controls["formats.region"]?.error ?? "" }
     VF.SettingRow {
         Layout.fillWidth: true
         title: "Clock"; divider: false
@@ -73,6 +75,7 @@ VF.Drawer {
             onSelected: index => root.controller.edit("formats.clock", tokens[index])
         }
     }
+    VF.SaveError { text: root.controls["formats.clock"]?.error ?? "" }
     VF.SettingRow {
         Layout.fillWidth: true
         title: "Sizes"; divider: false
@@ -83,6 +86,7 @@ VF.Drawer {
             onSelected: index => root.controller.edit("formats.sizes", index === 1 ? "binary" : "decimal")
         }
     }
+    VF.SaveError { objectName: "formatSizesSaveError"; text: root.controls["formats.sizes"]?.error ?? "" }
     VF.Txt { Layout.fillWidth: true; text: "Used in Aerial and by the lock screen clock and date."; font.pixelSize: 13; color: VF.Viewfinder.ink2 }
     VF.Button { Layout.alignment: Qt.AlignRight; text: "Done"; glyph: "check"; kind: "primary"; onClicked: root.close() }
 }
