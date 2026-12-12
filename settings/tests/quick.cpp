@@ -398,18 +398,21 @@ public:
     }
     Q_INVOKABLE void externalEdit(const QString &key, const QString &json) { fixture.cli({"config", "set", key, json}); }
     Q_INVOKABLE void configureTray(bool available, bool on, bool persistent = false) { setTrayState({{"available", available}, {"on", on}, {"persistent", persistent}, {"message", "Desktop tray fixture"}}); }
-    Q_INVOKABLE QString replacePreview(const QString &color)
+    Q_INVOKABLE void writePreviewTheme(const QString &name, const QString &mode)
     {
         const auto directory = QFileInfo(fixture.paths.config).absolutePath() + "/themes";
-        if (!QDir().mkpath(directory + "/previews")) qFatal("preview directory failed");
-        const auto theme = directory + "/Macintosh.qml", preview = directory + "/previews/Macintosh.png";
-        if (color.isEmpty()) { QFile::remove(theme); QFile::remove(preview); return {}; }
-        QFile file(theme); if (!file.open(QIODevice::WriteOnly)) qFatal("theme fixture failed");
-        file.write("never execute this theme fixture"); file.close();
-        QImage image(16, 10, QImage::Format_RGB32); image.fill(QColor(color));
-        if (!image.save(preview)) qFatal("preview fixture failed");
-        QFile png(preview); if (!png.open(QIODevice::ReadOnly)) qFatal("preview fixture readback failed");
-        return "data:image/png;base64," + QString::fromLatin1(png.readAll().toBase64());
+        if ((name != "Macintosh.qml" && name != "Custom.qml") || !QDir().mkpath(directory)) qFatal("preview directory failed");
+        const auto theme = directory + '/' + name;
+        if (mode.isEmpty()) { QFile::remove(theme); return; }
+        QSaveFile file(theme);
+        if (!file.open(QIODevice::WriteOnly)) qFatal("theme fixture failed");
+        if (mode == "syntax") file.write("import QtQuick\nRectangle { color: }\n");
+        else if (mode == "runtime") file.write("import QtQuick\nimport AerialLock.Services\nRectangle { required property LockContext context; Component.onCompleted: { throw new Error('Theme fixture runtime') } }\n");
+        else {
+            const auto color = QColor(mode).name().toLatin1();
+            file.write("import QtQuick\nimport AerialLock.Services\nRectangle { required property LockContext context; objectName: \"liveUserFixture\"; color: \"" + color + "\" }\n");
+        }
+        if (!file.commit()) qFatal("theme fixture publish failed");
     }
     Q_INVOKABLE void stopService() { fixture.daemon.terminate(); if (!fixture.daemon.waitForFinished(5000)) qFatal("fixture did not stop"); }
     Q_INVOKABLE void seedHistory()

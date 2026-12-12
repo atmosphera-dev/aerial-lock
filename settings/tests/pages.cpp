@@ -524,38 +524,31 @@ private slots:
         QFile theme(parent + "/themes/Fresh.qml"); QVERIFY(theme.open(QIODevice::WriteOnly)); theme.write("not evaluated"); theme.close();
         QTRY_COMPARE(catalog.rows().size(), count + 1); QCOMPARE(catalog.rows().last().toMap().value("name").toString(), QString("Fresh.qml"));
     }
-    void themeOverridesAreReadOnly()
+    void themeOverridesTrackFileRevisions()
     {
         Fixture f; QVERIFY(f.start()); auto *catalog = f.controller->themes();
         QTRY_COMPARE(catalog->rows().size(), 5);
         QCOMPARE(catalog->rows().first().toMap().value("name").toString(), QString("Macintosh.qml"));
-        QCOMPARE(catalog->rows().first().toMap().value("preview").toString(), QString());
         QVERIFY(!f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
         const auto dir = QFileInfo(f.paths.config).absolutePath() + "/themes"; QVERIFY(QDir().mkpath(dir));
         QFile malicious(dir + "/Macintosh.qml"); QVERIFY(malicious.open(QIODevice::WriteOnly)); malicious.write("not QML - never evaluate me"); malicious.close();
-        QTRY_VERIFY(catalog->rows().first().toMap().value("user").toBool());
-        QCOMPARE(catalog->rows().first().toMap().value("preview").toString(), QString());
-        QVERIFY(f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
+        QTRY_VERIFY(catalog->rows().first().toMap().value("userCopy").toBool());
+        const auto preview = [&] { return f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()); };
+        QVERIFY(preview().value("userTheme").toBool());
         QCOMPARE(catalog->bundledRows().size(), 5);
-        QVERIFY(!catalog->bundledRows().first().toMap().value("user").toBool());
+        QVERIFY(catalog->bundledRows().first().toMap().value("revision").isNull());
         f.controller->edit("randomTheme", true);
         QTRY_VERIFY(f.controller->controls().value("randomTheme").toMap().value("on").toBool());
-        QVERIFY(!f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
+        QVERIFY(!preview().value("userTheme").toBool());
         f.controller->edit("randomTheme", false);
         QTRY_VERIFY(!f.controller->controls().value("randomTheme").toMap().value("on").toBool());
-        QVERIFY(f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
-        QVERIFY(QDir().mkpath(dir + "/previews"));
-        QImage image(16, 10, QImage::Format_RGB32); image.fill(Qt::blue); QVERIFY(image.save(dir + "/previews/Macintosh.png"));
-        QTRY_VERIFY(!catalog->rows().first().toMap().value("preview").toString().isEmpty());
-        QVERIFY(catalog->rows().first().toMap().value("preview").toString().startsWith("data:image/png;base64,"));
-        const auto before = catalog->rows().first().toMap().value("preview").toString();
-        image.fill(Qt::red); QVERIFY(image.save(dir + "/previews/Macintosh.png"));
-        // A retained URL still decodes the validated blue snapshot after the
-        // mutable pathname changes, even before the filesystem watcher runs.
-        QCOMPARE(QImage::fromData(QByteArray::fromBase64(before.section(',', 1).toLatin1())).pixelColor(0, 0), QColor(Qt::blue));
-        QTRY_VERIFY(catalog->rows().first().toMap().value("preview").toString() != before);
-        QFile broken(dir + "/previews/Macintosh.png"); QVERIFY(broken.open(QIODevice::WriteOnly)); broken.write("broken"); broken.close();
-        QTRY_COMPARE(catalog->rows().first().toMap().value("preview").toString(), QString());
+        QVERIFY(preview().value("userTheme").toBool());
+        const auto before = preview().value("themeUrl").toUrl();
+        QVERIFY(malicious.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        malicious.write("changed");
+        malicious.close();
+        QTRY_VERIFY(preview().value("themeUrl").toUrl() != before);
+        QCOMPARE(preview().value("themeUrl").toUrl().toLocalFile(), before.toLocalFile());
         f.controller->edit("theme", "Enfield.qml"); QTRY_VERIFY(!f.control("theme").value("pending").toBool());
         QCOMPARE(f.control("theme").value("value").toString(), QString("Enfield.qml"));
     }
@@ -597,43 +590,6 @@ private slots:
         QVERIFY(other.exists());
         QVERIFY(!settings.themes()->rows().first().toMap().value("userCopy").toBool());
         QVERIFY(!settings.removeUserTheme("Macintosh.qml"));
-    }
-    void previewsHaveOneCatalogBudget()
-    {
-        Fixture f; QVERIFY(f.start()); auto *catalog = f.controller->themes();
-        const auto dir = QFileInfo(f.paths.config).absolutePath() + "/themes"; QVERIFY(QDir().mkpath(dir + "/previews"));
-        QFile theme(dir + "/Macintosh.qml"); QVERIFY(theme.open(QIODevice::WriteOnly)); theme.write("not evaluated"); theme.close();
-        QImage image(2048, 2048, QImage::Format_RGB32); image.fill(Qt::blue); QVERIFY(image.save(dir + "/previews/Macintosh.png"));
-        QTRY_VERIFY(catalog->rows().first().toMap().value("user").toBool());
-        QCOMPARE(catalog->rows().first().toMap().value("preview").toString(), QString());
-    }
-    void encodedPreviewsHaveOneCatalogBudget()
-    {
-        Fixture f; QVERIFY(f.start()); auto *catalog = f.controller->themes();
-        const auto dir = QFileInfo(f.paths.config).absolutePath() + "/themes"; QVERIFY(QDir().mkpath(dir + "/previews"));
-        QImage image(1024, 512, QImage::Format_RGB32); quint32 random = 1;
-        for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
-            random = random * 1664525 + 1013904223; image.setPixel(x, y, 0xff000000 | (random >> 8));
-        }
-        for (int i = 0; i < 8; ++i) {
-            const auto name = QString("Large%1").arg(i); QFile theme(dir + '/' + name + ".qml"); QVERIFY(theme.open(QIODevice::WriteOnly)); theme.write("not evaluated"); theme.close();
-            QVERIFY(image.save(dir + "/previews/" + name + ".png"));
-            if (i == 0) {
-                QTRY_COMPARE(catalog->rows().size(), 6);
-                QTRY_VERIFY(!catalog->rows().last().toMap().value("preview").toString().isEmpty());
-            }
-        }
-        QTRY_COMPARE(catalog->rows().size(), 13);
-        qint64 retained = 0; for (const auto &row : catalog->rows()) retained += row.toMap().value("preview").toString().size() * 2;
-        QVERIFY(retained > 0); QVERIFY2(retained <= 8 * 1024 * 1024, qPrintable(QString::number(retained)));
-    }
-    void nonRegularPreviewDoesNotBlock()
-    {
-        Fixture f; QVERIFY(f.start()); const auto dir = QFileInfo(f.paths.config).absolutePath() + "/themes";
-        QVERIFY(QDir().mkpath(dir + "/previews")); QFile theme(dir + "/Macintosh.qml"); QVERIFY(theme.open(QIODevice::WriteOnly)); theme.close();
-        QVERIFY(::mkfifo(qPrintable(dir + "/previews/Macintosh.png"), 0600) == 0);
-        QTRY_VERIFY(f.controller->themes()->rows().first().toMap().value("user").toBool());
-        QCOMPARE(f.controller->themes()->rows().first().toMap().value("preview").toString(), QString());
     }
 };
 QTEST_GUILESS_MAIN(PagesTest)

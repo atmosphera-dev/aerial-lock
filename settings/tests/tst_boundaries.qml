@@ -33,44 +33,44 @@ TestCase {
     }
     SignalSpy { id: trayIntent; target: Harness; signalName: "trayChangeRequested" }
 
-    function test_previewReplacementAndDecodeSize() {
+    function test_livePreviewFileChangesAndErrors() {
         lock.visible = true;
+        const hero = findChild(lock, "lockLivePreview")
+        function tile(name) {
+            const owner = findChild(lock, "viewTheme_" + name)
+            return owner ? findChild(owner, "themeLiveThumbnail") : null
+        }
+        function matches(preview, color) {
+            const theme = preview?.loadedScene?.loadedTheme
+            return !!preview?.ready && theme?.objectName === "liveUserFixture" && Qt.colorEqual(theme.color, color)
+        }
         try {
             verify(waitForPolish(test.Window.window));
-            const findTile = () => findChild(lock, "viewTheme_Macintosh.qml");
-            verify(findTile() !== null);
-            const hero = findChild(lock, "lockLivePreview");
             tryCompare(hero, "ready", true);
-            tryCompare(findChild(findTile(), "themeLiveThumbnail"), "ready", true);
-            compare(String(Harness.themes.rows[0].preview), "");
-            const red = Harness.replacePreview("#ff0000"); Harness.retry();
-            tryVerify(() => Harness.themes.rows[0].user);
-            tryCompare(hero, "loadedScene", null);
-            verify(!Harness.themePreview("Macintosh.qml", new Date()).sceneUrl);
-            function checkPreview(thumbnail, expected, color) {
-                // The catalogue can replace the delegate when the row changes
-                // from bundled to a user override. Follow the selected row.
-                const picture = () => findChild(thumbnail(), "themePreviewImage");
-                tryVerify(() => String(picture()?.source) === expected, 5000, "expected the replacement preview URL");
-                tryCompare(picture(), "status", Image.Ready);
-                const body = thumbnail();
-                const image = picture();
-                verify(image.sourceSize.width > 0 && image.sourceSize.height > 0);
-                verify(image.implicitWidth <= image.sourceSize.width && image.implicitHeight <= image.sourceSize.height);
-                compare(image.sourceSize.width, Math.ceil(body.width * body.Screen.devicePixelRatio));
-                tryVerify(() => Qt.colorEqual(Harness.pixels(body, [{ x: body.width / 2, y: body.height / 2 }])[0], color));
+            Harness.writePreviewTheme("Macintosh.qml", "#ff0000")
+            tryVerify(() => matches(hero, "#ff0000") && matches(tile("Macintosh.qml"), "#ff0000"))
+            const frozen = lock.sampleTime.getTime()
+            for (const mode of ["syntax", "runtime"]) {
+                Harness.writePreviewTheme("Macintosh.qml", mode)
+                tryVerify(() => hero.error.length > 0 && !hero.ready && tile("Macintosh.qml")?.error === hero.error)
+                compare(findChild(hero, "themePreviewErrorTitle").text, "Macintosh")
+                if (mode === "runtime") verify(hero.error.includes("Theme fixture runtime"))
+                verify(tile("Clockwork.qml").ready)
+                Harness.writePreviewTheme("Macintosh.qml", "#0000ff")
+                tryVerify(() => matches(hero, "#0000ff") && matches(tile("Macintosh.qml"), "#0000ff"))
+                compare(hero.error, "")
+                compare(lock.sampleTime.getTime(), frozen)
             }
-            const thumbnail = () => findChild(findTile(), "themeThumbnail");
-            const heroStill = () => findChild(lock, "themeThumbnail");
-            checkPreview(thumbnail, red, "#ff0000");
-            checkPreview(heroStill, red, "#ff0000");
-            verify(!findChild(findTile(), "themeLiveThumbnail").loadedScene);
-            lock.live = true;
-            const blue = Harness.replacePreview("#0000ff");
-            verify(blue !== red);
-            checkPreview(thumbnail, blue, "#0000ff");
-            checkPreview(heroStill, blue, "#0000ff");
-        } finally { Harness.replacePreview(""); Harness.retry(); lock.live = false; lock.visible = false; }
+            Harness.writePreviewTheme("Custom.qml", "#008000")
+            tryVerify(() => matches(tile("Custom.qml"), "#008000"))
+            Harness.edit("theme", "Custom.qml")
+            tryVerify(() => matches(hero, "#008000"))
+        } finally {
+            Harness.edit("theme", "Macintosh.qml")
+            Harness.writePreviewTheme("Macintosh.qml", "")
+            Harness.writePreviewTheme("Custom.qml", "")
+            lock.visible = false
+        }
     }
     UI.ViewOverview { id: trayOverview; anchors.fill: parent; visible: false; controller: Harness }
     function test_overviewTrayIntentAndNoHost() {

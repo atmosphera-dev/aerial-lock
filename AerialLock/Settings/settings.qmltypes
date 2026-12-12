@@ -1,6 +1,19 @@
 import QtQuick.tooling 1.2
 Module {
     Component {
+        name: "Aerial::Settings::UserThemeComponent"
+        prototype: "QObject"
+        exports: ["AerialLock.Settings/UserThemeComponent 1.0"]
+        Property { name: "context"; type: "QObject"; isPointer: true; isReadonly: true; notify: "contextChanged" }
+        Property { name: "item"; type: "QQuickItem"; isPointer: true; isReadonly: true; notify: "itemChanged" }
+        Property { name: "error"; type: "QString"; isReadonly: true; notify: "errorChanged" }
+        Signal { name: "contextChanged" }
+        Signal { name: "itemChanged" }
+        Signal { name: "errorChanged" }
+        Method { name: "load"; Parameter { name: "source"; type: "QUrl" } Parameter { name: "fixtureUrl"; type: "QUrl" } Parameter { name: "mount"; type: "QQuickItem"; isPointer: true } Parameter { name: "projection"; type: "QVariantMap" } Parameter { name: "fonts"; type: "QVariantList" } }
+        Method { name: "close" }
+    }
+    Component {
         name: "Aerial::Settings::SettingsController"
         prototype: "QObject"
         exports: ["AerialLock.Settings/SettingsController 1.0"]

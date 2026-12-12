@@ -1,4 +1,7 @@
 import QtQuick
+import QtQuick.Layouts
+import AerialLock.Settings
+import "Controls" as VF
 
 Item {
     id: root
@@ -7,7 +10,8 @@ Item {
     property color backgroundColor: "black"
     // The scene is loaded from the verified installed bundle, not this qrc.
     readonly property var loadedScene: scene.item
-    readonly property bool ready: loadedScene?.ready ?? false
+    readonly property bool ready: error.length === 0 && (loadedScene?.ready ?? false)
+    readonly property string error: userTheme.error
     readonly property size pixelSize: texture.textureSize
     clip: true
     enabled: false
@@ -16,7 +20,7 @@ Item {
         const url = root.fixture.sceneUrl
         if (!url) { scene.source = ""; return }
         if (scene.source.toString() !== url.toString())
-            scene.setSource(url, {fixture: root.fixture, catalogue: root.catalogue,
+            scene.setSource(url, {fixture: root.fixture, catalogue: root.catalogue, previewOwner: userTheme,
                 backgroundColor: root.backgroundColor, backdropPixels: root.backdropPixels})
         if (loadedScene) {
             loadedScene.fixture = root.fixture
@@ -24,6 +28,7 @@ Item {
             loadedScene.backgroundColor = root.backgroundColor
         }
     }
+    UserThemeComponent { id: userTheme }
     readonly property int backdropPixels: Math.max(960, pixelSize.width)
     Loader {
         id: scene
@@ -44,6 +49,30 @@ Item {
         live: true
         textureSize: Qt.size(Math.ceil(root.width * root.Screen.devicePixelRatio),
                              Math.ceil(root.height * root.Screen.devicePixelRatio))
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: root.error.length > 0
+        color: VF.Viewfinder.raised
+        ColumnLayout {
+            anchors.centerIn: parent
+            width: Math.max(0, parent.width - 16)
+            spacing: 3
+            VF.Txt {
+                Layout.fillWidth: true
+                objectName: "themePreviewErrorTitle"
+                font.pixelSize: 13
+                weight: Font.DemiBold
+                text: root.fixture.title ?? ""
+            }
+            VF.Txt {
+                Layout.fillWidth: true
+                objectName: "themePreviewErrorLine"
+                font.pixelSize: 11
+                text: root.error
+                Accessible.description: root.error
+            }
+        }
     }
     onFixtureChanged: updateScene()
     onCatalogueChanged: if (loadedScene) loadedScene.catalogue = catalogue

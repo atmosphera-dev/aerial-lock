@@ -164,6 +164,6 @@ def check_settings_layout(stage, prefix, bindir, interactive_root=None):
     assert owned_icons == sorted(map(app_icon, APP_ICON_SIZES)), owned_icons
     themes = share / "aerial-lock/Themes"
     assert not (themes / "previews").exists(), themes
-    for source in ("preview/Scene.qml", *(name + ".qml" for name in THEMES)):
+    for source in ("preview/Scene.qml", "preview/PreviewContext.qml", *(name + ".qml" for name in THEMES)):
         qml = themes / source
         assert qml.is_file() and qml.stat().st_mode & 0o777 == 0o644, qml

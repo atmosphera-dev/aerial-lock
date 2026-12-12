@@ -38,7 +38,6 @@
 <file>qml/ViewDownloads.qml</file>
 <file>qml/ViewLockScreen.qml</file>
 <file>qml/ViewThemePreview.qml</file>
-<file>qml/ViewThemeStill.qml</file>
 <file>qml/ViewAbout.qml</file>
 <file>qml/ViewFormats.qml</file>
 <file alias="third-party-notices.md">../docs/third-party-notices.md</file>

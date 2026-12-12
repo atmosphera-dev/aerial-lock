@@ -21,7 +21,8 @@ add_library(aerial-settings-core STATIC settings-controller.cpp settings-control
     sources-controller.cpp sources-controller.h cache-controller.cpp cache-controller.h theme-catalog.cpp theme-catalog.h
     viewfinder-fonts.cpp viewfinder-fonts.h
     activity-model.cpp activity-model.h clips-model.cpp clips-model.h poster-provider.cpp poster-provider.h
-    transfer-rate.cpp transfer-rate.h theme-preview.cpp theme-preview.h theme-runtime.cpp theme-runtime.h ../common/owned-directory.cpp
+    transfer-rate.cpp transfer-rate.h theme-preview.cpp theme-preview.h theme-runtime.cpp theme-runtime.h
+    user-theme-component.cpp user-theme-component.h ../common/owned-directory.cpp
     portal-client.cpp portal-client.h systemd-controller.cpp systemd-controller.h
     status-model.cpp status-model.h notices-model.cpp notices-model.h appearance-bridge.cpp appearance-bridge.h
     decode-warning.cpp decode-warning.h

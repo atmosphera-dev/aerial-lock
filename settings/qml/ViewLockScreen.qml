@@ -59,7 +59,7 @@ ViewPage {
     }
     function preview(theme: string): var {
         // Read the notify-backed dependencies before querying the projection.
-        if (!controls.theme) return ({})
+        if (!controls.theme || !themes.some(row => row.name === theme)) return ({})
         return controller.themePreview(theme, sampleTime)
     }
     function localizedSpecimen(at: date): string {
@@ -280,11 +280,6 @@ ViewPage {
                         catalogue: root.catalogue
                         backgroundColor: root.backgroundColor
                     }
-                    ViewThemeStill {
-                        anchors.fill: parent
-                        visible: root.selectedRow?.user ?? false
-                        source: visible ? (root.selectedRow?.preview ?? "") : ""
-                    }
                 }
                 VF.SwitchCell {
                     objectName: "lockPreviewClock"
@@ -362,13 +357,8 @@ ViewPage {
                                 objectName: "themeLiveThumbnail"
                                 anchors.fill: parent
                                 catalogue: root.catalogue
-                                fixture: visible && !themeTile.modelData.user ? root.preview(themeTile.modelData.name) : ({})
+                                fixture: visible ? root.preview(themeTile.modelData.name) : ({})
                                 backgroundColor: root.backgroundColor
-                            }
-                            ViewThemeStill {
-                                anchors.fill: parent
-                                visible: themeTile.modelData.user
-                                source: visible ? themeTile.modelData.preview : ""
                             }
                         }
                         RowLayout {

@@ -20,12 +20,13 @@ signals:
     void clockFontsChanged();
 private:
     bool isInstalledBuiltin(const QString &name) const;
-    void resample();
+    void resample(const QString &path = {});
     void sample();
     Client::ServiceConnection &service;
     QFileSystemWatcher watcher;
     QVariantList themes, bundledThemes, fonts;
     QString bundle, user;
-    QMap<QByteArray, bool> validatedPreviews;
+    QMap<QString, quint64> revisions;
+    quint64 nextRevision = 0;
 };
 }

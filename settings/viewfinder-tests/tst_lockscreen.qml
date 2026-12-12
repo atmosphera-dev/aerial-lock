@@ -53,32 +53,64 @@ Item {
                 verify(theme.previewFontsReady)
         }
 
+        function test_preview_lifetime_repeated() {
+            const clockwork = Harness.foreignPreview(false)
+            const legacy = Harness.foreignPreview(true)
+            for (let cycle = 0; cycle < 3; ++cycle) {
+                const preview = createTemporaryObject(foreignPreview, root, {fixture: clockwork})
+                verify(preview)
+                tryCompare(preview, "ready", true)
+                preview.fixture = legacy
+                tryVerify(() => preview.ready && !!findChild(preview.loadedScene.loadedTheme, "legacyEditor"))
+                preview.visible = false
+                tryCompare(preview, "loadedScene", null)
+                preview.visible = true
+                tryCompare(preview, "ready", true)
+                preview.fixture = clockwork
+                tryVerify(() => preview.ready && preview.loadedScene.loadedTheme.previewFontsReady)
+                preview.destroy()
+                wait(0) // Process deferred QML destruction, not a performance check.
+            }
+        }
+
         function test_builtin_edit_reset_dialog() {
             const name = "Macintosh.qml"
             const drawer = findChild(lock, "resetThemeDrawer")
             const action = () => findChild(lock, "themeAction_" + name)
             const copied = () => lock.themes.find(row => row.name === name).userCopy
+            const preview = findChild(lock, "lockLivePreview")
+            function activateAction() {
+                const button = action()
+                reveal(button)
+                button.forceActiveFocus(Qt.TabFocusReason)
+                verify(button.activeFocus)
+                keyClick(Qt.Key_Space)
+            }
+            function openReset() {
+                activateAction()
+                tryCompare(drawer, "opened", true)
+                compare(drawer.title, "Reset Macintosh?")
+                tryCompare(findChild(drawer.contentItem, "cancelThemeReset"), "activeFocus", true)
+            }
             verify(!copied())
             try {
-                tryCompare(action(), "glyph", "pencil")
-                reveal(action())
-                mouseClick(action())
-                tryVerify(copied)
-                tryCompare(action(), "glyph", "rotate-ccw")
-                for (const confirm of [false, true]) {
-                    const reset = action()
-                    reveal(reset)
-                    reset.forceActiveFocus(Qt.TabFocusReason)
-                    verify(reset.activeFocus)
-                    keyClick(Qt.Key_Space)
-                    tryCompare(drawer, "opened", true)
-                    compare(drawer.title, "Reset Macintosh?")
-                    const cancel = findChild(drawer.contentItem, "cancelThemeReset")
-                    tryCompare(cancel, "activeFocus", true)
-                    if (confirm) mouseClick(findChild(drawer.contentItem, "confirmThemeReset"))
-                    else keyClick(Qt.Key_Space)
+                Harness.edit("theme", name)
+                for (let cycle = 0; cycle < 3; ++cycle) {
+                    tryCompare(action(), "glyph", "pencil")
+                    activateAction()
+                    tryVerify(copied)
+                    tryCompare(action(), "glyph", "rotate-ccw")
+                    tryVerify(() => preview.ready && !!preview.fixture.userTheme)
+                    if (cycle === 0) {
+                        openReset()
+                        keyClick(Qt.Key_Space)
+                        tryCompare(drawer, "opened", false)
+                        verify(copied())
+                    }
+                    openReset()
+                    mouseClick(findChild(drawer.contentItem, "confirmThemeReset"))
                     tryCompare(drawer, "opened", false)
-                    tryVerify(() => copied() === !confirm)
+                    tryVerify(() => !copied() && preview.ready && !preview.fixture.userTheme)
                 }
                 tryCompare(action(), "glyph", "pencil")
             } finally {

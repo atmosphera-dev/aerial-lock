@@ -3,14 +3,14 @@
 
 namespace Aerial::Settings {
 QVariantMap ThemePreview::build(const QString &bundle, const QJsonObject &settings, const FormatSettings &formats, const QDateTime &now,
-                                const QString &theme, const QVariantMap &clip, const QUrl &fallback)
+                                const QString &theme, const QVariantMap &clip, const QUrl &fallback, const QUrl &themeUrl)
 {
-    if (!bundledThemeIds().contains(theme) || bundle.isEmpty()) return {};
+    if (bundle.isEmpty() || (themeUrl.isEmpty() && !bundledThemeIds().contains(theme))) return {};
     const auto lock = settings.value("lockScreen").toObject();
     const auto details = lock.value("details").toObject();
     auto backdrop = clip.value("poster").toUrl();
     if (backdrop.isEmpty()) backdrop = fallback;
-    return {{"themeUrl", QUrl::fromLocalFile(bundle + "/Themes/" + theme)}, {"theme", theme},
+    return {{"themeUrl", themeUrl.isEmpty() ? QUrl::fromLocalFile(bundle + "/Themes/" + theme) : themeUrl}, {"theme", theme},
         {"sceneUrl", QUrl::fromLocalFile(bundle + "/Themes/preview/Scene.qml")}, {"backdrop", backdrop},
         {"loginName", "Alex"}, {"inputEnabled", false}, {"powerEnabled", settings.value("powerActions").toObject().value("enabled").toBool()},
         {"clipName", clip.value("name")}, {"sourceName", clip.value("sourceName")}, {"hasVideo", !clip.isEmpty()},

@@ -9,6 +9,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QQmlEngine>
+#include <QUrlQuery>
+#include "user-theme-component.h"
 #include <QScreen>
 
 namespace Aerial::Settings {
@@ -316,15 +318,14 @@ QVariantMap SettingsController::themePreview(const QString &theme, const QDateTi
 {
     const bool random = projectEdit("randomTheme").value("value").toBool();
     const auto rows = random ? themeCatalog.bundledRows() : themeCatalog.rows();
-    bool bundled = false;
-    for (const auto &entry : rows) {
-        const auto row = entry.toMap();
+    QVariantMap entry;
+    for (const auto &value : rows) {
+        const auto row = value.toMap();
         if (row.value("name") != theme) continue;
-        if (row.value("user").toBool()) return {};
-        bundled = true;
+        entry = row;
         break;
     }
-    if (random && !bundled) return {};
+    if (entry.isEmpty()) return {};
     const auto &snapshot = service.snapshot();
     const auto bundle = snapshot.properties.value("Paths").toMap().value("bundle").toString();
     const auto fallback = fallbackBackgroundControl(projectEdit("fallbackBackground")).value("preview").toUrl();
@@ -333,7 +334,19 @@ QVariantMap SettingsController::themePreview(const QString &theme, const QDateTi
     lock["clockFonts"] = QJsonObject{{themeId(theme), clockFont(theme)}};
     const auto power = projectEdit("powerActions.enabled").value("value").toBool();
     const QJsonObject projected{{"lockScreen", lock}, {"powerActions", QJsonObject{{"enabled", power}}}};
-    return ThemePreview::build(bundle, projected, previewFormats(), at, theme, clips.newest(), fallback);
+    const auto revision = entry.value("revision").toString();
+    auto preview = ThemePreview::build(bundle, projected, previewFormats(), at, theme, clips.newest(), fallback,
+                                      QUrl::fromLocalFile(entry.value("path").toString()));
+    if (!revision.isEmpty()) {
+        auto url = preview.value("themeUrl").toUrl();
+        QUrlQuery query;
+        query.addQueryItem("aerialPreview", revision);
+        url.setQuery(query);
+        preview["themeUrl"] = url;
+        preview["userTheme"] = true;
+    }
+    preview["title"] = entry.value("title");
+    return preview;
 }
 
 FormatSettings SettingsController::previewFormats() const
@@ -774,6 +787,7 @@ void registerTypes()
     qmlRegisterUncreatableType<StatusModel>("AerialLock.Settings", 1, 0, "StatusModel", "Owned by the application");
     qmlRegisterUncreatableType<NoticesModel>("AerialLock.Settings", 1, 0, "NoticesModel", "Owned by the application");
     qmlRegisterUncreatableType<ThemeCatalog>("AerialLock.Settings", 1, 0, "ThemeCatalog", "Owned by the application");
+    qmlRegisterType<UserThemeComponent>("AerialLock.Settings", 1, 0, "UserThemeComponent");
     qmlRegisterUncreatableType<PortalClient>("AerialLock.Settings", 1, 0, "PortalClient", "Owned by the application");
     qmlRegisterUncreatableType<SystemdController>("AerialLock.Settings", 1, 0, "SystemdController", "Owned by the application");
 }

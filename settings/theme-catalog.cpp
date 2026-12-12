@@ -5,12 +5,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QImageReader>
-#include <QBuffer>
-#include <QCryptographicHash>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace Aerial::Settings {
 namespace {
@@ -19,7 +13,7 @@ QVariantMap bundledRow(const QString &name)
     QString title = QFileInfo(name).completeBaseName();
     if (name == "Windows7.qml") title = "Windows 7";
     if (name == "MaterialYou.qml") title = "Material You";
-    return {{"name", name}, {"title", title}, {"preview", QString()}, {"user", false}};
+    return {{"name", name}, {"title", title}};
 }
 }
 
@@ -31,9 +25,15 @@ ThemeCatalog::ThemeCatalog(Client::ServiceConnection &service, QObject *parent) 
     sample();
 }
 
-void ThemeCatalog::resample()
+void ThemeCatalog::resample(const QString &path)
 {
     if (!service.ready()) return;
+    if (path == user) {
+        // An atomic replacement can invalidate a file watch before its signal.
+        for (auto it = revisions.begin(); it != revisions.end(); ++it) it.value() = ++nextRevision;
+    } else if (revisions.contains(path)) {
+        revisions[path] = ++nextRevision;
+    }
     user.clear();
     sample();
 }
@@ -98,10 +98,7 @@ void ThemeCatalog::sample()
     auto order = bundledThemeIds();
     for (const auto &name : files.keys()) if (!order.contains(name)) order << name;
     QVariantList next; QStringList watches;
-    // QString URLs use UTF-16. Old and new catalogs can coexist during a
-    // rescan, so each catalog owns at most 8 MiB of encoded preview text.
-    qint64 remaining = 8 * 1024 * 1024;
-    QMap<QByteArray, bool> nextValidated;
+    QMap<QString, quint64> nextRevisions;
     for (const auto &root : {bundle, user, QFileInfo(user).absolutePath()}) if (QFileInfo::exists(root)) watches << root;
     QString ancestor = user;
     while (!QFileInfo(ancestor).isDir() && ancestor != "/") ancestor = QFileInfo(ancestor).absolutePath();
@@ -119,40 +116,16 @@ void ThemeCatalog::sample()
             next << row;
             continue;
         }
-        const auto preview = user + "/previews/" + QFileInfo(name).completeBaseName() + ".png";
-        // Opening a FIFO must not block; validate the opened inode, not a
-        // pathname check that can race replacement. All rows remain selectable.
-        QFile file;
-        const auto fd = ::open(QFile::encodeName(preview).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        struct stat info{};
-        const bool regular = fd >= 0 && ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
-        if (fd >= 0 && (!regular || !file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))) ::close(fd);
-        const QString prefix = "data:image/png;base64,";
-        const qint64 maxBytes = qMax<qint64>(0, (remaining / 2 - prefix.size()) / 4 * 3);
-        QByteArray bytes;
-        if (file.isOpen() && info.st_size > 0 && info.st_size <= maxBytes) bytes = file.read(maxBytes + 1);
-        QBuffer buffer(&bytes); buffer.open(QIODevice::ReadOnly);
-        QImageReader reader(&buffer, "png");
-        const bool readable = !bytes.isEmpty() && bytes.size() <= maxBytes && reader.canRead();
-        const auto size = readable ? reader.size() : QSize();
-        // PNG does not support scaled decoding in Qt: setScaledSize alone
-        // still allocates the full image. Bound pixels before any decode.
-        const bool bounded = readable && size.width() > 0 && size.height() > 0
-            && size.width() <= 8192 && size.height() <= 8192 && qint64(size.width()) * size.height() <= 1024 * 1024;
-        const auto hash = bounded ? QCryptographicHash::hash(bytes, QCryptographicHash::Sha256) : QByteArray();
-        const bool valid = bounded && (validatedPreviews.contains(hash) ? validatedPreviews.value(hash) : !reader.read().isNull());
-        if (bounded) nextValidated[hash] = valid;
-        const auto url = valid ? prefix + QString::fromLatin1(bytes.toBase64()) : QString();
-        remaining -= url.size() * 2;
-        row["preview"] = url;
-        row["user"] = true;
+        const auto path = root + '/' + name;
+        const auto known = revisions.value(path);
+        const auto revision = known ? known : ++nextRevision;
+        nextRevisions.insert(path, revision);
+        row["revision"] = QString::number(revision);
         next << row;
-        watches << root + '/' + name;
-        if (QFileInfo::exists(user + "/previews")) watches << user + "/previews";
-        if (QFileInfo::exists(preview)) watches << preview;
+        watches << path;
     }
     watches.removeDuplicates();
-    validatedPreviews = std::move(nextValidated);
+    revisions = std::move(nextRevisions);
     const auto old = watcher.directories() + watcher.files();
     for (const auto &path : old) if (!watches.contains(path)) watcher.removePath(path);
     for (const auto &path : watches) if (!old.contains(path)) watcher.addPath(path);
