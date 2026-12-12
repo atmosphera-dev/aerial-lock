@@ -7,6 +7,11 @@ Notable user-facing changes are recorded here, following
 
 ### Added
 
+- Lock screen video and accent sampling pause per output when DRM reports it
+  powered off, and resume when it wakes. Unknown power state leaves playback
+  unchanged.
+- The locker logs the decoder in use. Settings warns when the last playback
+  used software decoding; dismissing the banner holds until the result changes.
 - Settings has six Viewfinder pages, including day-grouped Activity, download
   progress and speed, and a lock screen preview with a freeze control. About > Formats sets
   the region, 12/24-hour clock and decimal or binary storage units

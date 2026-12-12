@@ -684,6 +684,24 @@ If the locker cannot start, fix the installation from a TTY. When a previous
 attempt already engaged the lock, manual recovery may also be needed; the
 supervisor never performs takeover-and-unlock automatically.
 
+## Video playback and hardware decoding
+
+Aerial pauses video and accent sampling on each powered-off lock screen output
+when it can read a matching DRM connector in `/sys/class/drm`. It resumes the
+same video when the output wakes. If Aerial cannot determine the output's power
+state, playback continues. Aerial does not turn monitors on or off.
+
+The locker logs `playback: decode=... codec=...` after it observes video
+progress. `decode=no` means software decoding. An unknown result does not mean
+software decoding. Settings shows a warning at the top of Overview when the
+last playback used software decoding and the result is still current.
+
+Software decoding uses more CPU and can increase heat, fan noise and battery
+use. Install the VA-API driver for your GPU (for example, `intel-media-driver`
+or `mesa-va-drivers` on distributions that use those names), then lock again
+and check the new decoder result. `vainfo` can list driver capabilities, but
+only the playback result shows what mpv used for that video.
+
 ## Known limitations
 
 - **Stock Fcitx visible-echo prompts.** With a CJK engine active, a PAM prompt
