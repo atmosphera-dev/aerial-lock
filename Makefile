@@ -476,7 +476,7 @@ install: all
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
-	cd Modules/Lock && install -m 644 MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml FontFile.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 $(addprefix Modules/Lock/,MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml FontFile.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js) "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionMaterial.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes"
