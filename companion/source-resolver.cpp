@@ -90,17 +90,17 @@ QJsonObject categoryNames(const QJsonArray &categories)
     return names;
 }
 
-QSet<QString> referencedStrings(const QList<Representation> &representations)
+QSet<QString> referencedStrings(const ResolvedManifest &manifest)
 {
     QSet<QString> keys;
-    for (const auto &rep : representations) {
+    for (const auto &rep : manifest.representations) {
         const auto &metadata = rep.metadata;
         keys.insert(metadata.value("localizedNameKey").toString());
         const auto poi = metadata.value("pointsOfInterest").toObject();
         for (const auto &value : poi) keys.insert(value.toString());
-        const auto names = metadata.value("categoryNames").toObject();
-        for (const auto &value : names) keys.insert(value.toObject().value("localizedNameKey").toString());
     }
+    for (const auto &value : manifest.categoryNames)
+        keys.insert(value.toObject().value("localizedNameKey").toString());
     keys.remove(QString());
     return keys;
 }
@@ -192,22 +192,22 @@ ResolvedManifest SourceResolver::parse(const QJsonObject &source, const QUrl &ba
         for (const auto &key : {"localizedNameKey", "accessibilityLabel", "title", "scene", "timeOfDay"}) {
             if (asset.value(key).isString()) metadata[key] = asset.value(key).toString().left(4096);
         }
-        QJsonObject assetNames;
+        QStringList categoryIds;
         for (const auto key : {"categories", "subcategories"}) {
             QJsonArray ids;
             for (const auto &value : asset.value(key).toArray()) {
                 const auto category = value.toString();
                 if (category.isEmpty() || category.size() > 1024) continue;
                 ids.append(category);
-                if (names.contains(category)) assetNames[category] = names.value(category);
+                if (names.contains(category)) categoryIds.append(category);
             }
             if (!ids.isEmpty()) metadata[key] = ids;
         }
-        if (!assetNames.isEmpty()) metadata["categoryNames"] = assetNames;
         if (asset.value("pointsOfInterest").isObject()) {
             const auto poi = asset.value("pointsOfInterest").toObject();
             if (QJsonDocument(poi).toJson(QJsonDocument::Compact).size() <= 256 * 1024) metadata["pointsOfInterest"] = poi;
         }
+        const auto before = result.representations.size();
         for (const auto &variant : variants) {
             if (!asset.value(variant.first).isString()) continue;
             auto reference = QUrl(asset.value(variant.first).toString());
@@ -232,9 +232,11 @@ ResolvedManifest SourceResolver::parse(const QJsonObject &source, const QUrl &ba
                 asset.value("revision"), hash}).toJson(QJsonDocument::Compact));
             if (!identities.contains(rep.key)) { result.representations.append(rep); identities.insert(rep.key); }
         }
+        if (result.representations.size() != before)
+            for (const auto &category : categoryIds) result.categoryNames[category] = names.value(category);
     }
     if (result.representations.isEmpty()) result.error = "NoEligibleAssets";
-    else if (!localized.isEmpty()) result.strings = selectLocalizedStrings(localized, referencedStrings(result.representations));
+    else if (!localized.isEmpty()) result.strings = selectLocalizedStrings(localized, referencedStrings(result));
     return result;
 }
 

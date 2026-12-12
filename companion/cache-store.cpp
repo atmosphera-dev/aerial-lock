@@ -634,6 +634,7 @@ const CacheStore::DetailsCatalogue &CacheStore::detailsCatalogue(const QString &
         const auto record = metadata(SourceResolver::recordPath(sourceId));
         if (record.value("signature") == SourceResolver::recordSignature(source)) {
             catalogue.strings = record.value("strings").toObject();
+            catalogue.categoryNames = record.value("categoryNames").toObject();
             const auto representations = record.value("representations").toArray();
             for (const auto &value : representations) {
                 const auto rep = value.toObject();
@@ -659,10 +660,12 @@ QJsonObject CacheStore::clipDetails(const QJsonObject &entry)
     if (basename.isEmpty()) basename = QUrl(rep.value("url").toString()).fileName();
     if (basename.isEmpty()) basename = entry.value("path").toString().section('/', -1);
     const bool prose = source.value("type") == "community" && catalogue.strings.isEmpty();
+    auto category = resolveCategory(metadata, catalogue.strings, locale, catalogue.categoryNames);
+    if (rep.isEmpty() && category.isEmpty()) category = prior.value("category").toString();
     return {{"name", resolveName(metadata, catalogue.strings, locale, basename)},
             {"captions", resolveCaptions(metadata, catalogue.strings, locale, prose)},
             {"sourceName", source.value("name").toString()},
-            {"category", resolveCategory(metadata, catalogue.strings, locale)}};
+            {"category", category}};
 }
 
 bool CacheStore::publishDetails()

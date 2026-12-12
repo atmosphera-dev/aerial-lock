@@ -61,7 +61,7 @@ void ManifestStore::fetch(const QUrl &url, bool unconditional)
     HttpRequest query; query.url = url;
     // A v1 record written before this field was introduced cannot reconstruct
     // the strings from a 304. Upgrade it on the next ordinary catalogue refresh.
-    if (!unconditional && prior.value("strings").isObject()) {
+    if (!unconditional && prior.value("strings").isObject() && prior.value("categoryNames").isObject()) {
         query.validatorUrl = QUrl(prior.value("url").toString());
         const auto etag = prior.value("etag").toString().toLatin1(), modified = prior.value("modified").toString().toLatin1();
         if (!etag.isEmpty()) query.headers["If-None-Match"] = etag;
@@ -101,7 +101,7 @@ void ManifestStore::fetch(const QUrl &url, bool unconditional)
         const QJsonObject snapshot{{"version", 1}, {"signature", SourceResolver::recordSignature(source)},
             {"url", lastResponse.url.toString(QUrl::FullyEncoded)}, {"etag", QString::fromLatin1(lastResponse.headers.value("etag"))},
             {"modified", QString::fromLatin1(lastResponse.headers.value("last-modified"))}, {"representations", serialized},
-            {"strings", manifest.strings}};
+            {"strings", manifest.strings}, {"categoryNames", manifest.categoryNames}};
         if (snapshot != prior && !cache.writeMetadata(path(source), snapshot, &fit, &needed)) {
             settle("CacheFull"); return;
         }
