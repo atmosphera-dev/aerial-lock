@@ -418,6 +418,7 @@ Item {
 
         function test_legacy_details_source() {
             ctx.video.hasVideo = true
+            ctx.video.name = "Legacy clip"
             ctx.video.sourceName = "Legacy source"
             ctx.details.showSource = true
             const details = createTemporaryObject(legacyDetailsComponent, root, {context: ctx})
