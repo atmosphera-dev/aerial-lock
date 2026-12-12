@@ -399,7 +399,11 @@ bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
         if (!ok) { if (!preserveUnreadable(name)) return false; }
         else readable = true;
     }
-    if (readable || (namesOnDisk.isEmpty() && activity.identity(marker, identity))) return true;
+    if (activity.identity(marker, identity)) {
+        if (readable || namesOnDisk.isEmpty()) return true;
+        // All segments were quarantined. A failed reseed must be resumable too.
+        if (!activity.remove(marker, identity)) return false;
+    }
     auto ordered = jobs.keys();
     std::stable_sort(ordered.begin(), ordered.end(), [&](const QString &a, const QString &b) {
         return jobs.value(a).toObject().value("finishedAt").toInteger() < jobs.value(b).toObject().value("finishedAt").toInteger();
