@@ -398,17 +398,23 @@ EditBase SettingsController::editBase(const QString &key) const
 bool SettingsController::overlaps(const Edit &edit) const
 {
     const auto latest = editBase(edit.key);
-    return latest != edit.base || (edit.solidColor && editBase("backgroundColor") != edit.solidColor->colorBase);
+    return latest != edit.base;
 }
 QVariantMap SettingsController::projectEdit(const QString &key) const
 {
     const auto saved = editBase(key).effective.toVariant();
     QVariant value = unresolved.value(key, saved);
     const bool inFlight = activeEdit && activeEdit->edit.key == key;
-    // The solid-colour pair is only presented when both keys are in a service snapshot.
+    // Keep showing the applied color until the save is read back.
     if (inFlight) value = activeEdit->edit.solidColor ? saved : activeEdit->edit.value;
     const auto next = queued.constFind(key);
     if (next != queued.cend()) value = next->solidColor ? saved : next->value;
+    if (key == "fallbackBackground") {
+        auto merged = saved.toMap();
+        const auto patch = value.toMap();
+        for (auto it = patch.cbegin(); it != patch.cend(); ++it) merged.insert(it.key(), it.value());
+        value = merged;
+    }
     return {{"value", value}, {"pending", inFlight || queued.contains(key)}, {"error", errors.value(key)}};
 }
 void SettingsController::editReplied(quint64 id, const QVariant &result, const QString &error)
@@ -439,8 +445,7 @@ void SettingsController::settleEdit()
     const auto confirmed = !activeEdit->revision.isEmpty() && service.snapshot().revision == activeEdit->revision;
     const bool acceptedReply = !activeEdit->revision.isEmpty();
     const bool saved = edit.solidColor
-        ? fresh.user.toObject().value("mode") == QJsonValue("solid")
-            && editBase("backgroundColor").user == QJsonValue(edit.solidColor->hex)
+        ? fresh.user == QJsonValue(edit.solidColor->hex)
         : confirmed || fresh.user == QJsonValue::fromVariant(edit.value);
     activeEdit.reset();
     if (saved) {
@@ -462,12 +467,6 @@ void SettingsController::advanceEditBaselines(const Edit &edit, const EditBase &
     // A newer intent for this key may have started while our write was pending.
     // Only confirmed local writes advance its baseline, never an external edit.
     if (queued.contains(edit.key)) queued[edit.key].base = fresh;
-    if (edit.key == "backgroundColor" || edit.solidColor) {
-        const auto color = editBase("backgroundColor");
-        if (auto next = queued.find("fallbackBackground"); next != queued.end() && next->solidColor)
-            next->solidColor->colorBase = color;
-        if (queued.contains("backgroundColor")) queued["backgroundColor"].base = color;
-    }
     if (edit.key == "fallbackBackground" && imageRequest && !(imageRequestBase != edit.base))
         imageRequestBase = fresh;
 }
@@ -542,7 +541,17 @@ QVariantMap SettingsController::fallbackBackgroundControl(const QVariantMap &des
         QVariantMap{{"label", "Desktop wallpaper"}, {"token", "desktop"}},
         QVariantMap{{"label", "Image..."}, {"token", "image"}}
     };
-    result["selected"] = image ? 2 : desktop ? 1 : 0;
+    result["selected"] = mode == "still" ? 3 : image ? 2 : desktop ? 1 : 0;
+    result["pending"] = result.value("pending").toBool() || imageRequest != 0;
+    const auto candidates = wallpaper.candidates();
+    const auto primaryUrl = [primary = QGuiApplication::primaryScreen()](const QVariant &value) {
+        const auto outputs = value.toMap();
+        if (outputs.isEmpty()) return QUrl{};
+        return (primary ? outputs.value(primary->name()) : outputs.first()).toUrl();
+    };
+    result["imageUrl"] = primaryUrl(candidates.value("image"));
+    result["wallpaperUrl"] = primaryUrl(candidates.value("desktop"));
+    result["imageName"] = QFileInfo(path).fileName();
     const bool wallpaperSettled = desktop && !wallpaper.pending();
     const bool wallpaperAvailable = wallpaperSettled && wallpaper.available();
     result["wallpaperAvailable"] = wallpaperAvailable;
@@ -561,7 +570,7 @@ void SettingsController::observeWallpaperMode()
 {
     const auto fallback = projectEdit("fallbackBackground").value("value").toMap();
     const auto mode = fallback.value("mode").toString();
-    const auto path = mode == "image" ? fallback.value("imagePath").toString() : QString();
+    const auto path = fallback.value("imagePath").toString();
     if (stillMode == mode && stillPath == path) return;
     stillMode = mode;
     stillPath = path;
@@ -572,27 +581,35 @@ void SettingsController::refreshWallpaper()
 {
     QStringList names;
     for (const auto *screen : QGuiApplication::screens()) names.append(screen->name());
-    wallpaper.refresh(stillMode, stillPath, names);
+    wallpaper.refreshCandidates({"desktop", "image", "solid"}, {}, stillPath, names);
 }
 
 void SettingsController::chooseFallbackBackground(const QString &mode)
 {
-    if (panel() != "settings" || (mode != "solid" && mode != "desktop" && mode != "image")) return;
+    if (panel() != "settings" || (mode != "solid" && mode != "desktop" && mode != "image" && mode != "still")) return;
     if (imageRequest) {
         if (mode == "image") return;
         portalClient.cancel(imageRequest);
     }
     const auto base = editBase("fallbackBackground");
-    if (mode == "image") {
-        errors.remove("fallbackBackground");
-        imageRequestBase = base;
-        imageRequest = portalClient.chooseImage();
-        emit changed();
+    if (mode == "image" && projectEdit("fallbackBackground").value("value").toMap().value("imagePath").toString().isEmpty()) {
+        startImageRequest(true);
         return;
     }
-    auto value = projectEdit("fallbackBackground").value("value").toMap();
-    value["mode"] = mode;
-    enqueueEdit("fallbackBackground", value, base);
+    if (base.effective.toObject().value("mode").toString() == mode && !projectEdit("fallbackBackground").value("pending").toBool()) return;
+    enqueueEdit("fallbackBackground", QVariantMap{{"mode", mode}}, base);
+}
+
+void SettingsController::chooseImage() { startImageRequest(false); }
+
+void SettingsController::startImageRequest(bool setStart)
+{
+    if (panel() != "settings" || imageRequest) return;
+    errors.remove("fallbackBackground");
+    imageRequestBase = editBase("fallbackBackground");
+    imageSetsStart = setStart;
+    imageRequest = portalClient.chooseImage();
+    emit changed();
 }
 
 void SettingsController::chooseSolidColor(const QString &hex)
@@ -601,31 +618,28 @@ void SettingsController::chooseSolidColor(const QString &hex)
     static const QRegularExpression rgb("^#[0-9a-fA-F]{6}$");
     if (!rgb.match(hex).hasMatch()) return;
     const auto color = hex.toUpper();
-    const auto base = editBase("fallbackBackground");
     const auto colorBase = editBase("backgroundColor");
-    if (imageRequest) portalClient.cancel(imageRequest);
-    // A matching saved pair needs no new revision, unless a different intent is already pending.
-    if (base.effective.toObject().value("mode") == QJsonValue("solid")
-        && QColor(colorBase.effective.toString()).name(QColor::HexRgb).toUpper() == color
-        && !projectEdit("fallbackBackground").value("pending").toBool()
+    if (QColor(colorBase.effective.toString()).name(QColor::HexRgb).toUpper() == color
         && !projectEdit("backgroundColor").value("pending").toBool()) {
-        if (errors.remove("fallbackBackground")) emit changed();
+        if (errors.remove("backgroundColor")) emit changed();
         return;
     }
-    enqueueEdit("fallbackBackground", QVariantMap{{"mode", "solid"}}, base, SolidColorEdit{color, colorBase});
+    enqueueEdit("backgroundColor", color, colorBase, SolidColorEdit{color});
 }
 
 void SettingsController::imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error)
 {
     if (id != imageRequest) return;
     imageRequest = 0;
-    if (cancelled) return;
+    if (cancelled) { emit changed(); return; }
     if (!error.isEmpty()) {
         errors["fallbackBackground"] = error;
         emit changed();
         return;
     }
-    enqueueEdit("fallbackBackground", QVariantMap{{"mode", "image"}, {"imagePath", path}}, imageRequestBase);
+    QVariantMap patch{{"imagePath", path}};
+    if (imageSetsStart) patch.insert("mode", "image");
+    enqueueEdit("fallbackBackground", patch, imageRequestBase);
 }
 QString SettingsController::panel() const
 {
@@ -664,9 +678,14 @@ QString SettingsController::connectionObservation() const
 }
 QString SettingsController::powerObservation() const
 {
-    const auto power = service.snapshot().properties.value("Observations").toMap().value("power", "unknown").toString();
+    const auto power = backgroundPower();
     return "Now: " + (power == "ac" ? QString("AC power.") : power == "battery" ? QString("Battery.") : QString("Unknown power source."));
 }
+QString SettingsController::backgroundPower() const
+{
+    return service.snapshot().properties.value("Observations").toMap().value("power", "unknown").toString();
+}
+QVariantMap SettingsController::videoPreviewClip(const QString &key) const { return clips.byKey(key); }
 QString SettingsController::downloadObservation() const
 {
     const auto facts = service.snapshot().properties.value("Observations").toMap();
@@ -693,7 +712,6 @@ QString SettingsController::enqueueEdit(const QString &key, const QVariant &valu
     unresolved.remove(key);
     if (auto next = queued.find(key); next != queued.end()) {
         next->value = value;
-        if (next->solidColor && solidColor) solidColor->colorBase = next->solidColor->colorBase;
         next->solidColor = std::move(solidColor);
     } else { queued[key] = {key, value, std::move(base), std::move(solidColor)}; editOrder.append(key); }
     dispatchEdit(); observeIdleWrites(); observeWallpaperMode(); emit changed();
@@ -733,7 +751,6 @@ void SettingsController::dispatchEdit()
         auto patch = edit.key.startsWith("lockScreen.clockFonts.")
             ? QJsonObject{{"lockScreen", QJsonObject{{"clockFonts", QJsonObject{{edit.key.mid(22), value}}}}}}
             : Client::settingPatch(settingPath(edit.key), value);
-        if (edit.solidColor) patch.insert("backgroundColor", edit.solidColor->hex);
         const auto id = service.updateSettings(service.snapshot().revision, patch);
         activeEdit = InFlight{edit, id, false, {}};
         break;

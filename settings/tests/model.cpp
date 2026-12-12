@@ -738,39 +738,39 @@ private slots:
         service.start();
         QTRY_VERIFY(service.ready());
         const auto fallback = [&] { return settings.controls().value("fallbackBackground").toMap(); };
-        const auto color = [&] { return settings.controls().value("backgroundColor").toMap().value("value").toString(); };
-        const QJsonObject patch{{"backgroundColor", "#223B4D"}, {"fallbackBackground", QJsonObject{{"mode", "solid"}}}};
+        const auto colorControl = [&] { return settings.controls().value("backgroundColor").toMap(); };
+        const auto color = [&] { return colorControl().value("value").toString(); };
+        const QJsonObject patch{{"backgroundColor", "#223B4D"}};
         settings.chooseSolidColor("#223b4d");
         QCOMPARE(fallback().value("value").toMap().value("mode").toString(), QString("desktop"));
         QCOMPARE(color(), QString("#101A33"));
-        QVERIFY(fallback().value("pending").toBool());
+        QVERIFY(colorControl().value("pending").toBool());
         QTRY_COMPARE(peer.count("UpdateSettings"), 1);
         QCOMPARE(QJsonDocument::fromJson(peer.call("Stats").value("lastSettingsPatch").toByteArray()).object(), patch);
         peer.call("Configure", {{"holdWrite", false}});
         peer.call("Release");
-        QTRY_VERIFY(!fallback().value("pending").toBool());
+        QTRY_VERIFY(!colorControl().value("pending").toBool());
         QCOMPARE(service.snapshot().revision, QString("r2"));
         QCOMPARE(color(), QString("#223B4D"));
-        const QVariantMap saved{{"mode", "solid"}, {"imagePath", "/keep.png"}};
+        const QVariantMap saved{{"mode", "desktop"}, {"imagePath", "/keep.png"}};
         QCOMPARE(fallback().value("value").toMap(), saved);
 
         settings.chooseSolidColor("#223B4D");
         QVERIFY(!settings.hasUnsavedEdits());
         QCOMPARE(peer.count("UpdateSettings"), 1);
 
-        // A definite rejection is visible on the row and cannot publish either attempted key.
-        // First switch to another saved mode so both attempted keys differ.
-        settings.chooseFallbackBackground("desktop");
+        // Change the start independently; a rejected color cannot change it.
+        settings.chooseFallbackBackground("still");
         QTRY_VERIFY(!fallback().value("pending").toBool());
         QCOMPARE(service.snapshot().revision, QString("r3"));
         const auto beforeReject = service.snapshot().user;
         peer.call("Configure", {{"reject", true}});
         settings.chooseSolidColor("#F1E2D3");
-        QTRY_VERIFY(!fallback().value("pending").toBool());
-        QVERIFY(fallback().value("error").toString().contains("rejected"));
+        QTRY_VERIFY(!colorControl().value("pending").toBool());
+        QVERIFY(colorControl().value("error").toString().contains("rejected"));
         QCOMPARE(service.snapshot().revision, QString("r3"));
         QCOMPARE(service.snapshot().user, beforeReject);
-        QCOMPARE(fallback().value("value").toMap().value("mode").toString(), QString("desktop"));
+        QCOMPARE(fallback().value("value").toMap().value("mode").toString(), QString("still"));
         QCOMPARE(color(), QString("#223B4D"));
         QCOMPARE(peer.count("UpdateSettings"), 3);
     }
@@ -808,7 +808,7 @@ private slots:
         QCOMPARE(recent.size(), 1);
         peer.call("Configure", {{"reject", true}});
         settings.chooseSolidColor("#556677");
-        QTRY_VERIFY(!settings.controls().value("fallbackBackground").toMap().value("pending").toBool());
+        QTRY_VERIFY(!settings.controls().value("backgroundColor").toMap().value("pending").toBool());
         QCOMPARE(peer.count("UpdateSettings"), 2);
         QCOMPARE(recent.size(), 1);
         const RecentColors reopened(paths.state);

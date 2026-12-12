@@ -22,6 +22,7 @@ SwatchGroup 1.0 SwatchGroup.qml
 ColorCompare 1.0 ColorCompare.qml
 RoundedClip 1.0 RoundedClip.qml
 ChoiceTile 1.0 ChoiceTile.qml
+ChainStep 1.0 ChainStep.qml
 SettingRow 1.0 SettingRow.qml
 Drawer 1.0 Drawer.qml
 Rail 1.0 Rail.qml

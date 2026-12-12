@@ -49,4 +49,24 @@ TestCase {
         f.videoEnabled = false
         compare(Chain.videoState(f), "off")
     }
+
+    function test_previewAvailabilityAndNavigation() {
+        const local = {local: true, path: "/local.mp4"}
+        const older = {path: "/download.media", completedAt: 1, stillPath: "/saved.jpg"}
+        const newer = {path: "/newer.media", completedAt: 2}
+        const only = Chain.previewVideoFacts({local: [local]})
+        verify(only.clipsReady && only.localOnly)
+        compare(only.video.path, local.path)
+        compare(Chain.resolve({start: "still", clipsReady: only.clipsReady, localOnly: only.localOnly}).steps[0].reason,
+                "local-no-still")
+        const mixed = Chain.previewVideoFacts({local: [local], downloaded: [older, newer]})
+        verify(mixed.clipsReady && !mixed.localOnly)
+        compare(mixed.video.path, newer.path)
+        compare(mixed.still.stillPath, older.stillPath)
+        compare(Chain.nextPictureIndex(0, 4, "previous"), 0)
+        compare(Chain.nextPictureIndex(0, 4, "next"), 1)
+        compare(Chain.nextPictureIndex(3, 4, "next"), 3)
+        compare(Chain.nextPictureIndex(2, 4, "first"), 0)
+        compare(Chain.nextPictureIndex(0, 4, "last"), 3)
+    }
 }

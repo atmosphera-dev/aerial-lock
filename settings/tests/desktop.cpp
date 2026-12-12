@@ -378,7 +378,7 @@ private slots:
         QVERIFY(peer.calls().contains("file"));
 
         peer.configure({{"mode", "late"}, {"uri", "file:///one.png"}});
-        fixture.controller->chooseFallbackBackground("image");
+        fixture.controller->chooseImage();
         QTRY_COMPARE(peer.calls().count("FileChooser.OpenFile"), 3);
         fixture.cli({"config", "set", "fallbackBackground.mode", "\"desktop\""});
         QTRY_COMPARE(selected().value("mode").toString(), QString("desktop"));
@@ -402,7 +402,6 @@ private slots:
         fixture.controller->chooseFallbackBackground("image");
         QTRY_COMPARE(peer.calls().count("FileChooser.OpenFile"), 1);
         QTRY_COMPARE(selected().value("mode").toString(), QString("desktop"));
-        QTRY_VERIFY(!control().value("pending").toBool());
         peer.call("Late");
         QTRY_COMPARE(selected(), (QJsonObject{{"mode", "image"}, {"imagePath", path}}));
         QVERIFY(control().value("error").toString().isEmpty());

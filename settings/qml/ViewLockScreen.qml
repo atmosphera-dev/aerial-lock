@@ -4,6 +4,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import AerialLock.Settings
 import "../../Modules/Lock/ClockFonts.js" as Fonts
+import "../../Modules/Lock/BackgroundChain.js" as Chain
 import "../../Modules/Lock" as LockModule
 import "Controls" as VF
 import "Controls/PickerColors.js" as Colors
@@ -39,6 +40,79 @@ ViewPage {
     readonly property color backgroundColor: controls.backgroundColor?.color ?? "black"
     readonly property string fallbackMode: controls.fallbackBackground?.value?.mode ?? ""
     readonly property bool detailsEnabled: controls["lockScreen.details.enabled"]?.on ?? true
+    readonly property var backgroundFacts: controls.fallbackBackground ?? ({})
+    readonly property var videoFacts: Chain.previewVideoFacts(controller.videoInventory)
+    readonly property bool playVideo: controls["lockScreen.video.enabled"]?.on ?? true
+    readonly property bool playOnBattery: controls["lockScreen.video.onBattery"]?.on ?? true
+    readonly property var chain: Chain.resolve({start: fallbackMode, videoEnabled: playVideo, videoOnBattery: playOnBattery,
+        power: controller.backgroundPower, clipsReady: videoFacts.clipsReady, localOnly: videoFacts.localOnly,
+        stillReady: !!videoFacts.still.stillPath, wallpaperReady: !!String(backgroundFacts.wallpaperUrl ?? ""),
+        imageReady: !!String(backgroundFacts.imageUrl ?? ""), imagePath: backgroundFacts.value?.imagePath ?? ""})
+    readonly property bool backgroundWritable: controller.panel === "settings" && !controller.reconnecting
+        && !backgroundFacts.pending && !controls.backgroundColor?.pending && !controls["lockScreen.video.enabled"]?.pending
+        && !controls["lockScreen.video.onBattery"]?.pending && !controls["lockScreen.matchDesktopAppearance"]?.pending
+    readonly property var videoSample: controller.videoPreviewClip(videoFacts.video.assetKey ?? "")
+    readonly property var stillSample: controller.videoPreviewClip(videoFacts.still.assetKey ?? "")
+    readonly property var pictureKinds: ["still", "desktop", "image", "solid"]
+    readonly property var pictureTitles: [qsTr("Video still"), qsTr("Desktop wallpaper"), qsTr("Image"), qsTr("Color")]
+
+    function fileImage(path: string): url {
+        return path ? "file://" + path.split("/").map(encodeURIComponent).join("/") : ""
+    }
+    function pictureUrl(kind: string): url {
+        if (kind === "still") return fileImage(videoFacts.still.stillPath ?? "")
+        if (kind === "desktop") return backgroundFacts.wallpaperUrl ?? ""
+        if (kind === "image") return backgroundFacts.imageUrl ?? ""
+        return ""
+    }
+    function perspective(fixture: var): var {
+        const video = chain.video === "plays"
+        const showsStill = chain.picture === "still"
+        const chosen = video ? videoFacts.video : showsStill ? videoFacts.still : ({})
+        const detail = video ? videoSample : showsStill ? stillSample : ({})
+        const backdrop = video && (detail.poster || chosen.stillPath) ? (detail.poster || fileImage(chosen.stillPath))
+            : pictureUrl(chain.picture)
+        return Object.assign({}, fixture, {backdrop, hasVideo: video || showsStill,
+            clipName: chosen.name ?? "", sourceName: chosen.sourceName ?? "", poi: {text: detail.posterCaption ?? ""}})
+    }
+    function stepDetail(kind: string): string {
+        if (kind === "still") return qsTr("First displayable frame of a downloaded clip")
+        if (kind === "desktop") return qsTr("From Atmosphera")
+        if (kind === "image") return backgroundFacts.imageName ?? ""
+        return Colors.detail(backgroundColor)
+    }
+    function skipCopy(reason: string): string {
+        switch (reason) {
+        case "local-no-still": return qsTr("Local videos do not have saved stills")
+        case "no-still": return qsTr("No still for this clip yet")
+        case "no-wallpaper": return qsTr("No supported wallpaper")
+        case "no-image": return qsTr("No image chosen")
+        case "unreadable": return qsTr("Can't read %1").arg(backgroundFacts.imageName ?? "")
+        default: return qsTr("No clips downloaded yet")
+        }
+    }
+    function stepStatus(step: var): string {
+        const detail = stepDetail(step.kind)
+        const value = (step.kind === "image" || step.kind === "solid") && detail ? ": " + detail : ""
+        switch (step.state) {
+        case "shows": return qsTr("Shows now") + value
+        case "until-video": return qsTr("Until the video starts")
+        case "not-used": return qsTr("Not used") + value
+        case "skipped": return skipCopy(step.reason)
+        default: return detail
+        }
+    }
+    function moveBackgroundChoice(index: int, key: int): void {
+        const move = key === Qt.Key_Home ? "first" : key === Qt.Key_End ? "last" : key === Qt.Key_Up ? "previous" : "next"
+        const next = Chain.nextPictureIndex(index, pictureKinds.length, move)
+        const candidate = pictureOptions.itemAt(next) as VF.ChainStep
+        if (!candidate || index === next) return
+        candidate.focusChoice()
+        // Moving through the group does not launch the portal. A click or
+        // Space on the empty Image row requests the chooser explicitly.
+        if (pictureKinds[next] !== "image" || !!backgroundFacts.value?.imagePath)
+            controller.chooseFallbackBackground(pictureKinds[next])
+    }
 
     function randomPreviewTarget(): string {
         if (themes.some(theme => theme.name === randomPreviewTheme)) return randomPreviewTheme
@@ -62,7 +136,7 @@ ViewPage {
     function preview(theme: string): var {
         // Read the notify-backed dependencies before querying the projection.
         if (!controls.theme || !themes.some(row => row.name === theme)) return ({})
-        return controller.themePreview(theme, sampleTime)
+        return perspective(controller.themePreview(theme, sampleTime))
     }
     function localizedSpecimen(at: date): string {
         // Observe the applied locale and time mode, even without a live theme scene.
@@ -78,7 +152,9 @@ ViewPage {
     onVisibleChanged: if (visible) {
         wallClock.refresh()
         controller.refreshWallpaper()
+        controller.refreshVideoInventory()
     }
+    Timer { interval: 5000; running: root.visible; repeat: true; onTriggered: root.controller.refreshVideoInventory() }
     onMinutesChanged: if (minutes > 0) savedMinutes = Math.min(60, minutes)
     Timer {
         id: wallClock
@@ -311,6 +387,96 @@ ViewPage {
         }
     }
     LockPanel {
+        objectName: "backgroundPanel"
+        Layout.fillWidth: true
+        VF.Readout { text: qsTr("Background"); Layout.fillWidth: true }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 0
+            enabled: root.backgroundWritable
+            VF.SwitchCell {
+                objectName: "viewPlayVideo"; Layout.fillWidth: true; divider: false
+                glyph: "film"; title: qsTr("Play video"); detail: qsTr("Videos play behind the clock")
+                checked: root.playVideo
+                onToggled: checked => root.controller.edit("lockScreen.video.enabled", checked)
+            }
+            VF.SwitchCell {
+                objectName: "viewPlayVideoOnBattery"; Layout.fillWidth: true; divider: false
+                enabled: root.playVideo; glyph: "battery-medium"; title: qsTr("Play video on battery")
+                detail: root.controller.backgroundPower === "battery" ? qsTr("Now: on battery")
+                    : root.controller.backgroundPower === "ac" ? qsTr("Now: AC power") : qsTr("Power source unknown")
+                checked: root.playOnBattery
+                onToggled: checked => root.controller.edit("lockScreen.video.onBattery", checked)
+            }
+            VF.SwitchCell {
+                objectName: "viewMatchDesktopAppearance"; Layout.fillWidth: true; divider: true
+                glyph: "moon"; title: qsTr("Match videos to desktop appearance")
+                detail: qsTr("Night videos in dark mode, daytime videos in light mode")
+                checked: root.controls["lockScreen.matchDesktopAppearance"]?.on ?? false
+                onToggled: checked => root.controller.edit("lockScreen.matchDesktopAppearance", checked)
+            }
+            VF.SettingRow {
+                id: chainHeading
+                objectName: "fallbackBackgroundRow"
+                Layout.fillWidth: true
+                divider: false; glyph: "image"; title: qsTr("What the lock shows")
+                detail: qsTr("The first step that can show is used. Pick the first picture.")
+                error: root.backgroundFacts.error || root.controls.backgroundColor?.error || root.controls["lockScreen.video.enabled"]?.error
+                    || root.controls["lockScreen.video.onBattery"]?.error || root.controls["lockScreen.matchDesktopAppearance"]?.error || ""
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                Accessible.role: Accessible.Grouping
+                Accessible.name: qsTr("What the lock shows")
+                VF.ChainStep {
+                    Layout.fillWidth: true
+                    step: "video"; title: qsTr("Video"); glyph: "film"; selectable: false; first: true
+                    laneInset: chainHeading.laneInset; laneGap: chainHeading.laneGap; iconWidth: chainHeading.iconWidth
+                    showing: root.chain.video === "plays"
+                    dimmed: root.chain.video === "off" || root.chain.video === "battery"
+                    skipped: root.chain.video === "no-clips"
+                    lineAfter: !showing
+                    thumbnail: root.videoSample.poster ?? ""
+                    status: showing ? qsTr("Shows now") : root.chain.video === "off" ? qsTr("Off")
+                        : root.chain.video === "battery" ? qsTr("Off on battery") : qsTr("No clips downloaded yet")
+                }
+                Repeater {
+                    id: pictureOptions
+                    model: root.pictureKinds
+                    VF.ChainStep {
+                        id: row
+                        required property int index
+                        required property string modelData
+                        readonly property var stateFact: root.chain.steps[index]
+                        readonly property int visibleIndex: root.pictureKinds.indexOf(root.chain.picture)
+                        Layout.fillWidth: true
+                        step: modelData; title: root.pictureTitles[index]
+                        glyph: ["film", "monitor", "image", "palette"][index]
+                        laneInset: chainHeading.laneInset; laneGap: chainHeading.laneGap; iconWidth: chainHeading.iconWidth
+                        selected: root.fallbackMode === modelData
+                        tabStop: selected; dimmed: stateFact.state === "not-used"; skipped: stateFact.state === "skipped"
+                        showing: stateFact.state === "shows"; untilVideo: stateFact.state === "until-video"
+                        last: index === root.pictureKinds.length - 1
+                        lineBefore: root.chain.video !== "plays" && index <= visibleIndex
+                        lineAfter: root.chain.video !== "plays" && index < visibleIndex
+                        thumbnail: modelData === "still" ? (root.stillSample.poster ?? "") : root.pictureUrl(modelData)
+                        swatch: modelData === "solid" ? root.backgroundColor : "transparent"
+                        status: root.stepStatus(stateFact)
+                        actionGlyph: modelData === "image" ? "folder" : modelData === "solid" ? "palette" : ""
+                        actionLabel: modelData === "image" ? qsTr("Choose image") : qsTr("Change color")
+                        onChosen: root.controller.chooseFallbackBackground(modelData)
+                        onNavigate: key => root.moveBackgroundChoice(index, key)
+                        onActionRequested: reason => {
+                            if (row.step === "image") root.controller.chooseImage()
+                            else colorDrawer.openFor(root.backgroundColor, root.selectedFixture, reason)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LockPanel {
         Layout.fillWidth: true
         RowLayout {
             Layout.fillWidth: true
@@ -461,36 +627,6 @@ ViewPage {
     }
     LockPanel {
         Layout.fillWidth: true
-        VF.SwitchCell {
-            objectName: "viewMatchDesktopAppearance"
-            Layout.fillWidth: true
-            title: qsTr("Match videos to desktop appearance")
-            detail: qsTr("Night videos in dark mode, daytime videos in light mode")
-            checked: root.controls["lockScreen.matchDesktopAppearance"]?.on ?? false
-            onToggled: checked => root.controller.edit("lockScreen.matchDesktopAppearance", checked)
-        }
-        VF.SaveError { text: root.controls["lockScreen.matchDesktopAppearance"]?.error ?? "" }
-        VF.SettingRow {
-            objectName: "fallbackBackgroundRow"
-            Layout.fillWidth: true
-            title: qsTr("When no video is ready")
-            detail: root.fallbackMode === "solid" ? Colors.detail(root.backgroundColor)
-                : root.controls.fallbackBackground?.description ?? ""
-            detailMark: root.fallbackMode === "solid" ? Colors.hex(root.backgroundColor) : "transparent"
-            error: root.controls.fallbackBackground?.error ?? ""
-            glyph: "image"
-            VF.Dial {
-                objectName: "fallbackBackground"
-                choices: ["Wallpaper", "Image", "Color"]
-                currentIndex: ["desktop", "image", "solid"].indexOf(root.fallbackMode)
-                enabled: root.controller.panel === "settings" && !root.controller.reconnecting && !root.controls.fallbackBackground?.pending
-                onSelected: index => {
-                    if (index === 2) colorDrawer.openFor(root.backgroundColor, root.selectedFixture,
-                        keyboardFocus ? Qt.TabFocusReason : Qt.MouseFocusReason)
-                    else root.controller.chooseFallbackBackground(["desktop", "image"][index])
-                }
-            }
-        }
         VF.SwitchCell { objectName: "powerActions.enabled"; Layout.fillWidth: true; title: "Power buttons"; glyph: "power"; checked: root.controls["powerActions.enabled"]?.on ?? false; onToggled: checked => root.controller.edit("powerActions.enabled", checked) }
         VF.SettingRow {
             objectName: "idleNotice"

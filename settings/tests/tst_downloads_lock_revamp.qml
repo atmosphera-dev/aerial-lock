@@ -243,25 +243,26 @@ TestCase {
     function test_fallbackBackground() {
         page = SettingsController.LockPage;
         const key = "fallbackBackground", row = named(lock, "fallbackBackgroundRow");
-        const dial = named(row, key), drawer = named(lock, "colorDrawer");
+        const desktop = named(lock, "chainTile_desktop"), image = named(lock, "chainTile_image");
+        const color = named(lock, "chainTile_solid"), drawer = named(lock, "colorDrawer");
         Harness.externalEdit(key + ".mode", '"desktop"');
-        tryCompare(dial, "currentIndex", 0);
-        compare(dialChoice(dial, dial.currentIndex).text, "Wallpaper");
-        tryCompare(row, "detail", "No supported wallpaper found. Uses the background color.");
+        tryCompare(desktop, "selected", true);
+        tryVerify(() => desktop.Accessible.description === "Skipped: No supported wallpaper");
         Harness.externalEdit(key + ".mode", '"image"');
         Harness.externalEdit(key + ".imagePath", '"/var/empty/still.png"');
-        tryCompare(dial, "currentIndex", 1);
-        compare(dialChoice(dial, dial.currentIndex).text, "Image");
-        tryCompare(row, "detail", "still.png");
-        choose(lock, dial, 2);
+        tryCompare(image, "selected", true);
+        tryVerify(() => image.Accessible.description === "Skipped: Can't read still.png");
+        click(lock, named(lock, "chainAction_solid"));
         tryCompare(drawer, "opened", true);
         clickDrawer(drawer, named(drawer, "applyColor"));
         tryCompare(drawer, "visible", false);
         tryVerify(() => !Harness.controls[key].pending);
-        compare(Harness.saved(key).mode, "solid");
-        choose(lock, dial, 0);
-        tryCompare(dial, "currentIndex", 0);
-        compare(dialChoice(dial, dial.currentIndex).text, "Wallpaper");
+        compare(Harness.saved(key).mode, "image");
+        click(lock, color);
+        tryCompare(color, "selected", true);
+        tryVerify(() => Harness.saved(key).mode === "solid" && desktop.enabled);
+        click(lock, desktop);
+        tryCompare(desktop, "selected", true);
         tryVerify(() => !Harness.controls[key].pending);
         compare(Harness.saved(key).mode, "desktop");
     }
@@ -281,14 +282,14 @@ TestCase {
         tryVerify(() => Harness.saved("theme") === "Macintosh.qml", 5000, "Macintosh selection reached the service");
         saved("theme", "Macintosh.qml");
         tryCompare(mac, "selected", true); verify(!enfield.selected);
-        const dial = named(lock, "fallbackBackground"), drawer = named(lock, "colorDrawer");
+        const option = named(lock, "chainAction_solid"), drawer = named(lock, "colorDrawer");
         const field = named(drawer, "hexField"), apply = named(drawer, "applyColor"), cancel = named(drawer, "cancelColor");
         const tones = named(drawer, "darkTones");
         const graphite = named(tones, "swatch_1"), midnight = named(tones, "swatch_3");
         const preview = named(lock, "lockLivePreview");
         Harness.externalEdit("fallbackBackground.mode", '"desktop"');
-        tryCompare(dial, "currentIndex", 0);
-        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        tryCompare(named(lock, "chainTile_desktop"), "selected", true);
+        click(lock, option); tryCompare(drawer, "opened", true);
         compare(tones.swatches.length, 8);
         compare(tones.selectedIndex, 0);
         clickDrawer(drawer, midnight);
@@ -301,10 +302,10 @@ TestCase {
         compare(Harness.saved("fallbackBackground").mode, "desktop");
         clickDrawer(drawer, apply); tryCompare(drawer, "visible", false);
         saved("backgroundColor", "#1F2124");
-        tryVerify(() => !Harness.controls.fallbackBackground.pending);
-        compare(Harness.saved("fallbackBackground").mode, "solid");
+        tryVerify(() => !Harness.controls.backgroundColor.pending);
+        compare(Harness.saved("fallbackBackground").mode, "desktop");
         verify(Qt.colorEqual(preview.backgroundColor, "#1f2124"));
-        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        click(lock, option); tryCompare(drawer, "opened", true);
         verify(graphite.selected);
         const editor = named(field, "fieldEditor");
         editor.forceActiveFocus(Qt.TabFocusReason);
@@ -312,7 +313,7 @@ TestCase {
         compare(field.error, "Needs 6 hex digits"); verify(!apply.enabled);
         clickDrawer(drawer, cancel); tryCompare(drawer, "visible", false);
         saved("backgroundColor", "#1F2124"); verify(Qt.colorEqual(preview.backgroundColor, "#1F2124"));
-        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        click(lock, option); tryCompare(drawer, "opened", true);
         verify(graphite.selected);
         editor.forceActiveFocus(Qt.TabFocusReason);
         editor.selectAll(); for (const digit of "112233") keyClick(digit);
@@ -320,7 +321,7 @@ TestCase {
         clickDrawer(drawer, apply); tryCompare(drawer, "visible", false);
         saved("backgroundColor", "#112233");
         verify(Qt.colorEqual(preview.backgroundColor, "#112233"));
-        choose(lock, dial, 2); tryCompare(drawer, "opened", true);
+        click(lock, option); tryCompare(drawer, "opened", true);
         compare(tones.selectedIndex, -1);
         compare(field.text, "#112233"); keyClick(Qt.Key_Escape); tryCompare(drawer, "visible", false);
     }
@@ -432,7 +433,7 @@ TestCase {
             scroll(lock, 0); frame("lock-screen" + suffix, lock);
             scroll(lock, 0.5); frame("lock-screen-middle" + suffix, lock);
             scroll(lock, 1); frame("lock-screen-end" + suffix, lock);
-            choose(lock, named(lock, "fallbackBackground"), 2);
+            click(lock, named(lock, "chainAction_solid"));
             const color = named(lock, "colorDrawer");
             tryCompare(color, "opened", true); frame("lock-screen-color" + suffix, lock, color);
             color.close(); tryCompare(color, "visible", false);

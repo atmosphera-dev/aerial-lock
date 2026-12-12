@@ -43,9 +43,8 @@ Item {
 
         function test_color_picker(size) {
             const drawer = findChild(lock, "colorDrawer")
-            const row = findChild(lock, "fallbackBackgroundRow")
-            const dial = findChild(row, "fallbackBackground")
-            const option = findChild(dial, "dialChoice_2")
+            const solid = findChild(lock, "chainTile_solid")
+            const option = findChild(lock, "chainAction_solid")
             const named = name => findChild(drawer.contentItem, name)
             const field = name => findChild(named(name), "fieldEditor")
             const previousWidth = root.width
@@ -70,7 +69,7 @@ Item {
                 verify(Harness.resizeSurface(root, size.width, size.height))
                 if (size.compact) {
                     // Wait for the prior row's CLI restoration before enqueueing a local edit.
-                    tryCompare(dial, "currentIndex", ["desktop", "image", "solid"].indexOf(previousMode))
+                    tryCompare(findChild(lock, "chainTile_" + previousMode), "selected", true)
                     tryVerify(() => Harness.controls.backgroundColor.value === previousColor)
                     Harness.chooseSolidColor("#2E1214")
                     tryVerify(() => Harness.recentColors.colors[0] === "#2E1214", 5000,
@@ -78,10 +77,9 @@ Item {
                 }
                 Harness.externalEdit("backgroundColor", '"#80101A33"')
                 Harness.externalEdit("fallbackBackground.mode", '"solid"')
-                tryCompare(dial, "currentIndex", 2)
-                tryCompare(row, "detail", "Midnight, #101A33")
-                verify(!findChild(row, "settingTitle").truncated)
-                verify(findChild(row, "settingDetailMark").visible)
+                tryCompare(solid, "selected", true)
+                tryVerify(() => solid.Accessible.description.includes("Midnight, #101A33"))
+                verify(findChild(lock, "chainThumb_solid").visible)
                 openPicker()
                 const plane = named("colorPlane"), hue = named("hueStrip"), now = named("colorNow")
                 const done = named("applyColor"), cancel = named("cancelColor")
@@ -182,26 +180,87 @@ Item {
                 tryCompare(drawer, "visible", false)
                 compare(Harness.settingsRevision(), revision)
                 compare(Harness.saved("backgroundColor"), "#80101A33")
-                verify(!Harness.hasUnsavedEdits)
+                tryVerify(() => !Harness.hasUnsavedEdits)
 
-                dial.forceActiveFocus(Qt.TabFocusReason)
+                option.forceActiveFocus(Qt.TabFocusReason)
                 keyClick(Qt.Key_Space)
                 tryCompare(drawer, "opened", true)
                 write(hex, "#9A9B9C")
                 keyClick(Qt.Key_Escape)
                 tryCompare(drawer, "visible", false)
                 compare(Harness.settingsRevision(), revision)
-                compare(dial.currentIndex, 2)
+                verify(solid.selected)
             } finally {
                 drawer.close()
                 tryCompare(drawer, "visible", false)
                 Harness.externalEdit("backgroundColor", JSON.stringify(previousColor))
                 Harness.externalEdit("fallbackBackground.mode", JSON.stringify(previousMode))
-                tryCompare(dial, "currentIndex", ["desktop", "image", "solid"].indexOf(previousMode))
+                tryCompare(findChild(lock, "chainTile_" + previousMode), "selected", true)
                 tryVerify(() => Harness.controls.backgroundColor.value === previousColor)
                 root.width = previousWidth
                 root.height = previousHeight
                 Harness.releaseSurface(root)
+            }
+        }
+
+        function test_background_chain_geometry_and_switch() {
+            const heading = findChild(lock, "fallbackBackgroundRow")
+            const panel = findChild(lock, "backgroundPanel")
+            const icon = findChild(heading, "settingLeadingIcon")
+            const video = findChild(panel, "viewPlayVideo")
+            const battery = findChild(panel, "viewPlayVideoOnBattery")
+            const kinds = ["video", "still", "desktop", "image", "solid"]
+            const edge = item => item.mapToItem(panel, 0, 0).x
+            const top = item => item.mapToItem(panel, 0, 0).y
+            const axis = item => item.mapToItem(panel, item.width / 2, item.height / 2).x
+            const base = findChild(panel, "chainTile_video")
+            const mode = Harness.saved("fallbackBackground")?.mode ?? "desktop"
+            try {
+                let previous = null
+                for (const kind of kinds) {
+                    const tile = findChild(panel, "chainTile_" + kind)
+                    const thumbnail = findChild(panel, "chainThumb_" + kind)
+                    const node = findChild(panel, "chainNode_" + kind)
+                    fuzzyCompare(axis(node), axis(icon), 1)
+                    fuzzyCompare(edge(tile), edge(base), 1)
+                    fuzzyCompare(tile.width, base.width, 1)
+                    const inside = thumbnail.mapToItem(tile, 0, 0)
+                    compare(thumbnail.width, 64)
+                    compare(thumbnail.height, 40)
+                    fuzzyCompare(inside.x, inside.y, 1)
+                    fuzzyCompare(inside.y, tile.height - inside.y - thumbnail.height, 1)
+                    if (previous) fuzzyCompare(top(tile) - top(previous) - previous.height, 8, 1)
+                    previous = tile
+                }
+                const desktop = findChild(panel, "chainTile_desktop")
+                const color = findChild(panel, "chainTile_solid")
+                Harness.externalEdit("fallbackBackground.mode", '"desktop"')
+                tryVerify(() => desktop.selected && !Harness.controls.fallbackBackground.inherited
+                    && Harness.saved("fallbackBackground").mode === "desktop")
+                compare(desktop.Accessible.name, "Start with Desktop wallpaper")
+                verify(desktop.focusPolicy & Qt.TabFocus)
+                verify(!(color.focusPolicy & Qt.TabFocus))
+                reveal(desktop)
+                desktop.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_End)
+                tryCompare(color, "selected", true)
+                tryVerify(() => video.enabled && Harness.saved("fallbackBackground").mode === "solid")
+                tryCompare(color, "activeFocus", true)
+                tryCompare(color, "visualFocus", true)
+                reveal(video)
+                tryCompare(video, "checked", true)
+                mouseClick(video.actions[0])
+                tryVerify(() => Harness.saved("lockScreen.video.enabled") === false)
+                tryCompare(battery, "enabled", false)
+                compare(findChild(panel, "chainTile_video").Accessible.description, "Off")
+                tryVerify(() => !Harness.controls["lockScreen.video.enabled"].pending && !Harness.hasUnsavedEdits,
+                          5000, "Settings must confirm its own revision before the fixture writes another")
+            } finally {
+                Harness.externalEdit("lockScreen.video.enabled", "true")
+                Harness.externalEdit("fallbackBackground.mode", JSON.stringify(mode))
+                tryVerify(() => Harness.controls["lockScreen.video.enabled"].on
+                    && !Harness.controls["lockScreen.video.enabled"].inherited
+                    && Harness.controls.fallbackBackground.value.mode === mode && !Harness.hasUnsavedEdits)
             }
         }
 
@@ -263,7 +322,8 @@ Item {
             }
             verify(!copied())
             try {
-                Harness.edit("theme", name)
+                Harness.externalEdit("theme", JSON.stringify(name))
+                tryVerify(() => Harness.saved("theme") === name && Harness.controls.theme.value === name)
                 for (let cycle = 0; cycle < 3; ++cycle) {
                     tryCompare(action(), "glyph", "pencil")
                     activateAction()
@@ -334,6 +394,8 @@ Item {
             keyClick(Qt.Key_Space)
             tryCompare(row, "checked", true)
             tryVerify(() => Harness.saved(key) === true)
+            tryCompare(toggle, "enabled", true)
+            toggle.forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Space)
             tryCompare(row, "checked", false)
             tryVerify(() => Harness.saved(key) === false)

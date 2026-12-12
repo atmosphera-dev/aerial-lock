@@ -22,6 +22,8 @@ Module {
         isCreatable: false
         Enum { name: "Page"; values: ["OverviewPage", "SourcesPage", "DownloadsPage", "LockPage", "ActivityPage", "AboutPage"] }
         Property { name: "controls"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "videoInventory"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "backgroundPower"; type: "QString"; isReadonly: true }
         Property { name: "panel"; type: "QString"; isReadonly: true }
         Property { name: "diagnostic"; type: "QString"; isReadonly: true }
         Property { name: "reconnecting"; type: "bool"; isReadonly: true }
@@ -78,6 +80,9 @@ Module {
         Method { name: "chooseSolidColor"; Parameter { name: "hex"; type: "QString" } }
         Method { name: "setColorDraftChanged"; Parameter { name: "dirty"; type: "bool" } }
         Method { name: "chooseFallbackBackground"; Parameter { name: "mode"; type: "QString" } }
+        Method { name: "chooseImage" }
+        Method { name: "refreshVideoInventory" }
+        Method { name: "videoPreviewClip"; type: "QVariantMap"; Parameter { name: "key"; type: "QString" } }
         Method { name: "refreshWallpaper" }
         Method { name: "openSettingsFolder" }
         Method { name: "openCacheFolder" }

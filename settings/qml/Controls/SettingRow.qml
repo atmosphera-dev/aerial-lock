@@ -9,16 +9,19 @@ Item {
     property string error: ""
     property string glyph: ""
     property bool divider: true
+    readonly property real laneInset: 16
+    readonly property real laneGap: 12
+    readonly property real iconWidth: leadingIcon.implicitWidth
     default property alias actions: actionRow.data
     implicitHeight: error.length ? Math.max(64, copy.implicitHeight + 16) : 64
     implicitWidth: lane.implicitWidth
     RowLayout {
         id: lane
         anchors.fill: parent
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        spacing: 12
-        Icon { visible: root.glyph !== ""; glyph: root.glyph; color: Viewfinder.ink2 }
+        anchors.leftMargin: root.laneInset
+        anchors.rightMargin: root.laneInset
+        spacing: root.laneGap
+        Icon { id: leadingIcon; objectName: "settingLeadingIcon"; visible: root.glyph !== ""; glyph: root.glyph; color: Viewfinder.ink2 }
         ColumnLayout {
             id: copy
             Layout.fillWidth: true

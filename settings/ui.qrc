@@ -11,6 +11,7 @@
 <file>qml/Controls/Switch.qml</file>
 <file>qml/Controls/SwitchCell.qml</file>
 <file>qml/Controls/Dial.qml</file>
+<file>qml/Controls/ChainStep.qml</file>
 <file>qml/Controls/Ruler.qml</file>
 <file>qml/Controls/TickMeter.qml</file>
 <file>qml/Controls/StorageBar.qml</file>

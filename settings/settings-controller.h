@@ -22,6 +22,7 @@ class SettingsController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap controls READ controls NOTIFY changed)
     Q_PROPERTY(QVariantMap videoInventory READ videoInventory NOTIFY changed)
+    Q_PROPERTY(QString backgroundPower READ backgroundPower NOTIFY changed)
     Q_PROPERTY(QString panel READ panel NOTIFY changed)
     Q_PROPERTY(bool reconnecting READ reconnecting NOTIFY changed)
     Q_PROPERTY(bool hasUnsavedEdits READ hasUnsavedEdits NOTIFY unsavedEditsChanged)
@@ -108,8 +109,11 @@ public:
     Q_INVOKABLE void chooseSolidColor(const QString &hex);
     Q_INVOKABLE void setColorDraftChanged(bool dirty);
     Q_INVOKABLE void chooseFallbackBackground(const QString &mode);
+    Q_INVOKABLE void chooseImage();
     Q_INVOKABLE void refreshVideoInventory();
     QVariantMap videoInventory() const { return backgroundVideos; }
+    QString backgroundPower() const;
+    Q_INVOKABLE QVariantMap videoPreviewClip(const QString &key) const;
     Q_INVOKABLE void refreshWallpaper();
     Q_INVOKABLE void openSettingsFolder();
     Q_INVOKABLE void openCacheFolder();
@@ -130,7 +134,7 @@ signals:
     void trayChangeRequested(bool on);
 private:
     FormatSettings previewFormats() const;
-    struct SolidColorEdit { QString hex; EditBase colorBase; };
+    struct SolidColorEdit { QString hex; };
     struct Edit { QString key; QVariant value; EditBase base; std::optional<SolidColorEdit> solidColor; };
     struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
     EditBase editBase(const QString &key) const;
@@ -141,6 +145,7 @@ private:
     QJsonObject projectedDetails() const;
     QVariantMap projectEdit(const QString &key) const;
     QVariantMap fallbackBackgroundControl(const QVariantMap &descriptor) const;
+    void startImageRequest(bool setStart);
     void imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error);
     void editReplied(quint64 id, const QVariant &result, const QString &error);
     void settleEdit();
@@ -175,6 +180,7 @@ private:
     QVariantList inventoriedClips;
     bool videoRefreshQueued = false, videoRefreshActive = false;
     quint64 imageRequest = 0;
+    bool imageSetsStart = false;
     EditBase imageRequestBase;
     QMap<QString, QString> errors;
     QMap<QString, Edit> queued;
