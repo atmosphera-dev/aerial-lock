@@ -277,6 +277,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/companion-content-probe.m
     DEPENDS companion-content-probe.cpp)
 add_executable(companion-content-probe companion-content-probe.cpp
     ${snapshot_sources} ${resolver_sources} "${AERIAL_LOCK_SOURCE}/companion/cache-store.cpp"
+    "${AERIAL_LOCK_SOURCE}/common/playable-videos.cpp"
     "${AERIAL_LOCK_SOURCE}/companion/planner-state.cpp" "${AERIAL_LOCK_SOURCE}/companion/acquisition-planner.cpp"
     "${AERIAL_LOCK_SOURCE}/native/local-content.cpp" "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
     "${CMAKE_CURRENT_BINARY_DIR}/companion-content-probe.moc")
@@ -286,7 +287,7 @@ target_link_libraries(companion-content-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Te
 add_test(NAME companion-provider COMMAND companion-content-probe resolver selectedTarMember)
 add_test(NAME companion-prune-report COMMAND companion-content-probe pruneReportsRemovedMediaWhenReceiptCleanupFails)
 add_test(NAME companion-cache COMMAND companion-content-probe incrementalAccounting queuedLedgerReconciliation transientInotifySetupFailureRecovers absentPublishedObjectCanBeAcquiredAgain evictionReportsDiskPressureWithoutAReader detachedAncestorBlocksMetadata invalidEventFilenameBlocksMetadata directoryDurability uncertainCacheCommit cacheAccountingAndOwnership loweredCapReclamation corruptPointerRecovery crashTransactions reconciliationOwnership recoveryReaderProtection persistedIdentitySurvivesMountDeviceChange metadataReadWriteLimit)
-add_test(NAME companion-snapshot COMMAND companion-content-probe snapshotPinningAndRestart nonblockingAndCorruption nativeEpisodeGeneration nativeEpisodeTheme localFallbackInventory)
+add_test(NAME companion-snapshot COMMAND companion-content-probe snapshotPinningAndRestart nonblockingAndCorruption nativeEpisodeGeneration nativeEpisodeTheme localFallbackInventory sharedPlayableInventory)
 add_test(NAME decode-receipt COMMAND companion-content-probe decoderReceiptIsClaimedOnce)
 add_test(NAME companion-clip-details COMMAND companion-content-probe localizedGenerationDetails)
 add_test(NAME companion-poster-storage COMMAND companion-content-probe posterAccountingAndReclamation)

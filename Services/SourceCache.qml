@@ -2,8 +2,6 @@ import QtQml
 import QtQuick
 import "ClipCaptions.js" as ClipCaptions
 import Quickshell
-import Quickshell.Io
-import Qt.labs.folderlistmodel
 import AerialLock.Native
 import "ThemeSelection.js" as ThemeSelection
 import "EpisodePlaylist.js" as EpisodePlaylist
@@ -15,8 +13,7 @@ import "EpisodePlaylist.js" as EpisodePlaylist
 // carry the sibling .mp4.done marker (entries.json is a catalog, never
 // proof of download; this closes the partial-download dir-expansion hole).
 //
-// Everything is nonblocking: FolderListModel per directory source, one
-// nonblocking FileView per remote manifest, a 2000 ms deadline from
+// Scans run on the shared inventory worker with a 2000 ms deadline from
 // begin(). The resolved snapshot is published ONCE per lock (frozen);
 // desktop appearance (when enabled) narrows ready clips before theme topics.
 // The episode rotates that order once. The locker never fetches anything.
@@ -49,9 +46,10 @@ Scope {
     // One selection feeds delegates, metadata, managed/legacy fallback and all
     // indexing. Disabled sources never instantiate a scanner or manifest reader.
     readonly property var sources: enabledSources(config.data.sources || [])
-    readonly property var vidFilters: ["*.mp4", "*.mkv", "*.webm", "*.mov"]
-
-    LocalContent { id: managed }
+    LocalContent {
+        id: managed
+        onInventoryChanged: root.checkAllDone()
+    }
     DesktopAppearance {
         id: appearance
         onChanged: root.checkAllDone()
@@ -64,25 +62,8 @@ Scope {
         return home ? home + "/.local/state/aerial-lock" : ""
     }
 
-    // Parsed manifests per remote source (safeName → parsed entries.json),
-    // filled by nonblocking reads. lookup() reads this at runtime.
-    property var _manifests: ({})
-
     function enabledSources(inventory) {
         return inventory.filter(function (source) { return source.enabled !== false })
-    }
-
-    function expandHome(p) {
-        var home = Quickshell.env("HOME")
-        if (p === "~") return home
-        if (p.startsWith("~/")) return home + p.slice(1)
-        if (p.startsWith("$HOME")) return home + p.slice(5)
-        return p
-    }
-
-    function stemOf(path) {
-        var base = path.split("/").pop()
-        return base.replace(/\.[^.]+$/, "")
     }
 
     // ---- begin / deadline / publish -------------------------------------
@@ -109,6 +90,7 @@ Scope {
         _storedScheme = EpisodePlaylist.storedAppearance(EpisodePlaylist.parseReceipt(_savedReceipt))
         if (EpisodePlaylist.waitsForAppearance(_matchAppearance, _storedScheme, appearance.ready))
             appearance.start()
+        managed.scanVideos(cacheBase + "/managed-v1", sources)
         checkAllDone()
     }
 
@@ -124,16 +106,7 @@ Scope {
             return
         if (EpisodePlaylist.waitsForAppearance(_matchAppearance, _storedScheme, appearance.ready))
             return
-        for (let i = 0; i < inv.count; i++) {
-            const o = inv.objectAt(i)
-            // qmllint disable missing-property
-            // objectAt() is typed QObject; the delegate below carries
-            // done — dynamic by design.
-            if (!o || !o.done) {
-                // qmllint enable missing-property
-                return
-            }
-        }
+        if (!managed.inventoryReady) return
         publish(false)
     }
 
@@ -150,33 +123,19 @@ Scope {
         var inventory = []
         var unresolved = []
         for (let i = 0; i < sources.length; i++) {
-            const o = inv.objectAt(i)
             const source = sources[i]
             const key = sourceKey(source)
-            const complete = managed.forSource(source.id || "")
-            const managedIds = ({})
-            for (let n = 0; n < complete.length; n++) {
-                complete[n].cached = true
-                complete[n].sourceKey = key
-                inventory.push(complete[n])
-                managedIds[complete[n].assetId] = true
-            }
-            // qmllint disable missing-property
-            // objectAt() is typed QObject; the delegates carry done/clips/
-            // srcName — dynamic by design.
-            if (!o || !o.done) {
+            // At the episode deadline, keep already pinned managed objects
+            // even if a local or legacy directory has not answered.
+            const ready = managed.sourceReady(source.id || "")
+            const rows = ready ? managed.videosFor(source.id || "") : managed.forSource(source.id || "")
+            if (!ready)
                 unresolved.push(key)
-                if (timedOut && o)
-                    Logger.w("SourceCache", "source \"" + o.srcName + "\" did not resolve in time; no clips from it this lock")
-                continue
+            for (const row of rows) {
+                if (!ready) row.cached = true
+                row.sourceKey = key
+                inventory.push(row)
             }
-            for (let j = 0; j < o.clips.length; j++) {
-                if (!managedIds[o.clips[j]._stem]) {
-                    o.clips[j].sourceKey = key
-                    inventory.push(o.clips[j])
-                }
-            }
-            // qmllint enable missing-property
         }
         _inventory = inventory
         _lastPlayedPath = managed.lastPlayedPath
@@ -261,181 +220,6 @@ Scope {
         internal.playlist = remaining.length ? remaining : fallbackPlaylist()
     }
 
-    // ---- per-source inventory -------------------------------------------
-
-    Instantiator {
-        id: inv
-        model: root.sources
-
-        delegate: QtObject {
-            id: del
-            required property var modelData
-            readonly property string srcType: modelData.type
-            readonly property string srcName: modelData.name
-            readonly property string safeName: modelData.safeName !== undefined ? modelData.safeName : ""
-            readonly property bool isRemote: srcType === "apple" || srcType === "community"
-
-            property var clips: []
-            property bool done: false
-
-            property bool _invReady: false
-            property bool _manifestReady: false
-
-            function finish(list) {
-                clips = list
-                done = true
-                root.checkAllDone()
-            }
-
-            // file: the clip itself, matched on its filename stem.
-            function resolveFile() {
-                var p = root.expandHome(modelData.source)
-                finish([{ path: p, matchText: root.stemOf(p) }])
-            }
-
-            // folder: the model's name-ordered (case-insensitive) videos,
-            // matched on filename stems. Nonrecursive per FolderListModel.
-            function collectFolder() {
-                var out = []
-                for (let i = 0; i < invModel.count; i++) {
-                    const p = invModel.get(i, "filePath")
-                    if (p && p.length > 0)
-                        out.push({ path: p, matchText: root.stemOf(p) })
-                }
-                finish(out)
-            }
-
-            // remote: clips = stems having BOTH name.mp4 (nonempty) and
-            // name.mp4.done in one inventory; matchText from the manifest
-            // (label/title/scene) joined to the actual file — metadata
-            // never invents paths, and unmarked/partial files never play.
-            function collectRemote() {
-                var mp4 = ({})
-                var doneMarks = ({})
-                for (let i = 0; i < invModel.count; i++) {
-                    const name = invModel.get(i, "fileName")
-                    const p = invModel.get(i, "filePath")
-                    const size = invModel.get(i, "fileSize")
-                    if (!name || !p)
-                        continue
-                    if (name.slice(-5) === ".done") {
-                        doneMarks[name.slice(0, -5)] = true
-                    } else if (name.slice(-4) === ".mp4" && size > 0) {
-                        mp4[name] = p
-                    }
-                }
-                var entries = root._manifests[del.safeName]
-                var assets = entries ? entries.assets : null
-                var out = []
-                for (const fname in mp4) {
-                    // doneMarks keys are the marker's stem ("aaa111.mp4"
-                    // for "aaa111.mp4.done"); the clip name is the same.
-                    if (!doneMarks[fname])
-                        continue
-                    const stem = root.stemOf(fname)
-                    let matchText = ""
-                    if (assets) {
-                        for (let a = 0; a < assets.length; a++) {
-                            if (assets[a].id === stem) {
-                                matchText = (assets[a].accessibilityLabel || "") + " "
-                                          + (assets[a].title || "") + " "
-                                          + (assets[a].scene || "")
-                                break
-                            }
-                        }
-                    }
-                    out.push({ path: mp4[fname], matchText: matchText, _stem: stem, cached: true })
-                }
-                // FolderListModel sorts by name case-insensitively, but the
-                // object built above lost that order — restore it by stem.
-                out.sort(function (x, y) { var xl = x._stem.toLowerCase(), yl = y._stem.toLowerCase(); return xl < yl ? -1 : (xl > yl ? 1 : 0) })
-                finish(out)
-            }
-
-            function maybeFinishRemote() {
-                if (_invReady && _manifestReady)
-                    collectRemote()
-            }
-
-            Component.onCompleted: {
-                if (srcType === "file") {
-                    resolveFile()
-                } else if (srcType === "folder") {
-                    // FolderListModel drives; a missing dir resolves to an
-                    // empty inventory or is caught by the deadline.
-                } else if (isRemote) {
-                    // manifest FileView drives; the model below drives.
-                } else {
-                    finish([])   // unknown type: no clips, never an error
-                }
-            }
-
-            // One directory inventory per folder/remote source.
-            property FolderListModel invModel: FolderListModel {
-                showDirs: false
-                showHidden: false
-                showDotAndDotDot: false
-                sortField: FolderListModel.Name
-                sortCaseSensitive: false
-                nameFilters: del.srcType === "folder" ? root.vidFilters : ["*.mp4", "*.mp4.done"]
-                folder: {
-                    if (del.srcType === "folder")
-                        return "file://" + root.expandHome(del.modelData.source)
-                    if (del.isRemote)
-                        return "file://" + root.cacheBase + "/" + del.safeName + "/videos"
-                    return ""
-                }
-
-                onStatusChanged: {
-                    if (status !== FolderListModel.Ready)
-                        return
-                    if (del.srcType === "folder")
-                        del.collectFolder()
-                    else if (del.isRemote) {
-                        del._invReady = true
-                        del.maybeFinishRemote()
-                    }
-                }
-            }
-
-            // One fresh nonblocking read of the remote manifest. Loaded
-            // and load-failed are both readiness; the deadline bounds the
-            // whole inventory regardless.
-            property FileView manifest: FileView {
-                blockLoading: false
-                printErrors: false
-                path: del.isRemote ? root.cacheBase + "/" + del.safeName + "/entries.json" : ""
-
-                function parseManifest() {
-                    var raw = manifest.text()
-                    var parsed = null
-                    if (raw && raw.length > 0) {
-                        try { parsed = JSON.parse(raw) } catch (e) { parsed = null }
-                    }
-                    // Never memoize an early absent manifest forever: until
-                    // the snapshot is frozen, content changes re-parse.
-                    if (!root.resolved || parsed !== null)
-                        root._manifests[del.safeName] = parsed
-                }
-
-                onLoaded: {
-                    parseManifest()
-                    del._manifestReady = true
-                    del.maybeFinishRemote()
-                }
-                onTextChanged: {
-                    if (!root.resolved)
-                        parseManifest()
-                }
-                onLoadFailed: function (err) {
-                    root._manifests[del.safeName] = null
-                    del._manifestReady = true
-                    del.maybeFinishRemote()
-                }
-            }
-        }
-    }
-
     function firstStill(items) {
         for (const item of items) {
             const record = managed.stillFor(item.path)
@@ -457,43 +241,7 @@ Scope {
             managedInfo.poi = ClipCaptions.captionMap(details.captions)
             return managedInfo
         }
-        var base = path.split("/").pop()
-        var id = base.replace(/\.[^.]+$/, "")
-        for (let i = 0; i < sources.length; i++) {
-            const src = sources[i]
-            if (src.type === "file") {
-                if (expandHome(src.source) !== path)
-                    continue
-                return { id: id, name: base, sourceName: src.name }
-            } else if (src.type === "folder") {
-                const dir = expandHome(src.source)
-                if (path !== dir && !path.startsWith(dir + "/"))
-                    continue
-                return { id: id, name: base, sourceName: src.name }
-            } else {
-                const prefix = cacheBase + "/" + src.safeName + "/videos/"
-                if (!path.startsWith(prefix))
-                    continue
-                const entries = _manifests[src.safeName]
-                const info = { id: id, name: base, sourceName: src.name }
-                const assets = entries ? entries.assets : null
-                if (assets) {
-                    for (let a = 0; a < assets.length; a++) {
-                        if (assets[a].id === id) {
-                            info.name = assets[a].accessibilityLabel || assets[a].title || base
-                            info.secondaryName = assets[a].title || ""
-                            info.scene = assets[a].scene || ""
-                            info.timeOfDay = assets[a].timeOfDay || ""
-                            if (src.type === "community")
-                                info.poi = assets[a].pointsOfInterest || ({})
-                            break
-                        }
-                    }
-                }
-                return info
-            }
-        }
-        return null
+        return _inventory.find(row => row.path === path) || null
     }
 
     function reportPlayback(path) {

@@ -59,13 +59,11 @@ function publication({ enabled = true, scheme = 1, ready = true, receipt = '', p
         Logger: { d() {}, w() {} },
     })
     context.internal.resolved = false
-    const delegates = [
-        { done: !pending, clips: [] },
-        { done: !pending, clips: pending ? [] : [{ path: '/local', matchText: 'Lake' }] },
-    ]
-    context.inv = { count: delegates.length, objectAt: i => delegates[i] }
     Object.assign(context.managed, {
-        freeze() {}, lastPlayedPath: '/local',
+        freeze() {}, scanVideos() {}, lastPlayedPath: '/local', inventoryReady: !pending,
+        sourceReady: () => !pending,
+        videosFor: id => id === 'local' ? [{ path: '/local', matchText: 'Lake' }]
+            : (bySource[id] || []).map(clip => ({ ...clip, cached: true })),
         forSource: id => !pending && bySource[id] ? bySource[id] : [],
         available: p => p !== '/gone', playbackReceipt: () => receipt,
         playbackStartIndex: count => {

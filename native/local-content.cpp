@@ -2,13 +2,16 @@
 #include "local-content.moc"
 #include "../common/bundled-themes.h"
 #include "../common/daylight-record.h"
+#include "../common/playable-videos.h"
 #include "../common/still-record.h"
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QThreadPool>
 #include <array>
 #include <fcntl.h>
 #include <random>
@@ -33,6 +36,34 @@ void LocalContent::freeze(const QString &cacheRoot, const QString &stateRoot, co
         entries.append(entry);
     }
     emit changed();
+}
+
+void LocalContent::scanVideos(const QString &cacheRoot, const QVariantList &sources)
+{
+    if (scanStarted) return;
+    scanStarted = true;
+    for (const auto &value : sources) {
+        const auto source = QJsonObject::fromVariantMap(value.toMap());
+        const auto id = source.value("id").toString();
+        if (id.isEmpty() || pendingSources.contains(id)) continue;
+        pendingSources.insert(id);
+        auto *watcher = new QFutureWatcher<QVariantMap>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, id] {
+            videos.insert(id, watcher->result().value(id));
+            pendingSources.remove(id);
+            watcher->deleteLater();
+            emit inventoryChanged();
+        });
+        QPromise<QVariantMap> promise;
+        promise.start();
+        watcher->setFuture(promise.future());
+        QThreadPool::globalInstance()->start([promise = std::move(promise), source, entries = entries,
+                                              cacheRoot, home = QDir::homePath()]() mutable {
+            promise.addResult(Aerial::readPlayableVideos({source}, entries, cacheRoot, home));
+            promise.finish();
+        });
+    }
+    if (inventoryReady()) emit inventoryChanged();
 }
 
 QVariantList LocalContent::forSource(const QString &sourceId) const

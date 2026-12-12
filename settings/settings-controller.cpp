@@ -1,5 +1,7 @@
 #include "settings-controller.h"
 #include "theme-preview.h"
+#include "common/content-snapshot.h"
+#include "common/playable-videos.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QColor>
@@ -7,12 +9,14 @@
 #include <QSet>
 #include <algorithm>
 #include <QFileInfo>
+#include <QDir>
 #include <QGuiApplication>
 #include <QRegularExpression>
 #include <QQmlEngine>
 #include <QUrlQuery>
 #include "user-theme-component.h"
 #include <QScreen>
+#include <QThreadPool>
 
 namespace Aerial::Settings {
 namespace {
@@ -59,6 +63,12 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     connect(&systemdController, &SystemdController::changed, this, &SettingsController::changed);
     connect(&portalClient, &PortalClient::finished, this, &SettingsController::imageChosen);
     connect(&wallpaper, &StillImageResolver::changed, this, &SettingsController::changed);
+    connect(&videoReader, &QFutureWatcherBase::finished, this, [this] {
+        videoRefreshActive = false;
+        if (!videoRefreshQueued) backgroundVideos = videoReader.result();
+        else refreshVideoInventory();
+        emit changed();
+    });
     connect(&themeCatalog, &ThemeCatalog::changed, this, &SettingsController::changed);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &SettingsController::refreshWallpaper);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &SettingsController::refreshWallpaper);
@@ -93,11 +103,37 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
 void SettingsController::sampled()
 {
     sampleViewfinder();
+    const auto &snapshot = service.snapshot();
+    if (inventoriedSources != snapshot.effective.value("sources").toArray() || inventoriedClips != snapshot.clips)
+        refreshVideoInventory();
     settleEdit();
     dispatchEdit();
     observeIdleWrites();
     observeWallpaperMode();
     emit changed();
+}
+
+void SettingsController::refreshVideoInventory()
+{
+    if (videoRefreshActive) {
+        videoRefreshQueued = true;
+        return;
+    }
+    videoRefreshQueued = false;
+    const auto sources = service.snapshot().effective.value("sources").toArray();
+    const auto root = service.profilePaths().cache;
+    if (root.isEmpty()) return;
+    inventoriedSources = sources;
+    inventoriedClips = service.snapshot().clips;
+    videoRefreshActive = true;
+    QPromise<QVariantMap> promise;
+    promise.start();
+    videoReader.setFuture(promise.future());
+    QThreadPool::globalInstance()->start([promise = std::move(promise), sources, root, home = QDir::homePath()]() mutable {
+        const ContentSnapshot snapshot(root);
+        promise.addResult(readPlayableVideos(sources, snapshot.forSources(sources), root, home));
+        promise.finish();
+    });
 }
 
 QVariantMap SettingsController::formats() const
@@ -447,7 +483,7 @@ QVariantMap SettingsController::controls() const
         "theme", "randomTheme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock",
         "lockScreen.details.enabled", "lockScreen.details.name.show", "lockScreen.details.name.position",
         "lockScreen.details.caption.show", "lockScreen.details.caption.position", "lockScreen.details.source",
-        "lockScreen.matchDesktopAppearance",
+         "lockScreen.matchDesktopAppearance", "lockScreen.video.enabled", "lockScreen.video.onBattery",
         "formats.region", "formats.clock", "formats.sizes"};
     for (const auto &key : keys) {
         const auto path = settingPath(key);

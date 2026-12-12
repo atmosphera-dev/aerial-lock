@@ -13,6 +13,7 @@
 #include "poster-provider.h"
 #include "transfer-rate.h"
 #include <QObject>
+#include <QFutureWatcher>
 #include <QVariantMap>
 #include <optional>
 
@@ -20,6 +21,7 @@ namespace Aerial::Settings {
 class SettingsController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap controls READ controls NOTIFY changed)
+    Q_PROPERTY(QVariantMap videoInventory READ videoInventory NOTIFY changed)
     Q_PROPERTY(QString panel READ panel NOTIFY changed)
     Q_PROPERTY(bool reconnecting READ reconnecting NOTIFY changed)
     Q_PROPERTY(bool hasUnsavedEdits READ hasUnsavedEdits NOTIFY unsavedEditsChanged)
@@ -106,6 +108,8 @@ public:
     Q_INVOKABLE void chooseSolidColor(const QString &hex);
     Q_INVOKABLE void setColorDraftChanged(bool dirty);
     Q_INVOKABLE void chooseFallbackBackground(const QString &mode);
+    Q_INVOKABLE void refreshVideoInventory();
+    QVariantMap videoInventory() const { return backgroundVideos; }
     Q_INVOKABLE void refreshWallpaper();
     Q_INVOKABLE void openSettingsFolder();
     Q_INVOKABLE void openCacheFolder();
@@ -165,6 +169,11 @@ private:
     bool moreActivity = false, loadingActivity = false;
     QString activityError;
     QString stillMode, stillPath;
+    QFutureWatcher<QVariantMap> videoReader;
+    QVariantMap backgroundVideos;
+    QJsonArray inventoriedSources;
+    QVariantList inventoriedClips;
+    bool videoRefreshQueued = false, videoRefreshActive = false;
     quint64 imageRequest = 0;
     EditBase imageRequestBase;
     QMap<QString, QString> errors;

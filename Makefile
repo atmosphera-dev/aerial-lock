@@ -66,11 +66,12 @@ CLI_OBJS := $(OBJDIR)/aerialctl.o
 AUTH_OBJS := $(OBJDIR)/aerial-lock-auth.o
 EMERGENCY_OBJS := $(OBJDIR)/emergency-main.o $(OBJDIR)/emergency-wayland.o $(OBJDIR)/emergency-render.o $(OBJDIR)/emergency-input.o $(OBJDIR)/emergency-proto.o $(OBJDIR)/auth-client.o
 STILL_IMAGE_SOURCES := common/still-image.cpp common/still-image.h common/still-image-resolver.cpp common/still-image-resolver.h
+PLAYABLE_VIDEO_SOURCES := common/playable-videos.cpp common/playable-videos.h common/still-record.h common/content-snapshot.cpp common/content-snapshot.h common/clip-details.cpp common/clip-details.h
 APPEARANCE_SOURCES := common/appearance-portal.cpp common/appearance-portal.h common/async-dbus.h
 INPUT_OBJS := $(OBJDIR)/surface-input.o $(OBJDIR)/auth-context.o $(OBJDIR)/auth-client.o $(OBJDIR)/power-actions.o $(OBJDIR)/local-config.o $(OBJDIR)/local-content.o $(OBJDIR)/companion-hint.o $(SNAPSHOT_OBJS) $(OBJDIR)/still-image.o $(OBJDIR)/still-image-resolver.o $(OBJDIR)/moc-still-image-resolver.o $(CONFIG_OBJS)
 INPUT_OBJS += $(OBJDIR)/format-settings.o $(OBJDIR)/formats.o
 INPUT_OBJS += $(OBJDIR)/appearance-portal.o $(OBJDIR)/desktop-appearance.o $(OBJDIR)/moc-appearance-portal.o $(OBJDIR)/moc-desktop-appearance.o
-INPUT_OBJS += $(OBJDIR)/output-power.o $(OBJDIR)/moc-output-power.o
+INPUT_OBJS += $(OBJDIR)/output-power.o $(OBJDIR)/moc-output-power.o $(OBJDIR)/playable-videos.o
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
 
@@ -379,7 +380,7 @@ $(OBJDIR)/settings-config: force-native-config | $(OBJDIR)
 
 ifeq ($(BUILD_SETTINGS),1)
 # The optional CMake project include is a file, even when its path has spaces.
-settings/aerial-settings: native/shell-dir.h common/bundled-themes.h $(CLIENT_ARCHIVE) $(STILL_IMAGE_SOURCES) $(APPEARANCE_SOURCES) $(shell find settings third_party/interactive -type f ! -name aerial-settings) $(OBJDIR)/settings-config $(subst $(space),\$(space),$(CMAKE_PROJECT_InterActive_INCLUDE))
+settings/aerial-settings: native/shell-dir.h common/bundled-themes.h $(CLIENT_ARCHIVE) $(STILL_IMAGE_SOURCES) $(PLAYABLE_VIDEO_SOURCES) $(APPEARANCE_SOURCES) $(shell find settings third_party/interactive -type f ! -name aerial-settings) $(OBJDIR)/settings-config $(subst $(space),\$(space),$(CMAKE_PROJECT_InterActive_INCLUDE))
 	cmake -S settings -B "$(SETTINGS_BUILD)" -G Ninja -DCMAKE_CXX_COMPILER="$(CMAKE_CXX_COMPILER)" -DCMAKE_CXX_COMPILER_LAUNCHER="$(CMAKE_CXX_LAUNCHER)" -DCMAKE_CXX_FLAGS="$(CMAKE_CXX_ARGUMENTS) $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS)" -DCMAKE_EXE_LINKER_FLAGS="$(LDFLAGS)" -DCMAKE_SHARED_LINKER_FLAGS="$(LDFLAGS)" -DCMAKE_MODULE_LINKER_FLAGS="$(LDFLAGS)" -DAERIAL_COMPANION_DATADIR="$(DATADIR)" -DAERIAL_CLIENT_ARCHIVE="$(abspath $(CLIENT_ARCHIVE))" -DCMAKE_INSTALL_PREFIX="$(PREFIX)" -DAERIAL_SETTINGS_BINDIR="$(BINDIR)" -DAERIAL_INTERACTIVE_ROOT="$(INTERACTIVE_ROOT)" \
 		-DCMAKE_PROJECT_InterActive_INCLUDE="$(CMAKE_PROJECT_InterActive_INCLUDE)"
 	cmake --build "$(SETTINGS_BUILD)" -j2
@@ -426,6 +427,9 @@ $(OBJDIR)/owned-directory.o: common/owned-directory.cpp common/owned-directory.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
 $(OBJDIR)/content-snapshot.o: common/content-snapshot.cpp common/content-snapshot.h common/owned-directory.h common/clip-details.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/playable-videos.o: common/playable-videos.cpp $(OBJDIR)/native-config
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
 $(OBJDIR)/clip-details.o: common/clip-details.cpp common/clip-details.h

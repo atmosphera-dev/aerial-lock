@@ -1,4 +1,5 @@
 #include "../common/content-snapshot.h"
+#include "../common/playable-videos.h"
 #include "../companion/cache-store.h"
 #include "../companion/poster-format.h"
 #include "../common/daylight-record.h"
@@ -728,6 +729,56 @@ private slots:
         ContentSnapshot corrupt(cache.path()); QVERIFY(!corrupt.valid()); QVERIFY(corrupt.entries().isEmpty());
         QVERIFY(!files.replace("../escape", "bad"));
         QVERIFY(!files.replace("/absolute", "bad"));
+    }
+
+    void sharedPlayableInventory()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QVERIFY(QDir().mkpath(root.filePath("local")));
+        const OwnedDirectory directory(root.filePath("local"));
+        QVERIFY(directory.replace("good.MP4", "media"));
+        QVERIFY(directory.replace("other.webm", "media"));
+        QVERIFY(directory.replace("ignored.txt", "not a clip"));
+        QVERIFY(directory.replace("empty.mp4", {}));
+        CacheStore cache(root.filePath("managed-v1"));
+        cache.configure(1000000, 0);
+        QVERIFY(cache.valid());
+        const auto managed = representation("downloaded");
+        QVERIFY(publish(cache, managed, 1));
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        QImage image(960, 640, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(&buffer, "JPEG", 85));
+        cache.storeBackfill(managed.key, {{"stillTime", 0.3}}, {}, jpeg);
+        QVERIFY(!cache.stillRecord(managed.key).path.isEmpty());
+        const QJsonArray sources{
+            QJsonObject{{"id", "fixture"}, {"type", "community"}, {"name", "Downloaded"}},
+            QJsonObject{{"id", "only"}, {"type", "file"}, {"source", "~/local/good.MP4"}},
+            QJsonObject{{"id", "folder"}, {"type", "folder"}, {"source", "$HOME/local"}},
+            QJsonObject{{"id", "disabled"}, {"type", "folder"}, {"source", "$HOME/local"}, {"enabled", false}},
+            QJsonObject{{"id", "gone"}, {"type", "file"}, {"source", "~/gone.mp4"}}};
+        const ContentSnapshot snapshot(cache.path());
+        const auto rows = readPlayableVideos(sources, snapshot.forSources(sources), cache.path(), root.path());
+        const auto local = rows.value("only").toList();
+        QCOMPARE(local.size(), 1);
+        QVERIFY(local.first().toMap().value("local").toBool());
+        QVERIFY(local.first().toMap().value("stillPath").toString().isEmpty());
+        QCOMPARE(rows.value("folder").toList().size(), 2);
+        QVERIFY(!rows.contains("disabled") && !rows.contains("gone"));
+        const auto downloads = rows.value("fixture").toList();
+        QCOMPARE(downloads.size(), 1);
+        QCOMPARE(downloads.first().toMap().value("stillTime").toDouble(), 0.3);
+        QCOMPARE(downloads.first().toMap().value("stillPath").toString(), cache.stillRecord(managed.key).path);
+        LocalContent content;
+        content.freeze(cache.path(), {}, {sources.first().toObject().toVariantMap()});
+        content.scanVideos(cache.path(), {sources.first().toObject().toVariantMap()});
+        QTRY_VERIFY(content.inventoryReady());
+        QCOMPARE(content.videosFor("fixture"), downloads);
+        QVERIFY(QFile::remove(cache.stillRecord(managed.key).path));
+        const auto missing = readPlayableVideos(sources, snapshot.forSources(sources), cache.path(), root.path());
+        QVERIFY(missing.value("fixture").toList().first().toMap().value("stillPath").toString().isEmpty());
     }
 
     void localFallbackInventory()

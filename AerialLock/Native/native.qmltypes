@@ -86,7 +86,9 @@ Module {
         exports: ["AerialLock.Native/LocalContent 1.0"]
         Property { name: "generation"; type: "QString"; isReadonly: true }
         Property { name: "lastPlayedPath"; type: "QString"; isReadonly: true }
+        Property { name: "inventoryReady"; type: "bool"; isReadonly: true; notify: "inventoryChanged" }
         Signal { name: "changed" }
+        Signal { name: "inventoryChanged" }
         Method {
             name: "freeze"
             Parameter { name: "cacheRoot"; type: "QString" }
@@ -94,6 +96,13 @@ Module {
             Parameter { name: "sources"; type: "QVariantList" }
         }
         Method { name: "forSource"; type: "QVariantList"; Parameter { name: "sourceId"; type: "QString" } }
+        Method { name: "videosFor"; type: "QVariantList"; Parameter { name: "sourceId"; type: "QString" } }
+        Method { name: "sourceReady"; type: "bool"; Parameter { name: "sourceId"; type: "QString" } }
+        Method {
+            name: "scanVideos"
+            Parameter { name: "cacheRoot"; type: "QString" }
+            Parameter { name: "sources"; type: "QVariantList" }
+        }
         Method { name: "lookup"; type: "QVariantMap"; Parameter { name: "path"; type: "QString" } }
         Method { name: "stillFor"; type: "QVariantMap"; Parameter { name: "path"; type: "QString" } }
         Method { name: "reportPlayback"; Parameter { name: "path"; type: "QString" } }
