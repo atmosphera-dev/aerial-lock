@@ -774,6 +774,46 @@ private slots:
         QCOMPARE(color(), QString("#223B4D"));
         QCOMPARE(peer.count("UpdateSettings"), 3);
     }
+    void recentColorRequiresAnAcceptedSnapshot()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", "{\"backgroundColor\":\"#101A33\",\"fallbackBackground\":{\"mode\":\"desktop\"}}"},
+                               {"holdWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        QSignalSpy recent(settings.recentColors(), &RecentColors::changed);
+        const auto file = paths.state + "/settings-recent-colors.json";
+        service.start();
+        QTRY_VERIFY(service.ready());
+        const auto reads = peer.count("GetSettings");
+        settings.chooseSolidColor("#223B4D");
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        QVERIFY(!QFile::exists(file));
+        peer.call("Configure", {{"holdRead", true}, {"holdWrite", false}});
+        peer.call("Release");
+        QTRY_VERIFY(peer.count("GetSettings") > reads);
+        QCOMPARE(recent.size(), 0);
+        QVERIFY(!QFile::exists(file));
+        peer.call("Configure", {{"holdRead", false}});
+        peer.call("Release");
+        QTRY_COMPARE(recent.size(), 1);
+        QCOMPARE(settings.recentColors()->colors(), QStringList{"#223B4D"});
+        QVERIFY(QFile::exists(file));
+        settings.chooseSolidColor("#223B4D");
+        QCOMPARE(recent.size(), 1);
+        peer.call("Configure", {{"reject", true}});
+        settings.chooseSolidColor("#556677");
+        QTRY_VERIFY(!settings.controls().value("fallbackBackground").toMap().value("pending").toBool());
+        QCOMPARE(peer.count("UpdateSettings"), 2);
+        QCOMPARE(recent.size(), 1);
+        const RecentColors reopened(paths.state);
+        QCOMPARE(reopened.colors(), QStringList{"#223B4D"});
+    }
     void ownerLossRecovers()
     {
         Fixture fixture; QVERIFY(fixture.start());

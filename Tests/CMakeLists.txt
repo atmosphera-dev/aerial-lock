@@ -215,6 +215,7 @@ add_test(NAME settings-tray COMMAND ${settings_test_wrapper} "$<TARGET_FILE:sett
 add_test(NAME settings-tray-discovery COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-settings-discovery.py" "$<TARGET_FILE:settings-tray-probe>" --discovery)
 add_executable(settings-units-probe "${AERIAL_LOCK_SOURCE}/settings/tests/units.cpp")
 target_link_libraries(settings-units-probe PRIVATE aerial-settings-core aerial-settings-resources Qt6::Test)
+add_test(NAME settings-recent-colors COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-units-probe>" --recent-colors)
 add_test(NAME settings-qml COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-quick-probe>" -input "${AERIAL_LOCK_SOURCE}/settings/tests" -import "${AERIAL_LOCK_SOURCE}")
 # The staged pages mutate durable history. Give this suite a separate bus and
 # profile so prior QuickTest scenarios cannot contribute terminal receipts.

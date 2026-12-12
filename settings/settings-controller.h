@@ -8,6 +8,7 @@
 #include "theme-catalog.h"
 #include "notices-model.h"
 #include "decode-warning.h"
+#include "recent-colors.h"
 #include "activity-model.h"
 #include "poster-provider.h"
 #include "transfer-rate.h"
@@ -43,6 +44,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool activityAvailable READ activityAvailable NOTIFY changed)
     Q_PROPERTY(bool activityMore READ activityMore NOTIFY changed)
     Q_PROPERTY(bool decoderWarning READ decoderWarning NOTIFY changed)
+    Q_PROPERTY(Aerial::Settings::RecentColors *recentColors READ recentColors CONSTANT)
 public:
     enum Page { OverviewPage = 0, SourcesPage, DownloadsPage, LockPage, ActivityPage, AboutPage };
     Q_ENUM(Page)
@@ -79,6 +81,7 @@ public:
     bool activityAvailable() const { return service.snapshot().activityAvailable; }
     bool activityMore() const { return moreActivity && !loadingActivity && !history.isEmpty(); }
     bool decoderWarning() const { return decodeWarning.visible(); }
+    RecentColors *recentColors() { return &recentColorModel; }
     Q_INVOKABLE void dismissDecodeWarning() { decodeWarning.dismiss(); }
     Q_INVOKABLE QVariantMap activity(const QString &filter = {}) const;
     Q_INVOKABLE void loadMoreActivity();
@@ -150,6 +153,7 @@ private:
     SystemdController systemdController;
     NoticesModel noticesModel;
     DecodeWarning decodeWarning;
+    RecentColors recentColorModel;
     StillImageResolver wallpaper;
     ClipsModel clips;
     TransferRate rate;

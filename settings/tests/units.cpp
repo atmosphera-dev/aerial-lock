@@ -13,9 +13,30 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 using namespace Aerial;
 using namespace Aerial::Settings;
+
+static bool recentColorsUnit()
+{
+    QTemporaryDir root;
+    if (!root.isValid()) return false;
+    const auto state = root.filePath("state");
+    RecentColors recent(state);
+    QSignalSpy changed(&recent, &RecentColors::changed);
+    if (!recent.colors().isEmpty()) return false;
+    for (const auto *hex : {"#000000", "#112233", "#223344", "#334455", "#445566", "#556677", "#667788", "#778899", "#aabbcc"})
+        recent.record(QString::fromLatin1(hex));
+    recent.record("#223344");
+    recent.record("#223344");
+    recent.record("#AA222222");
+    const QStringList expected{"#223344", "#AABBCC", "#778899", "#667788", "#556677", "#445566", "#334455", "#112233"};
+    const RecentColors reloaded(state);
+    if (recent.colors() != expected || reloaded.colors() != expected || changed.size() != 10) return false;
+    puts("RECENT_COLORS_PASS cap, ordering, deduplication, uppercase and disk round trip");
+    return true;
+}
 
 // Independent standard Application peer for deterministic forwarding failures.
 class ForwardPeer : public QDBusVirtualObject {
@@ -41,6 +62,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv); app.setQuitOnLastWindowClosed(false);
     const auto args = app.arguments(); auto bus = QDBusConnection::sessionBus();
+    if (args == QStringList{args.first(), "--recent-colors"}) return recentColorsUnit() ? 0 : 1;
     if (args.size() == 4 && args[1] == "--forward-peer") {
         ForwardPeer peer; peer.profile = args[2]; peer.mode = args[3];
         if (!bus.registerVirtualObject("/org/aeriallock/AerialSettings", &peer)

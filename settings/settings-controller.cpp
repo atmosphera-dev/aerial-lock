@@ -49,7 +49,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     : QObject(parent), service(service), portalClient(QDBusConnection::sessionBus()), sourceController(service, portalClient),
       cacheController(service), themeCatalog(service), systemdController(QDBusConnection::sessionBus()),
       noticesModel(service, sourceController, systemdController, *cacheController.statusModel()),
-      decodeWarning(service.profilePaths())
+      decodeWarning(service.profilePaths()), recentColorModel(service.profilePaths().state)
 {
     connect(&decodeWarning, &DecodeWarning::changed, this, &SettingsController::changed);
     sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
@@ -401,6 +401,7 @@ void SettingsController::settleEdit()
     const auto edit = activeEdit->edit;
     const auto fresh = editBase(edit.key);
     const auto confirmed = !activeEdit->revision.isEmpty() && service.snapshot().revision == activeEdit->revision;
+    const bool acceptedReply = !activeEdit->revision.isEmpty();
     const bool saved = edit.solidColor
         ? fresh.user.toObject().value("mode") == QJsonValue("solid")
             && editBase("backgroundColor").user == QJsonValue(edit.solidColor->hex)
@@ -410,6 +411,7 @@ void SettingsController::settleEdit()
         advanceEditBaselines(edit, fresh);
         errors.remove(edit.key);
         unresolved.remove(edit.key);
+        if (edit.solidColor && acceptedReply) recentColorModel.record(edit.solidColor->hex);
     } else {
         errors[edit.key] = "Couldn't confirm whether this change was saved. Review the attempted value before trying again.";
         if (!edit.solidColor) {
@@ -822,6 +824,7 @@ bool SettingsController::setStorageLimitGb(const QString &gb)
 }
 void registerTypes()
 {
+    qmlRegisterUncreatableType<RecentColors>("AerialLock.Settings", 1, 0, "RecentColors", "Owned by the application");
     qmlRegisterUncreatableType<SettingsController>("AerialLock.Settings", 1, 0, "SettingsController", "Owned by the application");
     qmlRegisterUncreatableType<SourcesController>("AerialLock.Settings", 1, 0, "SourcesController", "Owned by the application");
     qmlRegisterUncreatableType<CacheController>("AerialLock.Settings", 1, 0, "CacheController", "Owned by the application");
