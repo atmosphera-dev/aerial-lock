@@ -79,6 +79,31 @@ class LiteralArguments(unittest.TestCase):
         self.assertIn("(expected 0.0.0)", result.stdout)
         self.assertIn("QMLLINT_EXPECTED_VERSION", result.stderr)
 
+    def test_lint_resolves_external_bundle_import(self):
+        with tempfile.TemporaryDirectory(prefix="aerial-lint-bundle-") as d:
+            root = Path(d)
+            bundle = root / "a staged bundle"
+            module = bundle / "AerialLock/BundleFixture"
+            module.mkdir(parents=True)
+            (module / "qmldir").write_text("module AerialLock.BundleFixture\nMarker 1.0 Marker.qml\n")
+            (module / "Marker.qml").write_text("import QtQuick\nItem {}\n")
+            theme = root / "user config/themes/Custom.qml"
+            theme.parent.mkdir(parents=True)
+            theme.write_text("import AerialLock.BundleFixture\nMarker {}\n")
+            command = ["bash", str(source / "Scripts/dev/qmllint.sh"), str(theme)]
+            env = dict(os.environ)
+            env.pop("AERIAL_LOCK_QML_IMPORT_ROOT", None)
+            without = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(without.returncode, 0)
+            self.assertIn("AerialLock.BundleFixture", without.stderr)
+            env["AERIAL_LOCK_QML_IMPORT_ROOT"] = str(bundle)
+            found = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
+            env["AERIAL_LOCK_QML_IMPORT_ROOT"] = str(bundle / "missing")
+            missing = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
+            self.assertIn("bundle import root does not exist", missing.stderr)
+
     @unittest.skipUnless(Path("/usr/lib/qt6/qml/Quickshell/Hyprland/qmldir").is_file(),
                          "needs the installed Arch Quickshell Hyprland module")
     def test_lint_checks_types_forwarded_by_quickshell_hyprland(self):

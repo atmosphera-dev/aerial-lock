@@ -43,6 +43,19 @@ fi
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMPORT_OPTS=(-I "$REPO_ROOT" -I "$REPO_ROOT/settings/lint" -I /usr/lib/qt6/qml/ -I /usr/lib/qt6/qml/Quickshell/)
 
+# A theme outside the checkout can be linted against the installed or staged
+# bundle (the directory containing AerialLock/).
+add_bundle_import() {
+    local root=$1
+    [[ -n "$root" ]] || return 0
+    if [[ ! -d "$root" ]]; then
+        printf 'qmllint: bundle import root does not exist: %s\n' "$root" >&2
+        return 2
+    fi
+    IMPORT_OPTS=(-I "$(realpath -- "$root")" "${IMPORT_OPTS[@]}")
+}
+add_bundle_import "${AERIAL_LOCK_QML_IMPORT_ROOT:-}"
+
 # A find root is a literal pathname, never an option or an expression (even
 # names such as -delete, '(' or '!'). Keep filenames NUL-delimited through
 # collection so whitespace and newlines remain part of their one operand.
