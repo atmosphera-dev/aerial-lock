@@ -1,4 +1,5 @@
 #include "../native/output-power.h"
+#include "read-permissions.h"
 
 #include <QDir>
 #include <QFile>
@@ -57,6 +58,8 @@ private slots:
         write(path + "/dpms", "On\n");
         QCOMPARE(readConnectorPower(path), ConnectorPower::On);
         write(path + "/dpms", "Off\n");
+        QCOMPARE(readConnectorPower(path), ConnectorPower::Off);
+        QVERIFY(ordinaryReadPermissions());
         QCOMPARE(readConnectorPower(path), ConnectorPower::Off);
         QVERIFY(QFile::setPermissions(path + "/enabled", QFileDevice::Permissions{}));
         QCOMPARE(readConnectorPower(path), ConnectorPower::Unknown);

@@ -374,6 +374,7 @@ ViewPage {
             checked: root.randomTheme
             onToggled: checked => root.controller.edit("randomTheme", checked)
         }
+        VF.SaveError { text: root.controls.randomTheme?.error ?? "" }
     }
     LockPanel {
         Layout.fillWidth: true
@@ -440,6 +441,7 @@ ViewPage {
             checked: root.controls["lockScreen.matchDesktopAppearance"]?.on ?? false
             onToggled: checked => root.controller.edit("lockScreen.matchDesktopAppearance", checked)
         }
+        VF.SaveError { text: root.controls["lockScreen.matchDesktopAppearance"]?.error ?? "" }
         VF.SettingRow {
             objectName: "fallbackBackgroundRow"
             Layout.fillWidth: true

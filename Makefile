@@ -379,7 +379,7 @@ $(OBJDIR)/settings-config: force-native-config | $(OBJDIR)
 
 ifeq ($(BUILD_SETTINGS),1)
 # The optional CMake project include is a file, even when its path has spaces.
-settings/aerial-settings: native/shell-dir.h $(CLIENT_ARCHIVE) $(STILL_IMAGE_SOURCES) $(APPEARANCE_SOURCES) $(shell find settings third_party/interactive -type f ! -name aerial-settings) $(OBJDIR)/settings-config $(subst $(space),\$(space),$(CMAKE_PROJECT_InterActive_INCLUDE))
+settings/aerial-settings: native/shell-dir.h common/bundled-themes.h $(CLIENT_ARCHIVE) $(STILL_IMAGE_SOURCES) $(APPEARANCE_SOURCES) $(shell find settings third_party/interactive -type f ! -name aerial-settings) $(OBJDIR)/settings-config $(subst $(space),\$(space),$(CMAKE_PROJECT_InterActive_INCLUDE))
 	cmake -S settings -B "$(SETTINGS_BUILD)" -G Ninja -DCMAKE_CXX_COMPILER="$(CMAKE_CXX_COMPILER)" -DCMAKE_CXX_COMPILER_LAUNCHER="$(CMAKE_CXX_LAUNCHER)" -DCMAKE_CXX_FLAGS="$(CMAKE_CXX_ARGUMENTS) $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS)" -DCMAKE_EXE_LINKER_FLAGS="$(LDFLAGS)" -DCMAKE_SHARED_LINKER_FLAGS="$(LDFLAGS)" -DCMAKE_MODULE_LINKER_FLAGS="$(LDFLAGS)" -DAERIAL_COMPANION_DATADIR="$(DATADIR)" -DAERIAL_CLIENT_ARCHIVE="$(abspath $(CLIENT_ARCHIVE))" -DCMAKE_INSTALL_PREFIX="$(PREFIX)" -DAERIAL_SETTINGS_BINDIR="$(BINDIR)" -DAERIAL_INTERACTIVE_ROOT="$(INTERACTIVE_ROOT)" \
 		-DCMAKE_PROJECT_InterActive_INCLUDE="$(CMAKE_PROJECT_InterActive_INCLUDE)"
 	cmake --build "$(SETTINGS_BUILD)" -j2
