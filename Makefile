@@ -433,6 +433,8 @@ install: all
 	@if [ -n "$$VERSION" ]; then \
 		printf '%s\n' "$$VERSION" > "$(DESTDIR)$(DATADIR)/VERSION" && \
 		chmod 644 "$(DESTDIR)$(DATADIR)/VERSION"; \
+	else \
+		rm -f "$(DESTDIR)$(DATADIR)/VERSION"; \
 	fi
 	install -d "$(DESTDIR)$(DATADIR)/Modules/Lock"
 	install -d "$(DESTDIR)$(DATADIR)/Services"

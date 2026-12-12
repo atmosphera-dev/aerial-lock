@@ -20,6 +20,10 @@ check_package_version_install() (
     env -u VERSION make -C "$source" install "${options[@]}" "BUILD_SETTINGS=$build_settings" "DESTDIR=$stage/unversioned"
     [[ ! -e "$stage/unversioned$datadir/VERSION" ]]
 
+    env -u VERSION make -C "$source" install "${options[@]}" "BUILD_SETTINGS=$build_settings" "DESTDIR=$stage/versioned"
+    [[ ! -e "$stage/versioned$datadir/VERSION" ]]
+
+    make -C "$source" install "${options[@]}" "BUILD_SETTINGS=$build_settings" "DESTDIR=$stage/versioned" VERSION=9.9.9test
     make -C "$source" uninstall "${options[@]}" "BUILD_SETTINGS=$build_settings" "DESTDIR=$stage/versioned"
     [[ ! -e "$stage/versioned$datadir/VERSION" ]]
 )
