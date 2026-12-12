@@ -3,7 +3,9 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-12
+
+[Compare v0.4.2 and v0.5.0](https://github.com/atmosphera-dev/aerial-lock/compare/v0.4.2...v0.5.0)
 
 ### Added
 
