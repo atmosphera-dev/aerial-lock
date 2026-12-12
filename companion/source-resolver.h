@@ -18,7 +18,7 @@ struct ResolvedManifest {
     QList<Representation> representations;
     QUrl next;
     QString error;
-    QJsonObject strings;
+    QJsonObject strings, categoryNames;
     bool valid() const { return error.isEmpty() && (!next.isEmpty() || !representations.isEmpty()); }
 };
 

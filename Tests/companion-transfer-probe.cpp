@@ -475,6 +475,33 @@ private slots:
         QVERIFY(log.page(0, 1).at(0).toObject().value("id") != id);
     }
 
+    void activityResumesPartialSeed()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = QDateTime(QDate(2026, 1, 15), QTime(12, 0)).toSecsSinceEpoch();
+        const QJsonObject first{{"kind", "refresh"}, {"state", "succeeded"}, {"finishedAt", at}};
+        const QJsonObject next{{"kind", "prune"}, {"state", "succeeded"}, {"finishedAt", at + 1},
+            {"prune", QJsonObject{{"removedFiles", 1}}}};
+        ActivityLog partial(root.path());
+        const auto rows = ActivityLog::fromJob("first", first, {}, true);
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(partial.append(rows.first().toObject()));
+        QVERIFY(!QFileInfo::exists(root.filePath("activity/.seeded")));
+        const auto firstImport = partial.page(0, 10).first().toObject();
+
+        ActivityLog restarted(root.path());
+        QVERIFY(restarted.seedFrom({{"first", first}, {"next", next}}));
+        QVERIFY(QFileInfo::exists(root.filePath("activity/.seeded")));
+        const auto imported = restarted.page(0, 10);
+        QCOMPARE(imported.size(), 2);
+        QCOMPARE(imported.first().toObject().value("outcome"), "cleaned-up");
+        QCOMPARE(imported.last().toObject(), firstImport);
+        QCOMPARE(imported.last().toObject().value("count"), 1);
+        QVERIFY(restarted.seedFrom({{"first", first}, {"next", next}}));
+        QCOMPARE(restarted.page(0, 10), imported);
+    }
+
     void activityPreservesCorruptSegmentAndSeedsReleasedReceipts()
     {
         QTemporaryDir root;

@@ -132,10 +132,10 @@ private slots:
         };
         const QByteArray en("./TVIdleScreenStrings.bundle/en.lproj/Localizable.nocache.strings");
         const QByteArray de("TVIdleScreenStrings.bundle/de.lproj/Localizable.nocache.strings");
-        const QByteArray json(R"({"categories":[{"id":"sea","localizedNameKey":"C"}],"assets":[
-            {"id":"one","localizedNameKey":"N","categories":["sea"],"subcategories":["surf"],
-             "pointsOfInterest":{"8":"P"},"url-1080-H264":"one.mp4"},
-            {"id":"not-kept","localizedNameKey":"UNUSED"}]})");
+        const QByteArray json(R"({"categories":[{"id":"sea","localizedNameKey":"C"},{"id":"unused","localizedNameKey":"UNUSED"}],"assets":[
+             {"id":"one","localizedNameKey":"N","categories":["sea"],"subcategories":["surf"],
+              "pointsOfInterest":{"8":"P"},"url-1080-H264":"one.mp4","url-4K-SDR":"one-4k.mp4"},
+             {"id":"not-kept","localizedNameKey":"UNUSED","categories":["unused"]}]})");
         const QList<QPair<QByteArray, QByteArray>> members{{de, strings("Gischt")}, {"./entries.json", json},
             {en, strings("Sea Spray")}, {"other/" + en, strings("Never match")}};
         const auto archive = fixtureTar(members);
@@ -144,14 +144,18 @@ private slots:
         const auto url = SourceResolver::manifestUrl(source);
         const auto manifest = SourceResolver::parse(source, url, archive);
         QVERIFY(manifest.valid());
-        QCOMPARE(manifest.representations.size(), 1);
+        QCOMPARE(manifest.representations.size(), 2);
         QCOMPARE(manifest.strings.keys(), QStringList({"de", "en"}));
         QCOMPARE(manifest.strings.value("en").toObject().keys(), QStringList({"C", "N", "P"}));
         QCOMPARE(manifest.strings.value("de").toObject().value("N").toString(), "Gischt");
         const auto metadata = manifest.representations.constFirst().metadata;
         QCOMPARE(metadata.value("categories").toArray(), QJsonArray{"sea"});
         QCOMPARE(metadata.value("subcategories").toArray(), QJsonArray{"surf"});
-        QCOMPARE(resolveCategory(metadata, manifest.strings, "en"), "Seascape");
+        QCOMPARE(manifest.categoryNames.keys(), QStringList{"sea"});
+        for (const auto &rep : manifest.representations) {
+            QVERIFY(!rep.metadata.contains("categoryNames"));
+            QCOMPARE(resolveCategory(rep.metadata, manifest.strings, "en", manifest.categoryNames), "Seascape");
+        }
         QVERIFY(!SourceResolver::parse(source, url, fixtureTar(members, de)).valid());
     }
 
@@ -168,17 +172,17 @@ private slots:
 
         QJsonObject metadata{{"localizedNameKey", "nameKey"}, {"accessibilityLabel", "Label"}, {"title", "Title"},
             {"pointsOfInterest", QJsonObject{{"12.5", "captionKey"}, {"2", "Community prose"}, {"-4", "Invalid"}, {"oops", "Invalid"}}},
-            {"categories", QJsonArray{"first", "second"}},
-            {"categoryNames", QJsonObject{{"first", QJsonObject{{"localizedNameKey", "categoryKey"}, {"title", "Shore"}}},
-                                          {"second", QJsonObject{{"title", "Unused"}}}}}};
+            {"categories", QJsonArray{"first", "second"}}};
+        const QJsonObject categoryNames{{"first", QJsonObject{{"localizedNameKey", "categoryKey"}, {"title", "Shore"}}},
+                                        {"second", QJsonObject{{"title", "Unused"}}}};
         QCOMPARE(resolveName(metadata, strings, "pt_BR", "name.mp4"), "Brazilian");
         QCOMPARE(resolveName(metadata, strings, {}, "name.mp4"), "Label");
         metadata.remove("accessibilityLabel");
         QCOMPARE(resolveName(metadata, strings, {}, "name.mp4"), "Title");
         metadata.remove("title");
         QCOMPARE(resolveName(metadata, strings, {}, "name.mp4"), "name.mp4");
-        QCOMPARE(resolveCategory(metadata, strings, "pt_BR"), "Coast");
-        QCOMPARE(resolveCategory(metadata, strings, "en"), "Shore");
+        QCOMPARE(resolveCategory(metadata, strings, "pt_BR", categoryNames), "Coast");
+        QCOMPARE(resolveCategory(metadata, strings, "en", categoryNames), "Shore");
         QCOMPARE(resolveCategory({}, strings, "en"), "");
         const QJsonArray translated{QJsonObject{{"at", 12.5}, {"text", "Known"}}};
         QCOMPARE(resolveCaptions(metadata, strings, "pt_BR", false), translated);

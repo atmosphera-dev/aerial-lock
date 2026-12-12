@@ -10,5 +10,6 @@ namespace Aerial {
 QString matchLocale(const QStringList &available, const QString &language);
 QString resolveName(const QJsonObject &metadata, const QJsonObject &strings, const QString &locale, const QString &fileName);
 QJsonArray resolveCaptions(const QJsonObject &metadata, const QJsonObject &strings, const QString &locale, bool prose);
-QString resolveCategory(const QJsonObject &metadata, const QJsonObject &strings, const QString &locale);
+QString resolveCategory(const QJsonObject &metadata, const QJsonObject &strings, const QString &locale,
+                        const QJsonObject &categoryNames = {});
 }

@@ -603,10 +603,12 @@ private slots:
         QVERIFY(before.valid());
         QCOMPARE(before.entries().first().toObject().value("details").toObject().value("name").toString(), "Mountains");
 
-        const QJsonObject metadata{{"localizedNameKey", "title"}, {"pointsOfInterest", QJsonObject{{"5", "point"}}}};
-        const QJsonObject strings{{"de", QJsonObject{{"title", "Berge"}, {"point", "Gipfel"}}},
-                                  {"en", QJsonObject{{"title", "Ridge"}, {"point", "Summit"}}}};
+        const QJsonObject metadata{{"localizedNameKey", "title"}, {"pointsOfInterest", QJsonObject{{"5", "point"}}},
+                                   {"categories", QJsonArray{"mountain"}}};
+        const QJsonObject strings{{"de", QJsonObject{{"title", "Berge"}, {"point", "Gipfel"}, {"mountains", "Gebirge"}}},
+                                  {"en", QJsonObject{{"title", "Ridge"}, {"point", "Summit"}, {"mountains", "Mountains"}}}};
         const QJsonObject record{{"signature", SourceResolver::recordSignature(source)}, {"strings", strings},
+            {"categoryNames", QJsonObject{{"mountain", QJsonObject{{"localizedNameKey", "mountains"}}}}},
             {"representations", QJsonArray{QJsonObject{{"key", rep.key}, {"sourceId", rep.sourceId}, {"metadata", metadata}}}}};
         QVERIFY(cache.writeMetadata(SourceResolver::recordPath(rep.sourceId), record));
         QVERIFY(cache.publishDetails());
@@ -622,6 +624,7 @@ private slots:
         QVERIFY(german.generation() != english.generation());
         const auto marker = german.entries().first().toObject().value("details").toObject();
         QCOMPARE(marker.value("name").toString(), "Berge");
+        QCOMPARE(marker.value("category").toString(), "Gebirge");
         QCOMPARE(marker.value("sourceName").toString(), "Fixture");
         const QJsonArray germanCaption{QJsonObject{{"at", 5}, {"text", "Gipfel"}}};
         QCOMPARE(marker.value("captions").toArray(), germanCaption);
