@@ -3,6 +3,7 @@
 <file>qml/Controls/qmldir</file>
 <file>qml/Controls/Viewfinder.qml</file>
 <file>qml/Controls/Txt.qml</file>
+<file>qml/Controls/SaveError.qml</file>
 <file>qml/Controls/Readout.qml</file>
 <file>qml/Controls/Panel.qml</file>
 <file>qml/Controls/Button.qml</file>

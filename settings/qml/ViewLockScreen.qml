@@ -88,6 +88,7 @@ ViewPage {
             checked: row.shown
             onToggled: checked => root.controller.edit(row.key + ".show", checked)
         }
+        VF.SaveError { text: root.controls[row.key + ".show"]?.error ?? "" }
         VF.Panel {
             Layout.fillWidth: true
             implicitHeight: positions.implicitHeight + 16
@@ -127,6 +128,10 @@ ViewPage {
                     }
                 }
             }
+        }
+        VF.SaveError {
+            objectName: row.element === "name" ? "detailNameSaveError" : "detailCaptionSaveError"
+            text: root.controls[row.key + ".position"]?.error ?? ""
         }
     }
     component FontTile: VF.Button {
@@ -222,6 +227,7 @@ ViewPage {
         }
     }
     VF.Txt { Layout.fillWidth: true; text: root.controller.systemd.lockReason; visible: text.length > 0; font.pixelSize: 13; color: VF.Viewfinder.ink2 }
+    VF.SaveError { objectName: "themeSaveError"; text: root.controls.theme?.error ?? "" }
     LockPanel {
         Layout.fillWidth: true
         GridLayout {
