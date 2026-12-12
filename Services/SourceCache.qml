@@ -436,6 +436,14 @@ Scope {
         }
     }
 
+    function firstStill(items) {
+        for (const item of items) {
+            const record = managed.stillFor(item.path)
+            if (record.path) return record
+        }
+        return ({})
+    }
+
     // Resolve a playing path from the frozen generation or the legacy/local
     // source inventory. No network or service call on the playback path.
     function lookup(path) {

@@ -17,6 +17,7 @@ public:
     Q_INVOKABLE void freeze(const QString &cacheRoot, const QString &stateRoot, const QVariantList &sources);
     Q_INVOKABLE QVariantList forSource(const QString &sourceId) const;
     Q_INVOKABLE QVariantMap lookup(const QString &path) const;
+    Q_INVOKABLE QVariantMap stillFor(const QString &path) const;
     Q_INVOKABLE void reportPlayback(const QString &path);
     Q_INVOKABLE void reportDecoder(const QString &statePath, const QString &codec, const QString &decoder,
                                    const QString &option, const QString &renderer);
@@ -34,7 +35,7 @@ private:
     QString playbackReceiptPath() const;
     std::unique_ptr<Aerial::ContentSnapshot> snapshot;
     QJsonArray entries;
-    QString stateRoot;
+    QString stateRoot, stillRoot;
     bool frozen = false;
     bool decoderReported = false;
 };

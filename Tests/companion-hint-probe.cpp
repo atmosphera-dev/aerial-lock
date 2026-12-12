@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include <QDBusArgument>
 #include <QDBusMessage>
+#include <QDBusVariant>
 #include <QDBusVirtualObject>
 #include <QElapsedTimer>
 #include <QtTest>
@@ -11,10 +12,15 @@
 class HintPeer : public QDBusVirtualObject {
 public:
     QList<QDBusMessage> calls;
+    QString observedPower;
     QString introspect(const QString &) const override { return {}; }
-    bool handleMessage(const QDBusMessage &message, const QDBusConnection &) override
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &bus) override
     {
         calls.append(message);
+        if (message.member() == "Get" && !observedPower.isEmpty()) {
+            const auto value = QVariant::fromValue(QDBusVariant(QVariantMap{{"power", observedPower}}));
+            return bus.send(message.createReply(value));
+        }
         // Deliberately never reply. A stalled optional service is harmless.
         return true;
     }
@@ -98,6 +104,38 @@ private slots:
         }
         dbus_connection_close(server); dbus_connection_unref(server); dbus_error_free(&error);
         QCOMPARE(observed, (QStringList{"EnsureContent", "ReportPlayback"}));
+    }
+    void livePowerObservation()
+    {
+        auto server = QDBusConnection::connectToBus(qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"), "power-peer");
+        const auto path = QStringLiteral("/org/aeriallock/Aerial1");
+        const auto name = QStringLiteral("org.aeriallock.Aerial1");
+        HintPeer peer;
+        peer.observedPower = "battery";
+        QVERIFY(server.registerVirtualObject(path, &peer));
+        QVERIFY(server.registerService(name));
+        CompanionContentClient client(QDBusConnection::sessionBus());
+        QCOMPARE(client.power(), "unknown");
+        client.observePower();
+        QTRY_COMPARE(client.power(), "battery");
+        QCOMPARE(peer.calls.first().arguments(), (QVariantList{name, QStringLiteral("Observations")}));
+        const auto update = [&](const QDBusConnection &sender, const QVariantMap &facts, const QStringList &invalid) {
+            auto signal = QDBusMessage::createSignal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged");
+            signal << name << facts << invalid;
+            return sender.send(signal);
+        };
+        QVERIFY(update(server, {{"Observations", QVariantMap{{"power", "ac"}}}}, {}));
+        QTRY_COMPARE(client.power(), "ac");
+        QVERIFY(update(server, {}, {"Observations"}));
+        QTRY_COMPARE(client.power(), "battery");
+        QVERIFY(update(server, {{"Observations", QVariantMap{{"power", "other"}}}}, {}));
+        QTRY_COMPARE(client.power(), "unknown");
+        QVERIFY(update(server, {{"Observations", QVariantMap{{"power", "ac"}}}}, {}));
+        QTRY_COMPARE(client.power(), "ac");
+        QVERIFY(server.unregisterService(name));
+        QTRY_COMPARE(client.power(), "unknown");
+        server.unregisterObject(path);
+        QDBusConnection::disconnectFromBus("power-peer");
     }
 };
 

@@ -44,6 +44,7 @@ Module {
         exports: ["AerialLock.Native/StillImageResolver 1.0"]
         Property { name: "sources"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
         Property { name: "kinds"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "pending"; type: "bool"; isReadonly: true; notify: "changed" }
         Signal { name: "changed" }
         Method {
             name: "refresh"
@@ -63,6 +64,9 @@ Module {
         name: "CompanionContentClient"
         prototype: "QObject"
         exports: ["AerialLock.Native/CompanionClient 1.0"]
+        Property { name: "power"; type: "QString"; isReadonly: true; notify: "powerChanged" }
+        Signal { name: "powerChanged" }
+        Method { name: "observePower" }
         Method {
             name: "ensureContent"
             Parameter { name: "bundle"; type: "QString" }
@@ -91,6 +95,7 @@ Module {
         }
         Method { name: "forSource"; type: "QVariantList"; Parameter { name: "sourceId"; type: "QString" } }
         Method { name: "lookup"; type: "QVariantMap"; Parameter { name: "path"; type: "QString" } }
+        Method { name: "stillFor"; type: "QVariantMap"; Parameter { name: "path"; type: "QString" } }
         Method { name: "reportPlayback"; Parameter { name: "path"; type: "QString" } }
         Method { name: "available"; type: "bool"; Parameter { name: "path"; type: "QString" } }
         Method { name: "playbackStartIndex"; type: "int"; Parameter { name: "count"; type: "int" } }

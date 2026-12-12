@@ -14,6 +14,8 @@ Item {
     // entry replaces, the rest append. Missing files/dirs are skipped by
     // mpv (error + advance), never a crash.
     property var items: []
+    property var initialStill: ({})
+    property bool waitingForStillHandoff: false
     property bool stopped: false
     // Native media failure (core or renderer) is final for this background:
     // the surface keeps its fallback background; authentication is unaffected.
@@ -103,8 +105,14 @@ Item {
     // not construction.
     function applySource() {
         resetPresentation()
+        waitingForStillHandoff = false
         if (playbackDemand === "stop" || items.length === 0)
             return
+        const offset = PlaybackDemand.handoffOffset(items, initialStill)
+        if (offset > 0 && !videoPlayer.rendererReady) {
+            waitingForStillHandoff = true
+            return
+        }
         var first = true
         activePath = items[0].path || ""
         for (let i = 0; i < items.length; i++) {
@@ -113,6 +121,12 @@ Item {
                 continue
             if (it.kind === "dir")
                 videoPlayer.loadDirectory(it.path, filters, first ? "replace" : "append", "name")
+            else if (first && offset > 0) {
+                // Per-file options affect only the still's own opener. Start
+                // there before its first frame, not with a visible late seek.
+                if (videoPlayer.commandAsync(["loadfile", it.path, "replace", "-1", "start=" + offset + ",hr-seek=yes"]) < 0)
+                    videoPlayer.load(it.path, "replace")
+            }
             else
                 videoPlayer.load(it.path, first ? "replace" : "append")
             first = false
@@ -224,7 +238,10 @@ Item {
         }
         onMpvPropertyReadFinished: (id, error, value) => root.receiveDecoderReply(id, error, value)
         onHasVideoChanged: if (!hasVideo) root.resetPresentation()
-        onRendererReadyChanged: if (!rendererReady) root.resetPresentation()
+        onRendererReadyChanged: {
+            if (!rendererReady) root.resetPresentation()
+            else if (root.waitingForStillHandoff) root.applySource()
+        }
         // endFile distinguishes unusable content from core/render failures and
         // ordinary EOF/stop. The selection owner, not this scenery component,
         // decides the next local candidate. Defer replacement out of mpv's event.

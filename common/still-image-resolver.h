@@ -11,6 +11,7 @@ class StillImageResolver : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap sources READ sources NOTIFY changed)
     Q_PROPERTY(QVariantMap kinds READ kinds NOTIFY changed)
+    Q_PROPERTY(bool pending READ pending NOTIFY changed)
 public:
     explicit StillImageResolver(QObject *parent = nullptr);
     QVariantMap sources() const { return resolved.sources; }

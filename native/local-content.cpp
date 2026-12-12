@@ -2,6 +2,7 @@
 #include "local-content.moc"
 #include "../common/bundled-themes.h"
 #include "../common/daylight-record.h"
+#include "../common/still-record.h"
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -24,6 +25,7 @@ void LocalContent::freeze(const QString &cacheRoot, const QString &stateRoot, co
         snapshot = std::make_unique<Aerial::ContentSnapshot>(cacheRoot, generation);
     } else snapshot = std::make_unique<Aerial::ContentSnapshot>(cacheRoot);
     const Aerial::OwnedDirectory daylight(QFileInfo(cacheRoot).absolutePath() + "/daylight");
+    stillRoot = QFileInfo(cacheRoot).absolutePath() + "/stills";
     for (const auto &value : snapshot->forSources(QJsonArray::fromVariantList(sources))) {
         auto entry = value.toObject();
         const auto category = Aerial::readDaylight(daylight, entry.value("key").toString());
@@ -59,6 +61,15 @@ QVariantMap LocalContent::lookup(const QString &path) const
             {"timeOfDay", metadata.value("timeOfDay").toString()}};
     }
     return {};
+}
+
+QVariantMap LocalContent::stillFor(const QString &path) const
+{
+    const auto key = lookup(path).value("assetKey").toString();
+    if (key.isEmpty()) return {};
+    const auto still = Aerial::readStill(Aerial::OwnedDirectory(stillRoot), key);
+    if (still.path.isEmpty()) return {};
+    return {{"clip", path}, {"path", still.path}, {"time", still.time}};
 }
 
 QString LocalContent::lastPlayedPath() const

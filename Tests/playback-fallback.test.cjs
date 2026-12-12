@@ -29,6 +29,16 @@ function startEpisode(content, ring) {
 }
 const paths = value => Array.from(value, item => item.path)
 
+test('firstStill takes the first ready receipt in playlist order', () => {
+    const content = owner('')
+    const receipt = {path: '/still.jpg', clip: '/other', time: 0.3}
+    const queried = []
+    content.managed.stillFor = path => { queried.push(path); return path === '/other' ? receipt : {} }
+    assert.equal(content.firstStill([{path: '/last'}, {path: '/other'}, {path: '/unused'}]), receipt)
+    assert.deepEqual(queried, ['/last', '/other'])
+    assert.equal(content.firstStill([{path: '/last'}]).path, undefined)
+})
+
 function publication({ enabled = true, scheme = 1, ready = true, receipt = '', pending = false, draws = 0 } = {}) {
     const context = owner('')
     const bySource = {

@@ -11,6 +11,7 @@ Item {
 
     required property Services.LockContext context
     property var theme: null
+    property bool showingVideoOrStill: context?.video.hasVideo ?? false
 
     readonly property var reservations: theme?.detailsOccupied ?? null
     readonly property var centerAnchor: theme?.detailsCenterAnchor ?? null
@@ -19,7 +20,7 @@ Item {
     readonly property real padding: Math.ceil(pixelSize / 2)
     readonly property var surface: ({width, height, inset: Math.ceil(pixelSize), gap: padding})
     readonly property var blocks: context ? Placement.detailsBlocks({
-        enabled: reservations !== null && context.details.enabled && context.video.hasVideo,
+        enabled: reservations !== null && context.details.enabled && showingVideoOrStill,
         name: {show: context.details.showName && !!context.video.name, position: context.details.namePosition},
         caption: {show: context.details.showCaptions && !!context.poi.text, position: context.details.captionPosition}
     }) : []

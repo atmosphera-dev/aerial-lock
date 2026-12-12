@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import AerialLock.Native
+import "BackgroundChain.js" as BackgroundChain
 import "PlaybackDemand.js" as PlaybackDemand
 import "ClockFonts.js" as ClockFontLogic
 import Quickshell.Wayland
@@ -155,6 +156,26 @@ Scope {
     // dependency (README).
     readonly property var bgItems: sourceCache.playlist
     readonly property bool hasBackground: sourceCache.resolved && bgItems.length > 0
+    readonly property string pictureStart: root.config.data.fallbackBackground?.mode ?? "desktop"
+    readonly property string chosenImagePath: root.config.data.fallbackBackground?.imagePath ?? ""
+    readonly property var stillClip: pictureStart === "still" ? sourceCache.firstStill(bgItems) : ({})
+    readonly property string stillPath: stillClip.path ?? ""
+    readonly property string videoState: BackgroundChain.videoState({
+        videoEnabled: root.config.data.lockScreen?.video?.enabled ?? true,
+        videoOnBattery: root.config.data.lockScreen?.video?.onBattery ?? true,
+        power: companion.power, clipsReady: root.hasBackground
+    })
+    readonly property string videoDetailsPath: selectedBackground?.presented ? (selectedBackground.currentFilename || "")
+        : pictureKindForScreen(selectedSurface?.screen) === "still" ? (stillClip.clip ?? "") : ""
+    readonly property real videoDetailsPosition: selectedBackground?.presented ? selectedBackground.position
+        : videoDetailsPath ? (stillClip.time ?? 0) : 0
+    onVideoDetailsPathChanged: updateVideoInfo(videoDetailsPath)
+    onVideoDetailsPositionChanged: updatePoi(videoDetailsPosition)
+    onStillPathChanged: refreshStillImages()
+    onVideoStateChanged: {
+        if (videoState !== "plays" && sourceCache.resolved)
+            logger.i("playback", "video off reason=" + (videoState === "off" ? "setting" : videoState))
+    }
     readonly property var selectedSurface: {
         var usable = root.usableSurfaces()
         for (let i = 0; i < usable.length; i++) {
@@ -176,13 +197,16 @@ Scope {
     }
 
     function refreshStillImages() {
-        const fallback = root.config.data.fallbackBackground
-        if (fallback && fallback.mode !== "solid")
-            stillImages.refresh(fallback.mode, fallback.imagePath, Quickshell.screens.map(screen => screen.name))
+        stillImages.refreshCandidates(BackgroundChain.picturesFrom(pictureStart), stillPath, chosenImagePath,
+                                      Quickshell.screens.map(screen => screen.name))
     }
 
     function stillSourceForScreen(screen) {
         return screen ? (stillImages.sources[screen.name] || "") : ""
+    }
+
+    function pictureKindForScreen(screen) {
+        return screen ? (stillImages.kinds[screen.name] || "solid") : "solid"
     }
 
     StillImageResolver { id: stillImages }
@@ -456,16 +480,6 @@ Scope {
     Binding { target: lockContext.video; property: "path"; value: root.selectedBackground ? root.selectedBackground.currentFilename : "" }
     Binding { target: lockContext.video; property: "accent"; value: root.selectedBackground ? root.selectedBackground.accentColor : "transparent" }
 
-    Connections {
-        target: lockContext.video
-        function onPathChanged() { root.updateVideoInfo(lockContext.video.path) }
-    }
-
-    Connections {
-        target: lockContext.video
-        function onPositionChanged() { root.updatePoi(lockContext.video.position) }
-    }
-
     function dismissRequested() {
         logger.d("Lock", "dismissRequested received")
         if (root.config.buildFlags.debugAllowDismiss) {
@@ -500,7 +514,7 @@ Scope {
         logger.d("LockContext", "video: id=" + lockContext.video.id
                  + " name=" + lockContext.video.name
                  + " source=" + lockContext.video.sourceName)
-        updatePoi(lockContext.video.position)
+        updatePoi(root.videoDetailsPosition)
     }
 
     function updatePoi(position) {
@@ -686,6 +700,7 @@ Scope {
         root.tryResolvePanel()
         root.enterPrompting("", "initial-prompt")
         root.refreshStillImages()
+        companion.observePower()
     }
 
     Connections {
@@ -706,14 +721,20 @@ Scope {
             id: lockSurface
             readonly property color configuredColor: root.config.data.backgroundColor
             color: Qt.rgba(configuredColor.r, configuredColor.g, configuredColor.b, 1)
+            readonly property string pictureKind: root.pictureKindForScreen(screen)
+            onPictureKindChanged: reportPictureKind(screen)
 
             property bool complete: false
             function register() {
                 if (complete)
                     root.registerSurface(lockSurface, lockSurface.screen, lockSurface.contentItem, bgLoader.background)
             }
-            Component.onCompleted: { complete = true; register() }
-            onScreenChanged: register()
+            function reportPictureKind(targetScreen: var): void {
+                if (complete && targetScreen)
+                    root.logger.i("background", "step=" + pictureKind + " output=" + targetScreen.name)
+            }
+            Component.onCompleted: { complete = true; register(); reportPictureKind(screen) }
+            onScreenChanged: { register(); reportPictureKind(screen) }
             Component.onDestruction: root.unregisterSurface(lockSurface)
 
             // Only these native windows are eligible for pre-focus key
@@ -772,7 +793,9 @@ Scope {
                 id: bgLoader
                 anchors.fill: parent
                 z: background && background.presented ? 0 : -2
-                active: root.hasBackground
+                readonly property string demand: PlaybackDemand.playbackDemand({released: !root.locked,
+                    terminalFailure: false, power: outputPower.power, videoState: root.videoState})
+                active: demand !== "stop" && (!root.stillPath || !stillImages.pending)
                 source: "LockBackground.qml"
                 readonly property LockBackground background: item as LockBackground
                 property string reportedTrack: ""
@@ -802,11 +825,12 @@ Scope {
                 onLoaded: {
                     background.playbackDemand = Qt.binding(function () {
                         return PlaybackDemand.playbackDemand({released: !root.locked || background.stopped,
-                            terminalFailure: background.mediaFailed, power: outputPower.power})
+                            terminalFailure: background.mediaFailed, power: outputPower.power, videoState: root.videoState})
                     })
                     bgLoader.reportPowerSource(lockSurface.screen)
                     // LockBackground.applySource() runs on the items change;
                     // the list is final by the time the Loader activates.
+                    background.initialStill = lockSurface.pictureKind === "still" ? root.stillClip : ({})
                     background.items = Qt.binding(function () { return root.bgItems })
                     background.playbackFailed.connect(function (path) {
                         sourceCache.playbackFailed(path)
@@ -842,6 +866,7 @@ Scope {
                 anchors.fill: parent
                 z: 1
                 context: lockContext
+                showingVideoOrStill: bgLoader.background?.presented || lockSurface.pictureKind === "still"
                 theme: root.selectedSurface?.surface === lockSurface ? themeHost.detailsTheme : null
             }
 
