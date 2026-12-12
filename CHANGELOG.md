@@ -12,17 +12,21 @@ Notable user-facing changes are recorded here, following
   unchanged.
 - The locker logs the decoder in use. Settings warns when the last playback
   used software decoding; dismissing the banner holds until the result changes.
-- Settings has six Viewfinder pages, including day-grouped Activity, download
-  progress and speed, and a lock screen preview with a freeze control. About > Formats sets
-  the region, 12/24-hour clock and decimal or binary storage units
-  (`60442a3`, `064d993`, `f665e0c`).
+- Settings has six redesigned pages. Downloads shows progress and speed and
+  offers storage limits up to 1 TB as well as a Custom limit. Overview has the
+  tray switch, Settings folder, Restart service and Formats (region, clock and
+  storage units).
 - Ready downloads have poster thumbnails. Existing managed clips are backfilled
   after a service restart. `aerialctl content clips` lists ready clips and
-  `aerialctl activity` shows or clears the saved history (`e71a03f`, `0130bac`).
-- Activity separates completed work from problems that need action, groups
-  recurring unresolved problems, and keeps routine waits out of history.
-- Video details offer name, caption, or both, and five placements. All bundled
-  previews render the real theme, including when the clock is frozen.
+  `aerialctl activity` shows or clears the saved history.
+- Activity groups entries by day, separates completed work from problems that
+  need action, combines recurring unresolved problems, and omits routine waits.
+- Choose a clock font per theme and preview the real bundled themes with a live
+  or frozen clock. Place the video name and timed caption independently: the
+  defaults are bottom left for the name and bottom right for the caption.
+  Center placement follows the login card in Material You and the date in
+  Clockwork. An optional source label can accompany the details. Apple titles
+  and captions use the configured language when available.
 - Close Settings with the rail button, Ctrl+W, or Esc. Esc closes an open
   drawer or dialog first.
 - Ready managed clips report sampled brightness as day, night, mixed or unknown
@@ -33,15 +37,13 @@ Notable user-facing changes are recorded here, following
 - **Random theme for each lock** picks one bundled theme for all monitors and
   keeps it across locker retries. Previewing a theme does not change the saved
   fixed theme.
-- Bundled lock themes support independent clock font choices and optional
-  video titles, timed captions and source labels. Apple titles and captions
-  use the configured language when available (`9b4adca`, `383af62`).
 
 ### Changed
 
-- The app has a new icon. The tray uses a separate status glyph and requests
-  focus without an activation token. On Wayland, focus of an already-visible
-  window is up to the compositor (`ab9b626`, `1f58f09`).
+- The app has a new icon. The tray uses that full-colour icon, with overlays
+  for states such as downloading, paused and needs attention. Clicking the icon
+  opens Settings.
+  On Wayland, focusing an already-open window is up to the compositor.
 - When no video is ready, the default is desktop wallpaper, falling back to
   the background color if no supported wallpaper is found. Explicit choices stay unchanged.
 - Automatic and manual video downloads default to 5 MiB/s. Change the limit in
@@ -53,6 +55,7 @@ Notable user-facing changes are recorded here, following
 
 - Locking shows the background first, without flashing the built-in prompt
   before a ready theme. A slow or failed theme still gets the built-in prompt.
+- `aerialctl status` reports the installed package version.
 
 ## [0.4.2] - 2026-12-05
 
