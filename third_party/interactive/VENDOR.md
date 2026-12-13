@@ -15,3 +15,4 @@ LICENSE and README.md. No source files are omitted.
 Refresh from the Aerial repository: `Scripts/update-interactive v0.1.1`.
 Patch: v0.1.1/0001-reserve-banner-action.patch 3910f8c64f40f869ad128dbf89f81a5c7d8db6b3224e7f5e0cae73aedafe89ca
 Patch: v0.1.1/0002-opaque-hsv-color-picker.patch b87075476bc276d40b92f56783fbad2b6fa256a38c09d4abd44db79f71aa39de
+Patch: v0.1.1/0002a-shader-dependencies.patch 1dcd3f7c023d7f0785e502c85781734d50b75ffc18be806fd8026c527613d81b

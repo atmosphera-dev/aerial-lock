@@ -98,6 +98,73 @@ def touch_after_outputs(header, *outputs):
         time.sleep(.01)
 
 
+def settings_resource_bytes(fixture, resource):
+    """Read the resource object linked into the Make-built Settings executable."""
+    objects = list((fixture.tree / "build/settings/CMakeFiles/aerial-settings-resources.dir").rglob("qrc_ui.cpp.o"))
+    assert len(objects) == 1, objects
+    reader = fixture.root / "settings-resource-reader"
+    flags = shlex.split(subprocess.check_output(
+        ["pkg-config", "--cflags", "--libs", "Qt6Core"], text=True, timeout=10))
+    subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++17", "-fPIC",
+                    str(fixture.tree / "Tests/settings-resource-reader.cpp"), str(objects[0]),
+                    "-o", str(reader), *flags], check=True, timeout=60)
+    return subprocess.check_output([str(reader), resource], timeout=10)
+
+
+def settings_header_invalidation(fixture, prefix, header, consumers):
+    """Outer Make must rebuild Settings and every named header consumer."""
+    build = fixture.tree / "build/settings"
+    nested_settings = build / "aerial-settings"
+    objects = [build / "CMakeFiles" / consumer for consumer in consumers]
+    outputs = [nested_settings, *objects]
+    before = [path.stat().st_mtime_ns for path in outputs]
+    touch_after_outputs(fixture.tree / header, fixture.tree / "settings/aerial-settings", *outputs)
+    fixture.make(prefix, "settings/aerial-settings")
+    for output, stamp in zip(outputs, before):
+        assert output.stat().st_mtime_ns > stamp, f"{header} left Settings consumer stale: {output}"
+
+
+def settings_vendor_reconfigure(fixture, prefix):
+    """Observe vendor CMake evaluation without requiring an incidental relink."""
+    source = fixture.tree / "third_party/interactive/src/components/CMakeLists.txt"
+    witness = fixture.tree / "build/settings/interactive/src/components/aerial-reconfigure-witness"
+    original = source.read_bytes()
+    assert not witness.exists(), "vendor reconfigure witness already exists"
+    try:
+        source.write_bytes(original + b'\nfile(WRITE "${CMAKE_CURRENT_BINARY_DIR}/aerial-reconfigure-witness" "vendor-reconfigured")\n')
+        fixture.make(prefix, "settings/aerial-settings")
+        assert witness.read_text() == "vendor-reconfigured", "outer Make did not evaluate vendor CMake input"
+    finally:
+        source.write_bytes(original)
+        fixture.make(prefix, "settings/aerial-settings")
+
+
+def settings_resources(fixture, prefix):
+    """External qrc inputs must reach the consumer through outer Make alone."""
+    tree = fixture.tree
+    outputs = [tree / "settings/aerial-settings", tree / "build/settings/aerial-settings"]
+    for source_name, resource, marker in (
+            ("Modules/Lock/BackgroundChain.js", ":/Modules/Lock/BackgroundChain.js", b"\n// resource graph fixture\n"),
+            ("docs/third-party-notices.md", ":/settings/third-party-notices.md", b"\nResource graph notice fixture.\n")):
+        source_file = tree / source_name
+        original = source_file.read_bytes()
+        assert settings_resource_bytes(fixture, resource) == original
+        source_file.write_bytes(original + marker)
+        touch_after_outputs(source_file, *outputs)
+        try:
+            fixture.make(prefix, "settings/aerial-settings")
+            assert settings_resource_bytes(fixture, resource) == original + marker
+            stamps = [path.stat().st_mtime_ns for path in outputs]
+            fixture.make(prefix, "settings/aerial-settings")
+            assert stamps == [path.stat().st_mtime_ns for path in outputs], "no-op Settings build changed output timestamps"
+            assert settings_resource_bytes(fixture, resource) == original + marker
+        finally:
+            source_file.write_bytes(original)
+            touch_after_outputs(source_file, *outputs)
+            fixture.make(prefix, "settings/aerial-settings")
+        assert settings_resource_bytes(fixture, resource) == original
+
+
 FOREIGN = ("share/applications/foreign.desktop", "share/icons/hicolor/scalable/apps/foreign.svg",
            "share/icons/hicolor/scalable/status/foreign-symbolic.svg", "share/dbus-1/services/org.example.Foreign.service",
            "lib/systemd/user/foreign.service")
@@ -173,18 +240,20 @@ def paths(fixture, runtime):
     assert after == [p.stat().st_mtime_ns for p in objects], "unchanged configuration rebuilt native objects"
     if fixture.settings:
         assert settings.stat().st_mtime_ns == settings_after, "unchanged configuration rebuilt the settings app"
+        settings_resources(fixture, b)
         # Make must see vendor-only inputs, not just the app's own sources.
         vendor = tree / "third_party/interactive/src"
         for name, owner in (("controls/DialogButtonBoxLayout.h", "controls"),
                             ("controls/IAButton.qml", "controls"),
-                            ("foundation/icons/check.svg", "foundation"),
-                            ("components/CMakeLists.txt", None)):
+                            ("foundation/shaders/icon-tint.frag", "foundation"),
+                            ("foundation/icons/check.svg", "foundation")):
             backing = tree / "build/settings/interactive/lib" / ("libinteractive_" + str(owner) + ".so")
             outputs = [settings] + ([backing] if owner else [])
             before_vendor = [path.stat().st_mtime_ns for path in outputs]
             touch_after_outputs(vendor / name, *outputs)
             make(b, "settings/aerial-settings")
             assert all(path.stat().st_mtime_ns > stamp for path, stamp in zip(outputs, before_vendor)), name
+        settings_vendor_reconfigure(fixture, b)
     # Registration embeds LocalConfig/ConfigDocument's layout; it must rebuild
     # for a transitive header edit, including one not named in its manual rule.
     registration = tree / "build/surface-input.o"
@@ -195,14 +264,11 @@ def paths(fixture, runtime):
     assert registration.stat().st_mtime_ns > before_registration, "transitive config layout left stale QML registration"
     assert "common/config-document.h" in (tree / "build/surface-input.d").read_text()
     if fixture.settings:
-        nested_settings = tree / "build/settings/aerial-settings"
-        settings_object = tree / "build/settings/CMakeFiles/aerial-settings.dir/main.cpp.o"
-        settings_before = nested_settings.stat().st_mtime_ns
-        object_before = settings_object.stat().st_mtime_ns
-        touch_after_outputs(tree / "native/shell-dir.h", settings, nested_settings, settings_object)
-        make(b, "settings/aerial-settings")
-        assert nested_settings.stat().st_mtime_ns > settings_before, "external shell-dir header left the nested settings app stale"
-        assert settings_object.stat().st_mtime_ns > object_before, "external shell-dir header did not recompile its consumer"
+        settings_header_invalidation(fixture, b, "native/shell-dir.h",
+                                     ("aerial-settings.dir/main.cpp.o",))
+        settings_header_invalidation(fixture, b, "common/bundled-themes.h",
+                                     ("aerial-settings-core.dir/theme-preview.cpp.o",
+                                      "aerial-settings-core.dir/theme-catalog.cpp.o"))
     wrapper = root / "cxx-wrapper"
     calls = root / "wrapper-calls.log"
     calls.unlink(missing_ok=True)

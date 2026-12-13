@@ -43,9 +43,20 @@ target_sources(interactive_foundation PRIVATE
 )
 target_include_directories(interactive_foundation PRIVATE "${material_color_utilities_dir}")
 
-qt_add_shaders(interactive_foundation ia_icon_shaders
+set(icon_tint_source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/icon-tint.frag")
+set(icon_tint_shader "${CMAKE_CURRENT_BINARY_DIR}/.qsb/shaders/icon-tint.frag.qsb")
+# This shader has no includes. Declare its complete input directly: Qt 6.12.1
+# qsb writes unescaped whitespace into its optional dependency file.
+add_custom_command(OUTPUT "${icon_tint_shader}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/.qsb/shaders"
+    COMMAND Qt6::qsb --glsl 100es,120,150 --hlsl 50 --msl 12 -o "${icon_tint_shader}" "${icon_tint_source}"
+    DEPENDS "${icon_tint_source}" Qt6::qsb
+    VERBATIM
+)
+set_source_files_properties("${icon_tint_shader}" PROPERTIES QT_RESOURCE_ALIAS "shaders/icon-tint.frag.qsb")
+qt_add_resources(interactive_foundation ia_icon_shaders
     PREFIX "/qt/qml/InterActive/Foundation"
-    FILES shaders/icon-tint.frag
+    FILES "${icon_tint_shader}"
 )
 
 include(GenerateExportHeader)

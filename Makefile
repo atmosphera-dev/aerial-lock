@@ -398,12 +398,13 @@ $(OBJDIR)/settings-config: force-native-config | $(OBJDIR)
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
 
 ifeq ($(BUILD_SETTINGS),1)
-# The optional CMake project include is a file, even when its path has spaces.
-settings/aerial-settings: native/shell-dir.h common/bundled-themes.h $(CLIENT_ARCHIVE) $(STILL_IMAGE_SOURCES) $(PLAYABLE_VIDEO_SOURCES) $(APPEARANCE_SOURCES) $(shell find settings third_party/interactive -type f ! -name aerial-settings) $(OBJDIR)/settings-config $(subst $(space),\$(space),$(CMAKE_PROJECT_InterActive_INCLUDE))
+# CMake/Ninja owns the complete resource graph; always enter its incremental build.
+.PHONY: settings/aerial-settings
+settings/aerial-settings: native/shell-dir.h common/bundled-themes.h $(CLIENT_ARCHIVE) $(OBJDIR)/settings-config
 	cmake -S settings -B "$(SETTINGS_BUILD)" -G Ninja -DCMAKE_CXX_COMPILER="$(CMAKE_CXX_COMPILER)" -DCMAKE_CXX_COMPILER_LAUNCHER="$(CMAKE_CXX_LAUNCHER)" -DCMAKE_CXX_FLAGS="$(CMAKE_CXX_ARGUMENTS) $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS)" -DCMAKE_EXE_LINKER_FLAGS="$(LDFLAGS)" -DCMAKE_SHARED_LINKER_FLAGS="$(LDFLAGS)" -DCMAKE_MODULE_LINKER_FLAGS="$(LDFLAGS)" -DAERIAL_COMPANION_DATADIR="$(DATADIR)" -DAERIAL_CLIENT_ARCHIVE="$(abspath $(CLIENT_ARCHIVE))" -DCMAKE_INSTALL_PREFIX="$(PREFIX)" -DAERIAL_SETTINGS_BINDIR="$(BINDIR)" -DAERIAL_INTERACTIVE_ROOT="$(INTERACTIVE_ROOT)" \
 		-DCMAKE_PROJECT_InterActive_INCLUDE="$(CMAKE_PROJECT_InterActive_INCLUDE)"
 	cmake --build "$(SETTINGS_BUILD)" -j2
-	cp "$(SETTINGS_BUILD)/aerial-settings" $@
+	@if [ ! -e "$@" ] || [ "$(SETTINGS_BUILD)/aerial-settings" -nt "$@" ]; then cp "$(SETTINGS_BUILD)/aerial-settings" "$@"; fi
 	ln -sfn "$(abspath $(SETTINGS_BUILD)/interactive)" settings/interactive
 else
 settings/aerial-settings:

@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 project(aerial_settings LANGUAGES CXX)
+# GNU linker's depfile splits archive paths containing spaces. CMake already
+# tracks these targets and the imported client archive as link prerequisites.
+if(CMAKE_CURRENT_SOURCE_DIR MATCHES " " OR CMAKE_CURRENT_BINARY_DIR MATCHES " "
+        OR AERIAL_CLIENT_ARCHIVE MATCHES " ")
+    set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)
+endif()
 find_package(Qt6 6.12.0 REQUIRED COMPONENTS Core Gui Widgets DBus Network Qml Quick QuickControls2)
 get_filename_component(AERIAL_SETTINGS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(AERIAL_SETTINGS_BINDIR "${CMAKE_INSTALL_PREFIX}/bin" CACHE PATH "Settings executable directory")
