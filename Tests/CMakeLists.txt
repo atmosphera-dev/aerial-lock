@@ -488,6 +488,9 @@ add_test(NAME supervisor-failures
 add_test(NAME script-arguments
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-script-arguments.py"
             "${AERIAL_LOCK_SOURCE}")
+add_test(NAME installed-wrappers
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-installed-wrappers.py"
+            "${AERIAL_LOCK_SOURCE}")
 add_test(NAME source-tree COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-source-tree.py")
 # Preserve the original incremental sequence without placing every full rebuild
 # under one CTest deadline. Fixture prerequisites also support focused -R runs.

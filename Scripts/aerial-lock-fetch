@@ -1,6 +1,7 @@
 #!/bin/sh
 # Compatibility frontend. The companion alone owns acquisition and settings.
 set -eu
+aerial_peer='aerialctl'
 
 usage() {
     cat >&2 <<'EOF'
@@ -32,8 +33,8 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-command -v aerialctl >/dev/null 2>&1 || {
+command -v "$aerial_peer" >/dev/null 2>&1 || {
     echo 'aerial-lock-fetch: aerialctl is not installed or is not in PATH' >&2
     exit 1
 }
-exec aerialctl fetch --wait --limit "$limit"
+exec "$aerial_peer" fetch --wait --limit "$limit"

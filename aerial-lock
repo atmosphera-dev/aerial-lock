@@ -3,4 +3,5 @@
 # launches the shared guarded runner, respawns on abnormal death (limit 3),
 # then reports whether guard protection failed or recovery is needed. Set AERIAL_LOCK_SHELL to point it at
 # a different shell directory during development.
-exec aerial-lock-supervisor "$@"
+aerial_peer='aerial-lock-supervisor'
+exec "$aerial_peer" "$@"

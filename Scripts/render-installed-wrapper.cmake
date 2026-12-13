@@ -1,0 +1,17 @@
+# Render source wrappers without interpreting a configured peer as shell syntax.
+function(render_installed_wrapper source output peer)
+    if(NOT IS_ABSOLUTE "${peer}")
+        message(FATAL_ERROR "Installed wrapper peer must be an absolute path")
+    endif()
+    file(READ "${source}" wrapper)
+    string(REGEX MATCHALL "\naerial_peer='[^'\n]*'\n" assignments "${wrapper}")
+    list(LENGTH assignments count)
+    if(NOT count EQUAL 1)
+        message(FATAL_ERROR "Source wrapper must declare exactly one default aerial_peer")
+    endif()
+    string(REPLACE "'" "'\"'\"'" quoted_peer "${peer}")
+    string(REPLACE "${assignments}" "\naerial_peer='${quoted_peer}'\n" wrapper "${wrapper}")
+    file(WRITE "${output}" "${wrapper}")
+endfunction()
+
+render_installed_wrapper("${SOURCE}" "${OUTPUT}" "${PEER}")

@@ -69,6 +69,7 @@ COMPANION_OBJS := $(OBJDIR)/aerial-main.o $(OBJDIR)/config-repository.o $(OBJDIR
 CLIENT_BUILD := $(OBJDIR)/client
 empty :=
 space := $(empty) $(empty)
+shell_quote = '$(subst ','"'"',$(1))'
 # Keep the actual compiler stable when a launcher is added to CXX. Changing
 # CMAKE_CXX_COMPILER to the wrapper resets CMake's cache and drops its arguments.
 # CXX is a program chain followed by compiler options. The final program is
@@ -476,7 +477,12 @@ $(OBJDIR)/media-probe.o: companion/media-probe.cpp companion/daylight-sampling.h
 companion/aerial-media-probe: $(PROBE_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(PROBE_OBJS) $$(pkg-config --libs Qt6Core libavformat libavcodec libavutil libswscale)
 
-install: all
+.PHONY: installed-wrappers
+installed-wrappers: | $(OBJDIR)
+	cmake $(call shell_quote,-DSOURCE=$(CURDIR)/aerial-lock) $(call shell_quote,-DOUTPUT=$(abspath $(OBJDIR))/aerial-lock) $(call shell_quote,-DPEER=$(BINDIR)/aerial-lock-supervisor) -P Scripts/render-installed-wrapper.cmake
+	cmake $(call shell_quote,-DSOURCE=$(CURDIR)/Scripts/aerial-lock-fetch) $(call shell_quote,-DOUTPUT=$(abspath $(OBJDIR))/aerial-lock-fetch) $(call shell_quote,-DPEER=$(BINDIR)/aerialctl) -P Scripts/render-installed-wrapper.cmake
+
+install: all installed-wrappers
 	install -d "$(DESTDIR)$(DATADIR)"
 	@if [ -n "$$VERSION" ]; then \
 		printf '%s\n' "$$VERSION" > "$(DESTDIR)$(DATADIR)/VERSION" && \
@@ -546,7 +552,7 @@ install: all
 	install -m 644 Config/pam-limits.json "$(DESTDIR)$(CONFDIR)/"
 	install -m 644 Config/build-flags.json "$(DESTDIR)$(CONFDIR)/"
 	install -m 644 Config/i18n/en.json "$(DESTDIR)$(I18NDIR)/"
-	install -m 755 aerial-lock "$(DESTDIR)$(BINDIR)/aerial-lock"
+	install -m 755 "$(OBJDIR)/aerial-lock" "$(DESTDIR)$(BINDIR)/aerial-lock"
 	install -m 755 cli/aerialctl "$(DESTDIR)$(BINDIR)/aerialctl"
 ifeq ($(BUILD_SETTINGS),1)
 	DESTDIR="$(DESTDIR)" cmake --install "$(SETTINGS_BUILD)" --component aerial-settings
@@ -556,7 +562,7 @@ ifeq ($(BUILD_SETTINGS),1)
 		install -Dm644 "settings/assets/icons/$$size.png" "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${size}x$${size}/apps/org.aeriallock.AerialSettings.png"; \
 	done
 endif
-	install -m 755 Scripts/aerial-lock-fetch "$(DESTDIR)$(BINDIR)/aerial-lock-fetch"
+	install -m 755 "$(OBJDIR)/aerial-lock-fetch" "$(DESTDIR)$(BINDIR)/aerial-lock-fetch"
 	install -m 755 recovery/aerial-unlock "$(DESTDIR)$(BINDIR)/aerial-unlock"
 	install -m 755 supervisor/aerial-lock-supervisor "$(DESTDIR)$(BINDIR)/aerial-lock-supervisor"
 	install -m 755 idle/aerial-idle "$(DESTDIR)$(BINDIR)/aerial-idle"
@@ -644,6 +650,7 @@ clean:
 	rm -f $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS)
 	rm -f emergency/aerial-lock-emergency emergency/ext-session-lock-v1-client.h emergency/ext-session-lock-v1-protocol.c $(EMERGENCY_OBJS)
 	rm -f $(OBJDIR)/native-config $(OBJDIR)/native-config.tmp $(OBJDIR)/aerial-idle.service
+	rm -f "$(OBJDIR)/aerial-lock" "$(OBJDIR)/aerial-lock-fetch"
 	rm -f $(OBJDIR)/aerial.service $(OBJDIR)/org.aeriallock.Aerial1.service $(OBJDIR)/aerial-tray.service $(OBJDIR)/org.aeriallock.AerialSettings.service
 	rm -f companion/aerial $(COMPANION_OBJS) $(OBJDIR)/local-config.o $(OBJDIR)/local-config.moc $(OBJDIR)/config-repository.moc $(OBJDIR)/service.moc $(OBJDIR)/companion_adaptor.cpp $(OBJDIR)/companion_adaptor.h $(OBJDIR)/moc_companion_adaptor.cpp
 	rm -f companion/aerial-media-probe $(CONTENT_OBJS) $(PROBE_OBJS)
