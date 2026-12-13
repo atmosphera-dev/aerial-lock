@@ -46,6 +46,50 @@ QJsonObject mediaEntry(const Representation &rep, const QJsonObject &probe, qint
         {"metadata", rep.metadata}, {"probe", probe}, {"completedAt", now}, {"identity", identity}};
 }
 QByteArray encoded(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
+
+WriteFit reserveAdmission(quint64 bytes, quint64 available, quint64 reserve, quint64 *diskNeeded = nullptr)
+{
+    const bool fits = available >= reserve && bytes <= available - reserve;
+    if (diskNeeded) *diskNeeded = fits ? 0 : reserve + std::min(bytes, std::numeric_limits<quint64>::max() - reserve);
+    return fits ? WriteFit::Fits : WriteFit::DiskPressure;
+}
+
+void recordPruneFailure(QJsonObject &result, WriteFit failure, quint64 diskNeeded)
+{
+    result["error"] = failure == WriteFit::DiskPressure ? "DiskPressure" : "StorageError";
+    if (failure == WriteFit::DiskPressure) result["diskNeeded"] = double(diskNeeded);
+    else result.remove("diskNeeded");
+}
+
+QJsonObject pruneRemoval(const QJsonObject &entry, qint64 bytes, const QString &posterPath)
+{
+    return {{"key", entry.value("key")}, {"name", entry.value("details").toObject().value("name").toString()},
+        {"bytes", bytes}, {"posterPath", posterPath}};
+}
+
+void recordPruneRemoval(QJsonObject &result, const QJsonObject &report)
+{
+    result["removedBytes"] = result.value("removedBytes").toInteger() + report.value("bytes").toInteger();
+    result["removedFiles"] = result.value("removedFiles").toInt() + 1;
+    auto entries = result.value("removed").toArray();
+    entries.append(report);
+    result["removed"] = entries;
+}
+
+QJsonObject finalizePruneResult(const QJsonObject &result, EvictionBlock *block)
+{
+    if (block) {
+        block->error = result.value("error").toString();
+        if (block->error.isEmpty() && result.value("protected").toBool()) block->error = "PlaybackProtected";
+        const auto needed = result.value("diskNeeded").toDouble();
+        // JSON represents the saturated unsigned requirement as a number. Do
+        // not convert its rounded 2^64 boundary back with an overflowing cast.
+        block->diskNeeded = needed >= double(std::numeric_limits<quint64>::max())
+            ? std::numeric_limits<quint64>::max() : quint64(std::max(0., needed));
+    }
+    return result;
+}
+
 bool generationPath(const QString &path)
 {
     const auto hash = path.mid(12, 64);
@@ -379,16 +423,14 @@ bool CacheStore::updateFile(const QString &relative)
 bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap, WriteFit *failure, quint64 *diskNeeded)
 {
     if (failure) *failure = WriteFit::StorageError;
+    if (diskNeeded) *diskNeeded = 0;
     if (!checkFile(relative)) return false;
     if (!recovering) {
         const auto available = directory.available();
-        const auto fit = bypassCap
-            ? (available >= freeReserve && quint64(bytes.size()) <= available - freeReserve ? WriteFit::Fits : WriteFit::DiskPressure)
-            : writeFit(bytes.size(), false, usage(), available);
+        const auto managed = bypassCap ? WriteFit::Fits : managedWriteFit(bytes.size(), false, usage());
+        const auto fit = managed == WriteFit::Fits ? reserveAdmission(bytes.size(), available, freeReserve, diskNeeded) : managed;
         if (fit != WriteFit::Fits) {
             if (failure) *failure = fit;
-            if (fit == WriteFit::DiskPressure && diskNeeded)
-                *diskNeeded = freeReserve + std::min<quint64>(bytes.size(), std::numeric_limits<quint64>::max() - freeReserve);
             return false;
         }
     }
@@ -399,6 +441,12 @@ bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, b
     }
     if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) { invalidateUsage(); owned = false; }
     return false;
+}
+
+bool CacheStore::replaceSidecar(const OwnedDirectory &destination, const QString &relative, const QByteArray &bytes) const
+{
+    return reserveAdmission(bytes.size(), destination.available(), freeReserve) == WriteFit::Fits
+        && destination.replace(relative, bytes);
 }
 
 bool CacheStore::renameFile(const QString &from, const QString &to)
@@ -427,7 +475,7 @@ bool CacheStore::prepareTransaction(const QString &operation, const QJsonObject 
     return true;
 }
 
-bool CacheStore::recoverTransaction()
+bool CacheStore::recoverTransaction(QJsonObject *pruneResult)
 {
     if (pending.isEmpty()) return true;
     const auto entry = pending.value("entry").toObject();
@@ -450,8 +498,17 @@ bool CacheStore::recoverTransaction()
         const auto closeLock = qScopeGuard([lock] { close(lock); });
         // A surviving reader may still reopen this old generation. Leave its
         // receipt/bytes counted and inhibit growth until maintenance can retry.
-        if (flock(lock, LOCK_EX | LOCK_NB) != 0) return true;
-        if (directory.identity(object, st) && (!matches(st, entry) || !removeFile(object))) return false;
+        if (flock(lock, LOCK_EX | LOCK_NB) != 0) return errno == EWOULDBLOCK;
+        const auto identity = directory.inspect(object, st);
+        if (identity == OwnedDirectory::Entry::Unsafe) return false;
+        if (identity == OwnedDirectory::Entry::File) {
+            if (!matches(st, entry)) return false;
+            const auto report = pruneRemoval(entry, st.st_size, posterFile(key));
+            bool unlinked = false;
+            const bool durable = removeFile(object, &unlinked);
+            if (pruneResult && unlinked) recordPruneRemoval(*pruneResult, report);
+            if (!durable) return false;
+        }
         removeSidecars(key); // Disposable metadata never holds the video transaction open.
     }
     // A previous unlink may have happened without its directory sync. Before
@@ -477,7 +534,7 @@ WriteFit CacheStore::writeFit(quint64 bytes, bool useReservation, const CacheUsa
 {
     const auto managed = managedWriteFit(bytes, useReservation, used);
     if (managed != WriteFit::Fits) return managed;
-    return available >= freeReserve && bytes <= available - freeReserve ? WriteFit::Fits : WriteFit::DiskPressure;
+    return reserveAdmission(bytes, available, freeReserve);
 }
 
 WriteFit CacheStore::managedWriteFit(quint64 bytes, bool useReservation, const CacheUsage &used) const
@@ -844,8 +901,9 @@ bool CacheStore::accountAppend(int fd, const QString &path, const struct stat &b
     return false;
 }
 
-bool CacheStore::removeFile(const QString &relative)
+bool CacheStore::removeFile(const QString &relative, bool *unlinked)
 {
+    if (unlinked) *unlinked = false;
     if (!checkFile(relative)) return false;
     struct stat st{};
     if (recovering) {
@@ -856,6 +914,7 @@ bool CacheStore::removeFile(const QString &relative)
         st = *expected;
     }
     const bool removed = directory.remove(relative, st);
+    if (unlinked) *unlinked = directory.lastMutation() != OwnedDirectory::Mutation::NotApplied;
     if (!removed && directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) { invalidateUsage(); owned = false; }
     return removed && updateFile(relative);
 }
@@ -955,7 +1014,7 @@ bool CacheStore::storePoster(const QString &key, const QByteArray &bytes)
 {
     if (!contentKey(key) || !contains(key)) return false;
     if (!posterFile(key).isEmpty()) return true;
-    if (thumbnails && validJpeg(bytes, maximumPosterBytes, posterExtent, true) && thumbnails->replace(posterName(key), bytes)) {
+    if (thumbnails && validJpeg(bytes, maximumPosterBytes, posterExtent, true) && replaceSidecar(*thumbnails, posterName(key), bytes)) {
         QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
         return true;
     }
@@ -983,13 +1042,13 @@ bool CacheStore::storeBackfilledPosterTime(const QString &key, double time, cons
     // Do not attach a timestamp to an older JPEG unless this pass reproduced
     // it. In particular, never borrow a time from a different frame.
     if (thumbnails->read(posterName(key), maximumPosterBytes) != poster) return false;
-    return thumbnails->replace(posterTimeName(key), encoded({{"version", 1}, {"posterTime", time}, {"digest", contentDigest(poster)}}));
+    return replaceSidecar(*thumbnails, posterTimeName(key), encoded({{"version", 1}, {"posterTime", time}, {"digest", contentDigest(poster)}}));
 }
 
 bool CacheStore::storeDaylight(const QString &key, const QString &value)
 {
     return daylight && classifiedDaylight(value) && contains(key) && readDaylight(*daylight, key).isEmpty()
-        && daylight->replace(daylightFileName(key), encoded({{"version", daylightVersion}, {"class", value}}));
+        && replaceSidecar(*daylight, daylightFileName(key), encoded({{"version", daylightVersion}, {"class", value}}));
 }
 
 bool CacheStore::storeStill(const QString &key, const QByteArray &bytes, double time)
@@ -998,8 +1057,8 @@ bool CacheStore::storeStill(const QString &key, const QByteArray &bytes, double 
         || !stillRecord(key).path.isEmpty() || !validJpeg(bytes, maximumStillBytes, stillExtent, false)) return false;
     const auto jpg = key + ".jpg";
     struct stat st{};
-    return stills->replace(jpg, bytes) && stills->identity(jpg, st)
-        && stills->replace(key + ".json", encoded({{"version", 1}, {"time", time}, {"identity", stillIdentity(st)}}));
+    return replaceSidecar(*stills, jpg, bytes) && stills->identity(jpg, st)
+        && replaceSidecar(*stills, key + ".json", encoded({{"version", 1}, {"time", time}, {"identity", stillIdentity(st)}}));
 }
 
 void CacheStore::storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster, const QByteArray &still)
@@ -1136,9 +1195,8 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
         if (shrinking && !canWrite(bytes.size())) {
             const auto available = directory.available();
             const auto staged = quint64(bytes.size() + pointer.size());
-            if (available < freeReserve || staged > available - freeReserve) {
+            if (reserveAdmission(staged, available, freeReserve, diskNeeded) != WriteFit::Fits) {
                 if (failure) *failure = WriteFit::DiskPressure;
-                if (diskNeeded) *diskNeeded = freeReserve + std::min(staged, std::numeric_limits<quint64>::max() - freeReserve);
                 return false;
             }
         }
@@ -1147,7 +1205,10 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
     if (existing && directory.read(relative, 8 * 1024 * 1024) != bytes) return false;
     observe("generation");
     if (!replaceFile("committed.json", commitBytes, shrinking, failure, diskNeeded)) {
-        if (owned && !existing) removeFile(relative);
+        if (owned && !existing && !removeFile(relative)) {
+            if (failure) *failure = WriteFit::StorageError;
+            if (diskNeeded) *diskNeeded = 0;
+        }
         return false;
     }
     indexCommitted = true;
@@ -1157,105 +1218,115 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
     return true;
 }
 
-QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, quint64 needed, EvictionBlock *block)
+QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, quint64 needed, EvictionBlock *block,
+    const QHash<QString, qint64> &playedAt)
 {
     QJsonObject result{{"removedBytes", qint64(0)}, {"removedFiles", 0}, {"protected", false}, {"dryRun", dryRun}, {"removed", QJsonArray{}}};
-    if (!checkChanges()) { result["error"] = "StorageError"; return result; }
+    if (!checkChanges()) { result["error"] = "StorageError"; return finalizePruneResult(result, block); }
     if (!pending.isEmpty()) {
-        if (!dryRun && !recoverTransaction()) { owned = false; result["error"] = "StorageError"; return result; }
-        if (!pending.isEmpty()) { result["protected"] = true; return result; }
+        if (!dryRun && !recoverTransaction(&result)) { owned = false; result["error"] = "StorageError"; return finalizePruneResult(result, block); }
+        if (!pending.isEmpty()) { result["protected"] = true; return finalizePruneResult(result, block); }
     }
     const int lock = directory.open("playback.lock", O_RDWR);
-    if (!owned || lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) {
-        if (block && owned && lock >= 0 && errno == EWOULDBLOCK) block->error = "PlaybackProtected";
-        if (lock >= 0) close(lock);
-        result["protected"] = true; return result;
+    const auto closeLock = qScopeGuard([lock] { if (lock >= 0) close(lock); });
+    if (!owned || lock < 0) {
+        result["error"] = "StorageError"; return finalizePruneResult(result, block);
     }
-    quint64 removed = 0;
-    QJsonArray removedEntries;
-    int removedFiles = 0;
+    if (flock(lock, LOCK_EX | LOCK_NB)) {
+        if (errno == EWOULDBLOCK) result["protected"] = true;
+        else result["error"] = "StorageError";
+        return finalizePruneResult(result, block);
+    }
     auto candidates = verified;
     // Protect the last fallback the consumer can actually use, not a clip from
     // a removed source. The playback lock still protects every old generation.
     const auto usable = [this](const QJsonObject &entry) {
         return !playbackSources || playbackSources->contains(entry.value("sourceId").toString());
     };
-    while (!candidates.isEmpty()) {
+    while (!candidates.isEmpty() && (!needed || quint64(result.value("removedBytes").toInteger()) < needed)) {
         const auto usableCount = std::count_if(candidates.begin(), candidates.end(), [&](const QJsonValue &entry) { return usable(entry.toObject()); });
         qsizetype selected = -1;
         qint64 oldest = std::numeric_limits<qint64>::max();
+        QString selectedKey;
         for (qsizetype i = 0; i < candidates.size(); ++i) {
             const auto entry = candidates.at(i).toObject();
-            if (protectedKeys.contains(entry.value("key").toString())) continue;
+            const auto key = entry.value("key").toString();
+            if (protectedKeys.contains(key)) continue;
             if (usable(entry) && usableCount <= 1) continue;
-            const auto timestamp = entry.value("playedAt").toInteger(entry.value("completedAt").toInteger());
-            if (timestamp < oldest) { oldest = timestamp; selected = i; }
+            const auto timestamp = std::max(playedAt.value(key), entry.value("completedAt").toInteger());
+            if (selected < 0 || timestamp < oldest || (timestamp == oldest && key < selectedKey)) {
+                oldest = timestamp; selected = i; selectedKey = key;
+            }
         }
         if (selected < 0) break;
         const auto entry = candidates.takeAt(selected).toObject();
         struct stat st{};
         const auto relative = entry.value("path").toString();
-        if (!directory.identity(relative, st) || !matches(st, entry)) break;
+        if (!directory.identity(relative, st) || !matches(st, entry)) { result["error"] = "StorageError"; break; }
         const auto key = entry.value("key").toString();
-        const QJsonObject report{{"key", key}, {"name", entry.value("details").toObject().value("name").toString()},
-            {"bytes", qint64(st.st_size)}, {"posterPath", posterFile(key)}};
+        const auto report = pruneRemoval(entry, st.st_size, posterFile(key));
         if (!dryRun) {
             WriteFit failure = WriteFit::StorageError;
             quint64 diskNeeded = 0;
             if (!prepareTransaction("remove", entry, true, &failure, &diskNeeded)) {
-                if (block && failure == WriteFit::DiskPressure) *block = {"DiskPressure", diskNeeded};
+                recordPruneFailure(result, failure, diskNeeded);
                 break;
             }
             const auto old = completed;
             completed.removeAt(entryOffset(completed, entry.value("key").toString()));
             if (!persistIndex(true, &failure, &diskNeeded)) {
-                if (!indexCommitted && owned) { completed = old; removeFile("pending.json"); }
+                if (!indexCommitted && owned) {
+                    completed = old;
+                    if (!removeFile("pending.json")) { owned = false; failure = WriteFit::StorageError; }
+                }
                 else owned = false;
-                if (block && owned && failure == WriteFit::DiskPressure) *block = {"DiskPressure", diskNeeded};
+                recordPruneFailure(result, owned ? failure : WriteFit::StorageError, diskNeeded);
                 break;
             }
             verified = candidates;
-            if (!removeFile(relative)) {
-                pending = metadata("pending.json"); break;
+            bool unlinked = false;
+            const bool durable = removeFile(relative, &unlinked);
+            if (unlinked) recordPruneRemoval(result, report);
+            if (!durable) {
+                pending = metadata("pending.json"); result["error"] = "StorageError"; break;
             }
-            removed += st.st_size;
-            removedEntries.append(report);
-            ++removedFiles;
             removeSidecars(key);
             observe("removed");
             if (!removeFile("pending.json")) { owned = false; break; }
-        } else {
-            removed += st.st_size;
-            removedEntries.append(report);
-            ++removedFiles;
-        }
-        if (needed && removed >= needed) break;
+        } else recordPruneRemoval(result, report);
     }
     // Old generations can be removed only under the same reader lock. Their
     // filenames are hashes and identities are rechecked at deletion time.
     if (!dryRun && owned && pending.isEmpty()) {
         const auto current = metadata("current.json").value("generation").toString();
         const auto generations = ledger.generations;
-        for (const auto &relative : generations) if (relative != "generations/" + current + ".json") removeFile(relative);
+        for (const auto &relative : generations) {
+            if (relative != "generations/" + current + ".json" && !removeFile(relative)) {
+                recordPruneFailure(result, WriteFit::StorageError, 0); break;
+            }
+        }
     }
-    close(lock);
-    if (!owned) result["error"] = "StorageError";
-    result["removedBytes"] = qint64(removed);
-    result["removedFiles"] = removedFiles;
-    result["removed"] = removedEntries;
-    return result;
+    if (!owned) recordPruneFailure(result, WriteFit::StorageError, 0);
+    return finalizePruneResult(result, block);
 }
 
 bool CacheStore::evict(const QString &key, EvictionBlock *block)
 {
     if (block) *block = {"StorageError"};
-    if (!contains(key)) return !containsReceipt(key);
+    if (!contains(key)) {
+        const bool absent = !containsReceipt(key);
+        if (absent && block) *block = {};
+        return absent;
+    }
     QSet<QString> protectedKeys;
     for (const auto &value : completed) {
         const auto candidate = value.toObject().value("key").toString();
         if (candidate != key) protectedKeys.insert(candidate);
     }
     const auto result = prune(false, protectedKeys, 1, block);
-    return !result.value("protected").toBool() && result.value("removedBytes").toInteger() > 0 && !contains(key);
+    const bool removed = !result.contains("error") && !result.value("protected").toBool()
+        && result.value("removedBytes").toInteger() > 0 && !contains(key);
+    if (!removed && block && block->error.isEmpty()) block->error = "StorageError";
+    return removed;
 }
 }

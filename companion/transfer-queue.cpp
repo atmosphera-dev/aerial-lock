@@ -237,9 +237,19 @@ void TransferQueue::admitAutomatic()
     submit("automatic", {});
 }
 
+QHash<QString, qint64> TransferQueue::playbackRecency() const
+{
+    QHash<QString, qint64> played;
+    for (const auto &value : cache.entries()) {
+        const auto key = value.toObject().value("key").toString();
+        played.insert(key, state.playedAt(key));
+    }
+    return played;
+}
+
 QJsonObject TransferQueue::reclaim(EvictionBlock &block, const QSet<QString> &protectedKeys, quint64 needed)
 {
-    return cache.prune(false, protectedKeys, needed, &block);
+    return cache.prune(false, protectedKeys, needed, &block, playbackRecency());
 }
 
 qint64 TransferQueue::rotationDeadline() const
@@ -511,7 +521,10 @@ void TransferQueue::evaluate()
             EvictionBlock block;
             const auto maintenance = reclaim(block, {}, usage.bytes - maximum);
             if (maintenance.value("removedBytes").toInteger() > 0) emit contentChanged();
-            if (maintenance.contains("error")) { publishState("error", maintenance.value("error").toString()); return; }
+            const auto error = maintenance.value("error").toString();
+            // Reserve refusal defers automatic maintenance until free space
+            // changes; explicit prune/acquisition jobs retain that failure.
+            if (!error.isEmpty() && error != "DiskPressure") { publishState("error", error); return; }
             overCap = cache.usage().bytes > maximum;
             if (overCap) rememberCapacity("OverCap", maintenance.value("protected").toBool(), block.diskNeeded);
         }
@@ -713,7 +726,7 @@ void TransferQueue::plan()
         && std::exchange(cachedWakeSettings, std::nullopt) == capacitySettings(doc.effective);
     sources.clear(); catalogue.clear(); attempted.clear(); available.clear(); sourceIndex = 0;
     if (current.value("kind") == "prune") {
-        const auto result = cache.prune(current.value("dryRun").toBool());
+        const auto result = cache.prune(current.value("dryRun").toBool(), {}, 0, nullptr, playbackRecency());
         current["prune"] = result; emit contentChanged(); finish(result.value("error").toString()); return;
     }
     if (!doc.acquisitionAllowed()) { finish("InvalidConfig"); return; }
@@ -926,10 +939,11 @@ void TransferQueue::nextTransfer()
         if (useful.size() < cache.entries().size()) {
             EvictionBlock block;
             const auto reclaimed = reclaim(block, useful);
-            if (reclaimed.contains("error")) { finish("StorageError"); return; }
             reader = reclaimed.value("protected").toBool();
+            if (reclaimed.value("removedBytes").toInteger() > 0) emit contentChanged();
+            if (reclaimed.contains("error")) { finish(reclaimed.value("error").toString(), reader, block.diskNeeded); return; }
             if (reclaimed.value("removedBytes").toInteger() > 0) {
-                emit contentChanged(); assessment = {};
+                assessment = {};
                 candidate = std::find_if(plan.candidates.begin(), plan.candidates.end(), [&](const Representation &rep) { return fits(rep); });
             }
             if (block.diskNeeded && (!assessment.diskNeeded || block.diskNeeded < assessment.diskNeeded))

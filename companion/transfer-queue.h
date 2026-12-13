@@ -73,6 +73,7 @@ private:
     void cancelProbeBackfill();
     void nextManifest();
     void admitAutomatic();
+    QHash<QString, qint64> playbackRecency() const;
     QJsonObject reclaim(EvictionBlock &block, const QSet<QString> &protectedKeys = {}, quint64 needed = 0);
     void rememberCapacity(const QString &reason, bool reader = false, quint64 diskNeeded = 0,
         const QList<ManagedCapBlocker> &managedCap = {});

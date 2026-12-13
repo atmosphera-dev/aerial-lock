@@ -64,7 +64,8 @@ public:
     int openCommittedForProbe(const QString &key) const;
     bool discardPartial(const QString &key);
     bool reconcile(const QSet<QString> &manifestPaths, const QSet<QString> &representationKeys);
-    QJsonObject prune(bool dryRun, const QSet<QString> &protectedKeys = {}, quint64 needed = 0, EvictionBlock *block = nullptr);
+    QJsonObject prune(bool dryRun, const QSet<QString> &protectedKeys = {}, quint64 needed = 0, EvictionBlock *block = nullptr,
+        const QHash<QString, qint64> &playedAt = {});
     bool evict(const QString &key, EvictionBlock *block = nullptr);
     // Called only at the queue's idle boundary, before starting new work.
     bool maintainWhenIdle();
@@ -101,15 +102,16 @@ private:
     QString checkPartial(int fd);
     bool replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap = false,
         WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
+    bool replaceSidecar(const OwnedDirectory &destination, const QString &relative, const QByteArray &bytes) const;
     bool renameFile(const QString &from, const QString &to);
-    bool removeFile(const QString &relative);
+    bool removeFile(const QString &relative, bool *unlinked = nullptr);
     void removeSidecars(const QString &key);
     void reconcileSidecars();
     void reportPosterFailure(const QString &key);
     bool storeDaylight(const QString &key, const QString &value);
     bool storeBackfilledPosterTime(const QString &key, double time, const QByteArray &poster);
     bool storeStill(const QString &key, const QByteArray &bytes, double time);
-    bool recoverTransaction();
+    bool recoverTransaction(QJsonObject *pruneResult = nullptr);
     bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
         WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);

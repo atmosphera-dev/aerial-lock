@@ -25,6 +25,7 @@
 #include <limits>
 #include <sys/file.h>
 #include <sys/inotify.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -34,6 +35,25 @@ static unsigned directoryReads;
 static std::function<void()> observeDirectoryRead;
 static std::function<void(const QByteArray &)> observeDirectoryEntry;
 static bool failNextInotify;
+static bool failNextPlaybackLock;
+static std::function<void(int, struct statvfs &)> availableOverride;
+
+extern "C" int flock(int fd, int operation) noexcept
+{
+    static const auto next = reinterpret_cast<decltype(&flock)>(dlsym(RTLD_NEXT, "flock"));
+    if (failNextPlaybackLock && QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)).endsWith("/playback.lock")) {
+        failNextPlaybackLock = false; errno = EIO; return -1;
+    }
+    return next(fd, operation);
+}
+
+extern "C" int fstatvfs(int fd, struct statvfs *stats) noexcept
+{
+    static const auto next = reinterpret_cast<decltype(&fstatvfs)>(dlsym(RTLD_NEXT, "fstatvfs"));
+    const int result = next(fd, stats);
+    if (!result && availableOverride) availableOverride(fd, *stats);
+    return result;
+}
 
 extern "C" int inotify_init1(int flags) noexcept
 {
@@ -256,13 +276,156 @@ private slots:
         QVERIFY(cache.playbackBlocked() == false);
         const auto reserve = cache.diskAvailable() + 1024 * 1024;
         cache.configure(1000000, reserve);
+        const auto direct = cache.prune(false);
+        QCOMPARE(direct.value("error").toString(), QString("DiskPressure"));
+        QCOMPARE(direct.value("removedFiles").toInt(), 0);
+        QVERIFY(direct.value("removed").toArray().isEmpty());
         EvictionBlock block;
+        const auto reported = cache.prune(false, {}, 0, &block);
+        QCOMPARE(reported, direct);
+        QCOMPARE(block.error, direct.value("error").toString());
+        QCOMPARE(block.diskNeeded, quint64(direct.value("diskNeeded").toInteger()));
         QVERIFY(!cache.evict(a.key, &block));
         QCOMPARE(block.error, QString("DiskPressure"));
         QVERIFY(block.diskNeeded > reserve);
         QVERIFY(cache.contains(a.key) && cache.contains(b.key));
         cache.configure(1000000, 0);
         QVERIFY(cache.evict(a.key, &block)); QVERIFY(!cache.contains(a.key)); QVERIFY(cache.contains(b.key));
+        QVERIFY(block.error.isEmpty()); QCOMPARE(block.diskNeeded, quint64(0));
+    }
+
+    void reserveAdmissionCountsTemporaryBytes()
+    {
+        QTemporaryDir root; CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        const QJsonObject before{{"value", "old"}}, after{{"value", "new"}};
+        QVERIFY(cache.writeMetadata("manifests/replace.json", before));
+        const auto bytes = quint64(QJsonDocument(after).toJson(QJsonDocument::Compact).size());
+        quint64 available = 100 + bytes - 1;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == cache.path()) {
+                stats.f_frsize = 1; stats.f_bavail = available;
+            }
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        cache.configure(1000000, 100);
+        WriteFit failure = WriteFit::Fits; quint64 needed = 0;
+        QVERIFY(!cache.writeMetadata("manifests/replace.json", after, &failure, &needed));
+        QCOMPARE(failure, WriteFit::DiskPressure); QCOMPARE(needed, 100 + bytes);
+        QCOMPARE(cache.metadata("manifests/replace.json"), before);
+        ++available;
+        QVERIFY(cache.writeMetadata("manifests/replace.json", after, &failure, &needed));
+        QCOMPARE(failure, WriteFit::Fits); QCOMPARE(needed, quint64(0));
+        QCOMPARE(cache.metadata("manifests/replace.json"), after);
+    }
+
+    void pruneProtectionAndFailures_data()
+    {
+        QTest::addColumn<QString>("stage");
+        for (const auto *stage : {"reader", "lock-error", "identity", "index", "unlink", "unlink-sync", "receipt", "generation-cleanup", "later-removal"})
+            QTest::newRow(stage) << QString(stage);
+    }
+
+    void pruneProtectionAndFailures()
+    {
+        QFETCH(QString, stage);
+        QTemporaryDir root; QVERIFY(root.isValid());
+        const auto path = root.path() + "/cache";
+        const auto first = representation("first"), second = representation("second"), last = representation("last");
+        bool armed = false, faulted = false;
+        int removals = 0;
+        CacheStore cache(path, std::nullopt, [&](const QString &step) {
+            if (!armed) return;
+            if (stage == "index" && step == "prepared") cache.configure(1000000, std::numeric_limits<quint64>::max());
+            if (stage == "unlink" && step == "published") {
+                QVERIFY(QFile::remove(path + "/objects/" + first.key + ".media"));
+                QVERIFY(QDir().mkdir(path + "/objects/" + first.key + ".media"));
+            }
+            if (step != "removed") return;
+            ++removals;
+            if (stage == "receipt") {
+                QVERIFY(QFile::remove(path + "/pending.json"));
+                QVERIFY(QDir().mkdir(path + "/pending.json"));
+            }
+            if (stage == "later-removal" && removals == 1)
+                cache.configure(1000000, std::numeric_limits<quint64>::max());
+        });
+        cache.configure(1000000, 0);
+        QVERIFY(publish(cache, first, 1)); QVERIFY(publish(cache, second, 2)); QVERIFY(publish(cache, last, 3));
+        const auto before = cache.entries();
+        auto reader = stage == "reader" ? std::make_unique<ContentSnapshot>(path) : nullptr;
+        if (reader) QVERIFY(reader->valid());
+        if (stage == "identity") {
+            const OwnedDirectory files(path);
+            QVERIFY(files.replace("objects/" + first.key + ".media", "replaced"));
+        }
+        armed = true;
+        failNextPlaybackLock = stage == "lock-error";
+        const auto clearLockFault = qScopeGuard([] { failNextPlaybackLock = false; });
+        SyncFault fault([&](int fd) {
+            const auto target = QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd));
+            const bool trigger = (stage == "unlink-sync" && target == path + "/objects")
+                || (stage == "generation-cleanup" && removals == 1 && target == path + "/generations");
+            if (!trigger || faulted) return false;
+            faulted = true; return true;
+        });
+        EvictionBlock block{"stale", 123};
+        const auto result = cache.prune(false, {}, stage == "later-removal" ? 0 : 1, &block);
+        QVERIFY(!failNextPlaybackLock);
+        const bool protectedResult = stage == "reader";
+        const bool diskPressure = stage == "index" || stage == "later-removal";
+        QCOMPARE(result.value("protected").toBool(), protectedResult);
+        QCOMPARE(result.value("error").toString(), protectedResult ? QString() : diskPressure ? QString("DiskPressure") : QString("StorageError"));
+        QCOMPARE(block.error, protectedResult ? QString("PlaybackProtected") : result.value("error").toString());
+        const int removed = stage == "unlink-sync" || stage == "receipt" || stage == "generation-cleanup" || stage == "later-removal" ? 1 : 0;
+        QCOMPARE(result.value("removedFiles").toInt(), removed);
+        QCOMPARE(result.value("removedBytes").toInteger(), qint64(removed * 4096));
+        QCOMPARE(result.value("removed").toArray().size(), removed);
+        if (removed) QVERIFY(!QFileInfo::exists(path + "/objects/" + first.key + ".media"));
+        if (protectedResult) QCOMPARE(cache.entries(), before);
+        if (diskPressure) QCOMPARE(block.diskNeeded, std::numeric_limits<quint64>::max());
+        else QCOMPARE(block.diskNeeded, quint64(0));
+        if (stage == "unlink-sync" || stage == "generation-cleanup") QVERIFY(faulted);
+    }
+
+    void evictionRetainsCleanupFailure()
+    {
+        QTemporaryDir root; const auto path = root.path() + "/cache";
+        CacheStore cache(path, std::nullopt, [&](const QString &step) {
+            if (step != "removed") return;
+            QVERIFY(QFile::remove(path + "/pending.json")); QVERIFY(QDir().mkdir(path + "/pending.json"));
+        });
+        cache.configure(1000000, 0);
+        const auto first = representation("first"), second = representation("second");
+        QVERIFY(publish(cache, first, 1)); QVERIFY(publish(cache, second, 2));
+        EvictionBlock block;
+        QVERIFY(!cache.evict(first.key, &block));
+        QCOMPARE(block.error, QString("StorageError"));
+        QVERIFY(!QFileInfo::exists(path + "/objects/" + first.key + ".media"));
+        QVERIFY(QFileInfo::exists(path + "/objects/" + second.key + ".media"));
+    }
+
+    void pruneUsesProjectedRecencyAndKeyOrder()
+    {
+        QTemporaryDir root; CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        const auto old = representation("old"), newer = representation("newer"), last = representation("last");
+        QVERIFY(publish(cache, old, 1)); QVERIFY(publish(cache, newer, 2)); QVERIFY(publish(cache, last, 3));
+        const QHash<QString, qint64> played{{old.key, 100}, {newer.key, 1}};
+        const auto preview = cache.prune(true, {}, 1, nullptr, played);
+        QCOMPARE(preview.value("removed").toArray().first().toObject().value("key").toString(), newer.key);
+        QVERIFY(cache.contains(newer.key));
+        const auto removed = cache.prune(false, {}, 1, nullptr, played);
+        QCOMPARE(removed.value("removed"), preview.value("removed"));
+        QVERIFY(cache.contains(old.key)); QVERIFY(!cache.contains(newer.key));
+        const QHash<QString, qint64> tied{{old.key, 100}, {last.key, 100}};
+        const auto tie = cache.prune(false, {}, 1, nullptr, tied);
+        QCOMPARE(tie.value("removed").toArray().first().toObject().value("key").toString(), std::min(old.key, last.key));
+        EvictionBlock block{"stale", 123};
+        const auto fallback = cache.prune(false, {}, 1, &block, tied);
+        QCOMPARE(fallback.value("removedFiles").toInt(), 0);
+        QVERIFY(!fallback.contains("error")); QVERIFY(block.error.isEmpty()); QCOMPARE(block.diskNeeded, quint64(0));
+        const auto survivor = cache.entries().first().toObject().value("key").toString();
+        QVERIFY(!cache.evict(survivor, &block)); QCOMPARE(block.error, QString("StorageError"));
+        QVERIFY(cache.contains(survivor));
     }
 
     void detachedAncestorBlocksMetadata()
@@ -627,6 +790,110 @@ private slots:
         QVERIFY(!cache.storePoster(second.key, jpeg));
         QVERIFY(cache.posterFile(second.key).isEmpty());
         QVERIFY(cache.contains(second.key));
+    }
+
+    void sidecarsRespectReserveWithoutManagedQuota()
+    {
+        QTemporaryDir root; CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        const auto existing = representation("existing"), missing = representation("missing"), timeOnly = representation("time-only");
+        for (const auto &clip : {existing, missing, timeOnly}) QVERIFY(publish(cache, clip, 1));
+        QImage image(posterExtent, 270, QImage::Format_RGB32); image.fill(Qt::cyan);
+        QByteArray jpeg; QBuffer buffer(&jpeg); QVERIFY(image.save(&buffer, "jpeg", 80));
+        const QJsonObject probe{{"posterTime", 2.}, {"stillTime", 3.}, {"daylight", "day"}};
+        cache.storeBackfill(existing.key, probe, jpeg, jpeg);
+        QVERIFY(cache.storePoster(timeOnly.key, jpeg));
+        const auto keptStill = cache.stillRecord(existing.key).path;
+        QVERIFY(!keptStill.isEmpty());
+        const auto before = cache.usage().bytes;
+        const OwnedDirectory posters(root.path() + "/posters"), stills(root.path() + "/stills"), daylight(root.path() + "/daylight");
+        const auto reserve = std::max({posters.available(), stills.available(), daylight.available()}) + 1024 * 1024;
+        cache.configure(before, reserve);
+        QTest::ignoreMessage(QtWarningMsg, qPrintable("Could not save a poster for clip " + missing.key));
+        QVERIFY(!cache.storePoster(missing.key, jpeg));
+        cache.storeBackfill(missing.key, probe, jpeg, jpeg);
+        cache.storeBackfill(timeOnly.key, probe, jpeg, jpeg);
+        auto changed = probe; changed["posterTime"] = 8.;
+        cache.storeBackfill(existing.key, changed, jpeg, jpeg);
+        QCOMPARE(cache.posterTime(cache.entries().first().toObject()), 2.);
+        QCOMPARE(cache.stillRecord(existing.key).path, keptStill);
+        QCOMPARE(cache.daylightClass(existing.key), QString("day"));
+        QVERIFY(cache.posterFile(missing.key).isEmpty());
+        for (const auto &clip : {missing, timeOnly}) {
+            QVERIFY(posters.read(clip.key + ".json", 4096).isEmpty());
+            QVERIFY(stills.read(clip.key + ".jpg", maximumStillBytes).isEmpty());
+            QVERIFY(stills.read(clip.key + ".json", 4096).isEmpty());
+            QCOMPARE(cache.daylightClass(clip.key), QString("unknown"));
+        }
+        QCOMPARE(cache.usage().bytes, before);
+        cache.configure(before, 0); // Sidecars remain publishable at the managed cap.
+        for (const auto &clip : {missing, timeOnly}) {
+            cache.storeBackfill(clip.key, probe, jpeg, jpeg);
+            QVERIFY(!cache.posterFile(clip.key).isEmpty()); QVERIFY(!cache.stillRecord(clip.key).path.isEmpty());
+            QCOMPARE(cache.daylightClass(clip.key), QString("day"));
+            QVERIFY(!posters.read(clip.key + ".json", 4096).isEmpty());
+        }
+        QCOMPARE(cache.usage().bytes, before); QCOMPARE(cache.usage().bytes, directBytes(cache.path()));
+    }
+
+    void completedMediaSurvivesSidecarReserveRefusal()
+    {
+        QTemporaryDir root; bool refuse = false;
+        CacheStore cache(root.path() + "/cache", std::nullopt, [&](const QString &step) { if (step == "published") refuse = true; });
+        cache.configure(1000000, 0);
+        QImage image(posterExtent, 270, QImage::Format_RGB32); image.fill(Qt::cyan);
+        QByteArray jpeg; QBuffer buffer(&jpeg); QVERIFY(image.save(&buffer, "jpeg", 80));
+        QSet<QString> checked;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            const auto destination = QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd));
+            if (refuse && destination != cache.path()) {
+                checked.insert(destination); stats.f_bavail = 0;
+            }
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        const auto clip = representation("complete");
+        const int fd = cache.openPartial(clip.key, true); QVERIFY(fd >= 0);
+        QVERIFY(cache.append(fd, "media")); cache.closePartial(fd);
+        QTest::ignoreMessage(QtWarningMsg, qPrintable("Could not save a poster for clip " + clip.key));
+        const QJsonObject probe{{"initialFrameDecoded", true}, {"poster", true}, {"posterTime", 1.}, {"stillTime", 2.}, {"daylight", "night"}};
+        QVERIFY(cache.complete(clip, probe, 1, {}, jpeg, jpeg));
+        QVERIFY(cache.contains(clip.key)); QVERIFY(cache.posterFile(clip.key).isEmpty());
+        QVERIFY(cache.stillRecord(clip.key).path.isEmpty()); QCOMPARE(cache.daylightClass(clip.key), QString("unknown"));
+        const QSet<QString> expected{root.path() + "/posters", root.path() + "/stills", root.path() + "/daylight"};
+        QCOMPARE(checked, expected);
+        const auto before = cache.usage().bytes;
+        refuse = false; cache.configure(before, 0);
+        cache.storeBackfill(clip.key, probe, jpeg, jpeg);
+        QVERIFY(!cache.posterFile(clip.key).isEmpty()); QVERIFY(!cache.stillRecord(clip.key).path.isEmpty());
+        QCOMPARE(cache.daylightClass(clip.key), QString("night")); QCOMPARE(cache.usage().bytes, before);
+    }
+
+    void stillReceiptHasIndependentReserveAdmission()
+    {
+        QTemporaryDir root; CacheStore cache(root.path() + "/cache"); cache.configure(1000000, 0);
+        const auto clip = representation("still"); QVERIFY(publish(cache, clip, 1));
+        QImage image(posterExtent, 270, QImage::Format_RGB32); image.fill(Qt::cyan);
+        QByteArray jpeg; QBuffer buffer(&jpeg); QVERIFY(image.save(&buffer, "jpeg", 80));
+        const QJsonObject probe{{"posterTime", 1.}, {"stillTime", 2.}, {"daylight", "day"}};
+        cache.storeBackfill(clip.key, probe, jpeg, jpeg);
+        QVERIFY(!cache.stillRecord(clip.key).path.isEmpty());
+        const OwnedDirectory stills(root.path() + "/stills");
+        const auto oldReceipt = stills.read(clip.key + ".json", 4096);
+        QVERIFY(stills.replace(clip.key + ".jpg", "invalidated"));
+        QVERIFY(cache.stillRecord(clip.key).path.isEmpty());
+        int checks = 0;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) != stills.path()) return;
+            if (++checks == 2) stats.f_bavail = 0;
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        const auto before = cache.usage().bytes; cache.configure(before, 0);
+        cache.storeBackfill(clip.key, probe, jpeg, jpeg);
+        QCOMPARE(checks, 2); QCOMPARE(stills.read(clip.key + ".jpg", maximumStillBytes), jpeg);
+        QCOMPARE(stills.read(clip.key + ".json", 4096), oldReceipt);
+        QVERIFY(cache.stillRecord(clip.key).path.isEmpty());
+        availableOverride = {};
+        cache.storeBackfill(clip.key, probe, jpeg, jpeg);
+        QVERIFY(!cache.stillRecord(clip.key).path.isEmpty()); QCOMPARE(cache.usage().bytes, before);
     }
 
     void localizedGenerationDetails()
@@ -1063,7 +1330,14 @@ private slots:
         const auto victim = path + "/objects/" + representation("first").key + ".media";
         CacheStore recovered(path); QVERIFY(recovered.valid()); recovered.configure(1000000, 0);
         QCOMPARE(recovered.entries().size(), 1);
-        QVERIFY(recovered.prune(false).value("protected").toBool());
+        EvictionBlock block{"stale", 123};
+        for (const bool dryRun : {true, false}) {
+            const auto result = recovered.prune(dryRun, {}, 0, &block);
+            QVERIFY(result.value("protected").toBool()); QVERIFY(!result.contains("error"));
+            QCOMPARE(result.value("removedFiles").toInt(), 0);
+            QCOMPARE(block.error, QString("PlaybackProtected")); QCOMPARE(block.diskNeeded, quint64(0));
+            QVERIFY(QFileInfo::exists(path + "/pending.json"));
+        }
         QVERIFY(!recovered.canWrite(1)); QVERIFY(QFileInfo::exists(victim));
         auto next = std::make_unique<ContentSnapshot>(path); QVERIFY(next->valid()); QCOMPARE(next->entries().size(), 1);
         old.reset();
@@ -1071,7 +1345,11 @@ private slots:
         // deliberately conservatively protects every reader until all release.
         QVERIFY(recovered.prune(false).value("protected").toBool());
         next.reset();
-        QVERIFY(!recovered.prune(false).value("protected").toBool());
+        const auto recoveredRemoval = recovered.prune(false);
+        QVERIFY(!recoveredRemoval.value("protected").toBool()); QVERIFY(!recoveredRemoval.contains("error"));
+        QCOMPARE(recoveredRemoval.value("removedFiles").toInt(), 1);
+        QCOMPARE(recoveredRemoval.value("removedBytes").toInteger(), 4096);
+        QCOMPARE(recoveredRemoval.value("removed").toArray().first().toObject().value("key").toString(), representation("first").key);
         QVERIFY(!QFileInfo::exists(victim)); QVERIFY(!QFileInfo::exists(path + "/pending.json"));
         QVERIFY(recovered.canWrite(1));
     }

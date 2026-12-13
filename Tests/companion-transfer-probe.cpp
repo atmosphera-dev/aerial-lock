@@ -309,6 +309,14 @@ public:
         return QJsonDocument(QJsonObject{{"assets", entries}}).toJson();
     }
     static bool ended(TransferQueue &queue, const QString &job) { return queue.job(job).contains("finishedAt"); }
+    bool seedQueueClip(CacheStore &cache, const Representation &clip, qint64 completedAt)
+    {
+        const int fd = cache.openPartial(clip.key, true);
+        if (fd < 0) return false;
+        const bool written = cache.append(fd, media) && fsync(fd) == 0;
+        cache.closePartial(fd);
+        return written && cache.complete(clip, {{"initialFrameDecoded", true}}, completedAt);
+    }
     struct CommandResult { int code; QByteArray out, error; };
     CommandResult cli(const QProcessEnvironment &environment, const QStringList &arguments, bool legacy = false)
     {
@@ -3434,6 +3442,165 @@ private slots:
         }), 1);
     }
 
+    void manualPruneReportsFailuresAndProgress_data()
+    {
+        QTest::addColumn<QString>("stage");
+        for (const auto *stage : {"reserve", "index", "receipt", "later-removal", "reader", "dry-run"})
+            QTest::newRow(stage) << QString(stage);
+    }
+
+    void manualPruneReportsFailuresAndProgress()
+    {
+        QFETCH(QString, stage);
+        QTemporaryDir directory; HttpFixture server;
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); HttpTransport network;
+        bool armed = false; int removed = 0;
+        CacheStore cache(paths.cache, std::nullopt, [&](const QString &step) {
+            if (!armed) return;
+            if (stage == "index" && step == "prepared") diskFixtureBytes = 0;
+            if (step != "removed") return;
+            ++removed;
+            if (stage == "later-removal" && removed == 1) diskFixtureBytes = 0;
+            if (stage == "receipt") {
+                QVERIFY(QFile::remove(paths.cache + "/pending.json"));
+                QVERIFY(QDir().mkdir(paths.cache + "/pending.json"));
+            }
+        });
+        cache.configure(1000000, 0);
+        cache.setDetailsConfig(config.document().effective.value("language").toString(), {source(server)});
+        const auto first = rep(server.url("/first.mp4")), second = rep(server.url("/second.mp4")), last = rep(server.url("/last.mp4"));
+        QVERIFY(seedQueueClip(cache, first, 1)); QVERIFY(seedQueueClip(cache, second, 2)); QVERIFY(seedQueueClip(cache, last, 3));
+        QVERIFY(cache.publishDetails());
+        diskFixtureRoot = paths.cache; diskFixtureBytes = stage == "reserve" ? 0 : 1000000;
+        const auto clearDiskFixture = qScopeGuard([] { diskFixtureRoot.clear(); });
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        auto reader = stage == "reader" ? std::make_unique<ContentSnapshot>(paths.cache) : nullptr;
+        if (reader) QVERIFY(reader->valid());
+        queue.start(); armed = true;
+        const auto id = queue.prune(stage == "dry-run"); QVERIFY(!id.isEmpty());
+        QTRY_VERIFY(ended(queue, id));
+        const auto job = queue.job(id), result = job.value("prune").toObject();
+        const bool successful = stage == "reader" || stage == "dry-run";
+        const auto error = successful ? QString() : stage == "receipt" ? QString("StorageError") : QString("DiskPressure");
+        QCOMPARE(job.value("state").toString(), successful ? QString("succeeded") : QString("failed"));
+        QCOMPARE(job.value("errorCode").toString(), error); QCOMPARE(result.value("error").toString(), error);
+        const int count = stage == "dry-run" ? 2 : stage == "receipt" || stage == "later-removal" ? 1 : 0;
+        QCOMPARE(result.value("removedFiles").toInt(), count);
+        QCOMPARE(result.value("removedBytes").toInteger(), qint64(count * media.size()));
+        QCOMPARE(result.value("removed").toArray().size(), count);
+        QCOMPARE(result.value("protected").toBool(), stage == "reader");
+        if (error == "DiskPressure") QVERIFY(result.value("diskNeeded").toDouble() > 0);
+        const bool physicallyRemoved = stage == "receipt" || stage == "later-removal";
+        QCOMPARE(QFileInfo::exists(paths.cache + "/objects/" + first.key + ".media"), !physicallyRemoved);
+        if (stage == "reserve" || stage == "index" || stage == "later-removal") {
+            armed = false; diskFixtureBytes = 1000000;
+            const auto retry = queue.prune(false); QVERIFY(!retry.isEmpty()); QTRY_VERIFY(ended(queue, retry));
+            const auto retried = queue.job(retry);
+            QCOMPARE(retried.value("state").toString(), QString("succeeded"));
+            QCOMPARE(retried.value("prune").toObject().value("removedFiles").toInt(), 2 - count);
+            QVERIFY(cache.contains(last.key)); QVERIFY(!cache.contains(first.key)); QVERIFY(!cache.contains(second.key));
+        }
+    }
+
+    void acquisitionReclaimKeepsConcreteError_data()
+    {
+        QTest::addColumn<QString>("error");
+        QTest::newRow("disk") << QString("DiskPressure");
+        QTest::newRow("storage") << QString("StorageError");
+    }
+
+    void acquisitionReclaimKeepsConcreteError()
+    {
+        QFETCH(QString, error);
+        QTemporaryDir directory; HttpFixture server;
+        server.bodies["/fixture.json"] = manifest({"replacement"});
+        server.bodies["/replacement.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); HttpTransport network;
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 100000}}}}).ok());
+        bool armed = false, attempted = false;
+        CacheStore cache(paths.cache, std::nullopt, [&](const QString &step) {
+            if (!armed || step != "prepared") return;
+            attempted = true;
+            if (error == "DiskPressure") diskFixtureBytes = 0;
+            else {
+                QVERIFY(QFile::remove(paths.cache + "/pending.json"));
+                QVERIFY(QDir().mkdir(paths.cache + "/pending.json"));
+            }
+        });
+        cache.configure(1000000, 0);
+        auto obsolete = rep(server.url("/obsolete.mp4")); obsolete.sourceId = "removed-source";
+        QVERIFY(seedQueueClip(cache, obsolete, 1));
+        diskFixtureRoot = paths.cache; diskFixtureBytes = 1000000;
+        const auto clearDiskFixture = qScopeGuard([] { diskFixtureRoot.clear(); });
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        queue.start(); armed = true;
+        const auto id = queue.acquire(); QVERIFY(!id.isEmpty()); QTRY_VERIFY(ended(queue, id));
+        QVERIFY(attempted);
+        QCOMPARE(queue.job(id).value("state").toString(), QString("failed"));
+        QCOMPARE(queue.job(id).value("errorCode").toString(), error);
+        QVERIFY(QFileInfo::exists(paths.cache + "/objects/" + obsolete.key + ".media"));
+        QVERIFY(std::none_of(server.requests.cbegin(), server.requests.cend(), [](const QByteArray &request) {
+            return request.startsWith("GET /replacement.mp4 ");
+        }));
+    }
+
+    void queuePruneUsesDurablePlaybackRecency_data()
+    {
+        QTest::addColumn<bool>("automatic");
+        QTest::newRow("bounded-maintenance") << true;
+        QTest::newRow("manual") << false;
+    }
+
+    void queuePruneUsesDurablePlaybackRecency()
+    {
+        QFETCH(bool, automatic);
+        QTemporaryDir directory; HttpFixture server;
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        cache.configure(1000000, 0);
+        cache.setDetailsConfig(config.document().effective.value("language").toString(), {source(server)});
+        const auto old = rep(server.url("/old.mp4")), newer = rep(server.url("/newer.mp4")), fallback = rep(server.url("/fallback.mp4"));
+        QVERIFY(seedQueueClip(cache, old, 1)); QVERIFY(seedQueueClip(cache, newer, 2)); QVERIFY(seedQueueClip(cache, fallback, 3));
+        QVERIFY(cache.publishDetails());
+        {
+            PlannerState seed(paths.state, [] { return 100000; }, [] { return 0; });
+            QVERIFY(seed.recordPlayback(old.key, 99999)); QVERIFY(seed.recordPlayback(newer.key, 1));
+        }
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        QCOMPARE(state.playedAt(old.key), qint64(99999)); QCOMPARE(state.playedAt(newer.key), qint64(1));
+        if (automatic) {
+            const auto cap = cache.usage().bytes - media.size() / 2;
+            QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", qint64(cap)}}}}).ok());
+        }
+        auto reader = std::make_unique<ContentSnapshot>(paths.cache); QVERIFY(reader->valid());
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        queue.start();
+        if (!automatic) {
+            const auto pinned = queue.prune(false); QVERIFY(!pinned.isEmpty()); QTRY_VERIFY(ended(queue, pinned));
+            QCOMPARE(queue.job(pinned).value("state").toString(), QString("succeeded"));
+            QVERIFY(queue.job(pinned).value("prune").toObject().value("protected").toBool());
+        }
+        for (const auto &clip : {old, newer, fallback}) QVERIFY(QFileInfo::exists(paths.cache + "/objects/" + clip.key + ".media"));
+        reader.reset();
+        if (automatic) {
+            queue.evaluate(); QTRY_COMPARE(cache.entries().size(), 2);
+            QVERIFY(cache.contains(fallback.key));
+        } else {
+            const auto preview = queue.prune(true); QVERIFY(!preview.isEmpty()); QTRY_VERIFY(ended(queue, preview));
+            QCOMPARE(queue.job(preview).value("prune").toObject().value("removed").toArray().first().toObject().value("key").toString(), newer.key);
+            const auto id = queue.prune(false); QVERIFY(!id.isEmpty()); QTRY_VERIFY(ended(queue, id));
+            QCOMPARE(queue.job(id).value("state").toString(), QString("succeeded"));
+            QCOMPARE(cache.entries().size(), 1);
+        }
+        QVERIFY(cache.contains(old.key)); QVERIFY(!cache.contains(newer.key));
+        QVERIFY(QFileInfo::exists(paths.cache + "/objects/" + old.key + ".media"));
+        QVERIFY(!QFileInfo::exists(paths.cache + "/objects/" + newer.key + ".media"));
+    }
+
     void overCapPruneWakesWhenOnlyFreeSpaceChanges()
     {
         QTemporaryDir directory; HttpFixture server; server.media = media;
@@ -3463,8 +3630,24 @@ private slots:
         };
         QCOMPARE(overCap().value("open"), true);
         QCOMPARE(cache.entries(), before);
+        // The storage result remains an explicit failure, while this automatic
+        // maintenance caller retains its existing OverCap presentation.
+        EvictionBlock block;
+        const auto refused = cache.prune(false, {}, cache.usage().bytes - cap, &block);
+        QCOMPARE(refused.value("error").toString(), QString("DiskPressure"));
+        QCOMPARE(refused.value("removedFiles").toInt(), 0);
+        QCOMPARE(block.error, QString("DiskPressure"));
+        QVERIFY(block.diskNeeded > 4096);
+        QCOMPARE(quint64(refused.value("diskNeeded").toInteger()), block.diskNeeded);
         const auto jobsBefore = jobs.size(), requests = server.requests.size();
         queue.evaluate(); queue.ensure(); QCOMPARE(jobs.size(), jobsBefore); QCOMPARE(server.requests.size(), requests);
+        diskFixtureBytes = block.diskNeeded - 1;
+        queue.evaluate(); queue.ensure();
+        QCOMPARE(queue.deferReason(), QString("OverCap"));
+        QCOMPARE(queue.outcome(), QString("storage-limit"));
+        QCOMPARE(overCap().value("open"), true);
+        QCOMPARE(cache.entries(), before);
+        QCOMPARE(jobs.size(), jobsBefore); QCOMPARE(server.requests.size(), requests);
         diskFixtureBytes = 1000000;
         queue.evaluate();
         QTRY_COMPARE(cache.entries().size(), 1);
