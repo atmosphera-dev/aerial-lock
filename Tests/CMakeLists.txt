@@ -7,6 +7,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(AERIAL_LOCK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH
     "aerial-lock source tree used by the test fixtures")
 get_filename_component(AERIAL_LOCK_SOURCE "${AERIAL_LOCK_SOURCE}" ABSOLUTE)
+set(PAM_MAX_RESP_SIZE "" CACHE STRING "Override the application PAM response buffer bound")
+if(NOT "${PAM_MAX_RESP_SIZE}" STREQUAL "")
+    if(NOT "${PAM_MAX_RESP_SIZE}" MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR "PAM_MAX_RESP_SIZE must be a positive decimal integer without leading zeroes")
+    endif()
+    # auth-limits.h checks the actual target's integer representability.
+    add_compile_definitions(AERIAL_AUTH_MAX_RESP_SIZE_OVERRIDE=${PAM_MAX_RESP_SIZE})
+endif()
 option(AERIAL_BUILD_SETTINGS "Build and test the Qt 6.12 settings application" ON)
 if(AERIAL_BUILD_SETTINGS)
     set(aerial_settings_mode 1)
@@ -14,6 +22,7 @@ else()
     set(aerial_settings_mode 0)
 endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test DBus Network)
+enable_testing()
 add_subdirectory("${AERIAL_LOCK_SOURCE}/common/client" "${CMAKE_CURRENT_BINARY_DIR}/client")
 if(AERIAL_BUILD_SETTINGS)
     add_subdirectory("${AERIAL_LOCK_SOURCE}/settings" "${CMAKE_CURRENT_BINARY_DIR}/settings")
@@ -23,7 +32,21 @@ add_executable(native-input-probe native-input-probe.cpp)
 target_link_libraries(native-input-probe PRIVATE
     Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
 
-enable_testing()
+add_executable(auth-response-bytes auth-response-bytes.cpp)
+set_target_properties(auth-response-bytes PROPERTIES AUTOMOC ON)
+target_compile_definitions(auth-response-bytes PRIVATE AERIAL_TEST_BYTES_SOURCE="${AERIAL_LOCK_SOURCE}/Modules/Lock/AuthResponseBytes.js")
+target_link_libraries(auth-response-bytes PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+add_test(NAME auth-response-bytes COMMAND auth-response-bytes)
+if(AERIAL_BUILD_SETTINGS)
+    add_executable(auth-response-bytes-resource auth-response-bytes.cpp)
+    set_target_properties(auth-response-bytes-resource PROPERTIES AUTOMOC ON)
+    target_compile_definitions(auth-response-bytes-resource PRIVATE AERIAL_TEST_BYTES_SOURCE=":/Modules/Lock/AuthResponseBytes.js")
+    target_link_libraries(auth-response-bytes-resource PRIVATE aerial-settings-resources Qt6::Core Qt6::Qml Qt6::Test)
+    add_test(NAME auth-response-bytes-resource COMMAND auth-response-bytes-resource)
+endif()
+add_executable(auth-limits-metadata "${AERIAL_LOCK_SOURCE}/gen-pam-limits.c")
+add_executable(auth-helper-test "${AERIAL_LOCK_SOURCE}/native/aerial-lock-auth.c")
+target_link_libraries(auth-helper-test PRIVATE pam)
 add_executable(output-power-test output-power-test.cpp
     "${AERIAL_LOCK_SOURCE}/native/output-power.cpp" "${AERIAL_LOCK_SOURCE}/native/output-power.h")
 set_target_properties(output-power-test PROPERTIES AUTOMOC ON)
@@ -238,7 +261,7 @@ add_test(NAME power-actions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOU
 add_test(NAME power-vm-discovery COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-power-vm.py")
 add_test(NAME shadow-fixture COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-shadow-fixture.py")
 add_test(NAME auth-helper COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-auth-helper.py"
-    "${AERIAL_LOCK_SOURCE}/native/aerial-lock-auth" "$<TARGET_FILE:auth-pam-fixture>")
+    "$<TARGET_FILE:auth-helper-test>" "$<TARGET_FILE:auth-pam-fixture>" "$<TARGET_FILE:auth-limits-metadata>")
 add_test(NAME surface-input-teardown
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-surface-input-teardown.py")
 # VM integration drivers validate an operator-supplied owned-instance manifest
@@ -471,13 +494,13 @@ add_test(NAME source-tree COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURC
 set(build_config_workspace "${CMAKE_CURRENT_BINARY_DIR}/build-config-workspace")
 set(build_config_fixtures)
 set(build_config_previous)
-foreach(phase IN ITEMS paths dev flags install lto)
+foreach(phase IN ITEMS paths dev flags auth install lto)
     add_test(NAME build-config-${phase}
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-build-config.py"
                 "${AERIAL_LOCK_SOURCE}" --case "${phase}" --workspace "${build_config_workspace}"
                 "--build-settings=${aerial_settings_mode}")
     set_tests_properties(build-config-${phase} PROPERTIES FIXTURES_SETUP build-config-${phase})
-    if(AERIAL_BUILD_SETTINGS AND phase MATCHES "^(paths|flags|install)$")
+    if(AERIAL_BUILD_SETTINGS AND phase MATCHES "^(paths|flags|auth|install)$")
         # Full clean Make now includes the measured 73-second IA/settings build.
         # These phases own several full rebuilds; core-only budgets are unchanged.
         set_tests_properties(build-config-${phase} PROPERTIES TIMEOUT 600)

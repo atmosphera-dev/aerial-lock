@@ -5,6 +5,15 @@
 #include <string.h>
 #include <unistd.h>
 
+static int response_matches(int index, const char *response, int argc, const char **argv) {
+    const char *expected[] = {NULL, NULL, "fixture-answer", "visible\nanswer", ""};
+    if (!expected[index]) return 1;
+    if (!response) return 0;
+    if (index == 2 && argc == 2 && !strcmp(argv[0], "boundary"))
+        return strlen(response) == strtoul(argv[1], NULL, 10);
+    return !strcmp(response, expected[index]);
+}
+
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *handle, int flags, int argc, const char **argv) {
     (void)flags;
     const char *mode = argc ? argv[0] : "success";
@@ -26,10 +35,9 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *handle, int flags, int argc, co
     struct pam_response *responses = NULL;
     int result = conv->conv(5, ptrs, &responses, conv->appdata_ptr);
     if (result != PAM_SUCCESS) return result;
-    const char *expected[] = {NULL, NULL, "fixture-answer", "visible\nanswer", ""};
     int ok = 1;
     for (int i = 0; i < 5; ++i) {
-        if (expected[i] && (!responses[i].resp || strcmp(responses[i].resp, expected[i]))) ok = 0;
+        if (!response_matches(i, responses[i].resp, argc, argv)) ok = 0;
         if (responses[i].resp) {
             explicit_bzero(responses[i].resp, strlen(responses[i].resp));
             free(responses[i].resp);

@@ -3,10 +3,11 @@
 #include <stddef.h>
 #include <string.h>
 #include <security/pam_appl.h>
+#include "auth-limits.h"
 
 /* PAM bounds include their trailing NUL. Hex frames never contain secrets in
  * argv, diagnostics, locale-dependent escaping or delimiter ambiguity. */
-#define AUTH_LINE_SIZE (2 * PAM_MAX_RESP_SIZE + 16)
+#define AUTH_LINE_SIZE (2 * AERIAL_AUTH_MAX_RESP_SIZE + 16)
 #define AUTH_MESSAGE_SIZE (2 * PAM_MAX_MSG_SIZE + 16)
 
 static inline void auth_wipe(void *p, size_t n) {

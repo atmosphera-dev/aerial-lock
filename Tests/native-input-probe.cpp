@@ -125,6 +125,105 @@ static void keyDirect(QEvent::Type type, int key, const QString &text, bool auto
     settle();
 }
 
+static void responseByteEdits() {
+    const QList<QString> samples = {QStringLiteral("a"), QString(QChar(0x00e9)),
+        QString(QChar(0x4e2d)), QString::fromUtf16(u"\U0001f600")};
+    for (const auto &sample : samples) {
+        call("newRig", 0, 0);
+        call("setMaxResp", sample.toUtf8().size() + 1);
+        QObject *rig = rootObj->property("rig").value<QObject *>();
+        QObject *context = rig->property("context").value<QObject *>();
+        QObject *model = context->property("auth").value<QObject *>()->property("input").value<QObject *>();
+        keyDirect(QEvent::KeyPress, 0, sample, false);
+        expect(model->property("text").toString() == sample && fText() == sample,
+               "bytes: exact-fit native key accepted");
+        keyDirect(QEvent::KeyPress, 0, sample, false);
+        expect(model->property("text").toString() == sample && fText() == sample,
+               "bytes: overflow native key rejected whole");
+        expect(rig->property("limitRejections").toInt() == 1, "bytes: settled flush does not repeat rejection");
+    }
+
+    for (const QChar surrogate : {QChar(0xd800), QChar(0xdc00)}) {
+        call("newRig", 0, 0);
+        const QString sample = QStringLiteral("a") + surrogate;
+        const int bound = int(sample.toUtf8().size()) + 1;
+        call("setMaxResp", bound);
+        auto *rig = rootObj->property("rig").value<QObject *>();
+        auto *context = rig->property("context").value<QObject *>();
+        auto *model = context->property("auth").value<QObject *>()->property("input").value<QObject *>();
+        // Qt rejects a lone surrogate as a key event. Exercise the actual
+        // IME commit path, and compare QString without JSON serialization.
+        ime(QString(), sample);
+        expect(model->property("text").toString() == sample && fText() == sample,
+               "bytes: exact-fit malformed UTF-16 IME commit accepted");
+        expect(rig->property("limitRejections").toInt() == 0, "bytes: exact fit reports no rejection");
+        QMetaObject::invokeMethod(focusInput(), "select", Q_ARG(int, 1), Q_ARG(int, 2));
+        settle();
+        ime(QString(), QString(QChar(0x4e2d)));
+        expect(model->property("text").toString() == sample && fText() == sample,
+               "bytes: overflowing edit restores malformed UTF-16 draft");
+        expect(rig->property("limitRejections").toInt() == 1, "bytes: overflow reports one rejection");
+    }
+
+    call("newRig", 0, 0);
+    call("setMaxResp", 8);
+    clicks("abcd");
+    QMetaObject::invokeMethod(focusInput(), "select", Q_ARG(int, 3), Q_ARG(int, 1));
+    settle();
+    const QString overflow = QString(2, QChar(0x4e2d)); // six bytes replacing two of four
+    QGuiApplication::clipboard()->setText(overflow);
+    QTest::keyClick(viewPtr, Qt::Key_V, Qt::ControlModifier);
+    settle();
+    expect(state()["text"].toString() == "abcd" && fText() == "abcd",
+           "bytes: multi-byte paste rejected whole");
+    expect(state()["cursor"].toInt() == 1 && state()["anchor"].toInt() == 3
+           && focusInput()->property("cursorPosition").toInt() == 1
+           && focusInput()->property("selectionStart").toInt() == 1
+           && focusInput()->property("selectionEnd").toInt() == 3,
+           "bytes: overflow restores native and authoritative reverse selection");
+    expect(state()["limitRejections"].toInt() == 1, "bytes: paste rejected once");
+    ime(QString(), overflow);
+    expect(state()["text"].toString() == "abcd" && fText() == "abcd",
+           "bytes: multi-byte IME replacement rejected whole");
+    expect(state()["limitRejections"].toInt() == 2, "bytes: IME rejected once");
+    const QString replacement = QString::fromUtf16(u"\U0001f600x"); // five bytes + a,d = seven
+    QGuiApplication::clipboard()->setText(replacement);
+    QTest::keyClick(viewPtr, Qt::Key_V, Qt::ControlModifier);
+    settle();
+    const QString expected = QStringLiteral("a") + replacement + QChar('d');
+    expect(state()["text"].toString() == expected && fText() == expected,
+           "bytes: exact-fit selected replacement after rejection accepted");
+    expect(state()["limitRejections"].toInt() == 2, "bytes: valid replacement adds no rejection");
+    QTest::keyClick(viewPtr, Qt::Key_Return);
+    settle();
+    expect(state()["accepted"].toArray().last().toString() == expected,
+           "bytes: subsequent submission receives exact accepted response");
+
+    call("newRig", 0, 0);
+    call("setMaxResp", 5);
+    clicks("a");
+    ime(QStringLiteral("n"), QString());
+    call("requestHandoff");
+    ime(QString(), QString::fromUtf16(u"\U0001f600"));
+    call("promoteB");
+    expect(state()["text"].toString() == "a" && fText() == "a",
+           "bytes: handoff cannot publish oversized IME draft");
+    expect(state()["limitRejections"].toInt() == 1, "bytes: handoff rejects the commit once");
+    clicks("b");
+    expect(state()["text"].toString() == "ab", "bytes: incoming editor remains usable");
+
+    call("newRig", 0, 0);
+    call("normalizeLeadingSpaces");
+    call("setMaxResp", 4);
+    ime(QString(), QStringLiteral(" ") + QChar(0x4e2d));
+    expect(state()["text"].toString().isEmpty() && fText().isEmpty(),
+           "bytes: response cap still precedes draft normalization");
+    expect(state()["limitRejections"].toInt() == 1, "bytes: rejected normalization candidate reported once");
+    ime(QString(), QString(QChar(0x4e2d)));
+    expect(state()["text"].toString() == QString(QChar(0x4e2d)),
+           "bytes: valid commit after normalization rejection accepted");
+}
+
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     SurfaceInputFilter inputFilter;
@@ -539,6 +638,8 @@ int main(int argc, char **argv) {
     expectStr(state()["text"].toString(), "abcdefgh", "p5: unknown limit keeps full paste");
     expectStr(fText(), "abcdefgh", "p5: native editor agrees");
     expect(state()["limitRejections"].toInt() == 0, "p5: unknown limit reports no rejection");
+
+    responseByteEdits();
 
     // ---------------- Phase 6: d44 presentation seams ----------------
     call("newRig", 0, 0);

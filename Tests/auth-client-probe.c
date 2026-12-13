@@ -83,13 +83,13 @@ int main(int argc, char **argv) {
         } else require(event == AUTH_BROKEN, "invalid conversation cannot complete");
         retire(client);
     }
-    char exact[PAM_MAX_RESP_SIZE];
+    char exact[AERIAL_AUTH_MAX_RESP_SIZE];
     memset(exact, 'a', sizeof(exact));
-    for (size_t size = PAM_MAX_RESP_SIZE - 1; size <= PAM_MAX_RESP_SIZE; ++size) {
+    for (size_t size = AERIAL_AUTH_MAX_RESP_SIZE - 1; size <= AERIAL_AUTH_MAX_RESP_SIZE; ++size) {
         struct auth_client *client = start(argv[1], "success");
         int messages = 0;
         enum auth_event result = run(client, exact, size, &messages);
-        require(result == (size < PAM_MAX_RESP_SIZE ? AUTH_COMPLETE : AUTH_BROKEN), "exact byte boundary");
+        require(result == (size < AERIAL_AUTH_MAX_RESP_SIZE ? AUTH_COMPLETE : AUTH_BROKEN), "exact byte boundary");
         retire(client);
     }
     struct auth_client *client = start(argv[1], "success");

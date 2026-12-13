@@ -1,8 +1,13 @@
-#include <security/_pam_types.h>
+#include "native/auth-limits.h"
 #include <stdio.h>
 
 int main(void) {
-    printf("{ \"maxResponseSize\": %d, \"source\": \"c-header\" }\n",
-           PAM_MAX_RESP_SIZE);
+#ifdef AERIAL_AUTH_MAX_RESP_SIZE_OVERRIDE
+    const char *source = "build-override";
+#else
+    const char *source = "c-header";
+#endif
+    printf("{ \"maxResponseSize\": %d, \"source\": \"%s\" }\n",
+           (int)AERIAL_AUTH_MAX_RESP_SIZE, source);
     return 0;
 }

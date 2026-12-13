@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Protocol and actual PAM conversation coverage; no account/host mutations."""
 import os
+import json
 from pathlib import Path
 import selectors
 import subprocess
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 
 HELPER, MODULE = map(lambda p: str(Path(p).resolve()), sys.argv[1:3])
+LIMIT = json.loads(subprocess.check_output([sys.argv[3]], text=True))["maxResponseSize"]
 sys.argv[1:] = []
 
 
@@ -80,7 +82,7 @@ class Helper(unittest.TestCase):
         self.assertEqual(p.wait(timeout=5), 0)
 
     def test_abort_eof_malformed_oversize(self):
-        for answer in (b"A\n", b"R 0g\n", b"R 00\n", b"R " + b"61" * 512 + b"\n", None):
+        for answer in (b"A\n", b"R 0g\n", b"R 00\n", b"R " + b"61" * LIMIT + b"\n", None):
             with self.subTest(answer_kind="eof" if answer is None else len(answer)):
                 p = self.start()
                 self.prompt(p)
@@ -91,6 +93,31 @@ class Helper(unittest.TestCase):
                     p.stdin.flush()
                 self.assertEqual(self.line(p), "D error")
                 self.assertEqual(p.wait(timeout=5), 0)
+
+    def test_effective_byte_boundary(self):
+        for width, scalar in ((1, "a"), (2, "\u00e9"), (3, "\u4e2d"), (4, "\U0001f600")):
+            with self.subTest(width=width):
+                p = self.start("boundary " + str(LIMIT - 1))
+                self.prompt(p)
+                count, tail = divmod(LIMIT - 1, width)
+                self.response(p, scalar * count + "a" * tail)
+                self.assertEqual(self.line(p), "P1 " + b"Visible challenge:".hex())
+                self.response(p, "visible\nanswer")
+                self.assertEqual(self.line(p), "P0 " + b"Last challenge:".hex())
+                self.response(p, "")
+                # The PAM consumer checks the delivered length, not just that
+                # framing advanced to the next prompt.
+                self.assertEqual(self.line(p), "D success")
+                self.assertEqual(p.wait(timeout=5), 0)
+                self.assertEqual(p.stderr.read(), b"")
+
+                p = self.start()
+                self.prompt(p)
+                count, tail = divmod(LIMIT, width)
+                self.response(p, scalar * count + "a" * tail)
+                self.assertEqual(self.line(p), "D error")
+                self.assertEqual(p.wait(timeout=5), 0)
+                self.assertEqual(p.stderr.read(), b"")
 
     def test_completion_crash_hang(self):
         for mode in ("max-tries", "error"):

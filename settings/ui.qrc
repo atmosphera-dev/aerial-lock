@@ -63,6 +63,7 @@
 <file alias="qmldir">clock-fonts.qmldir</file>
 <file alias="ClockFonts.js">../Modules/Lock/ClockFonts.js</file>
 <file alias="BackgroundChain.js">../Modules/Lock/BackgroundChain.js</file>
+<file alias="AuthResponseBytes.js">../Modules/Lock/AuthResponseBytes.js</file>
 <file alias="ClockFonts.qml">../Modules/Lock/ClockFonts.qml</file>
 <file alias="ClockFontFace.qml">../Modules/Lock/ClockFontFace.qml</file>
 <file alias="FontFile.qml">../Modules/Lock/FontFile.qml</file>

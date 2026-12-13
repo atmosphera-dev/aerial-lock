@@ -19,7 +19,7 @@ from private_runtime import PrivateRuntime
 from companion_install import check_layout
 from source_tree import copy_source_tree
 
-PHASES = ("paths", "dev", "flags", "install", "lto")
+PHASES = ("paths", "dev", "flags", "auth", "install", "lto")
 
 
 class BuildFixture:
@@ -300,6 +300,106 @@ def flags(fixture, runtime):
             recorded = subprocess.run(["readelf", "-p", ".GCC.command.line", str(artifact)], capture_output=True, text=True, timeout=30)
             lines = [line for line in recorded.stdout.splitlines() if line.lstrip().startswith("[") and "GNU C++" in line]
             assert recorded.returncode == 0 and lines and all(" -O2 " in line + " " for line in lines), (command, artifact, recorded.stdout[-2000:], recorded.stderr)
+
+
+def auth_make_consumers(tree, output, bound):
+    """Link the real Make objects into the existing consumer outcome probes."""
+    definition = f"-DAERIAL_AUTH_MAX_RESP_SIZE_OVERRIDE={bound}"
+    cc, cxx = shlex.split(os.environ.get("CC", "cc")), shlex.split(os.environ.get("CXX", "c++"))
+    client = output / "make-auth-client"
+    subprocess.run([*cc, definition, str(tree / "Tests/auth-client-probe.c"),
+                    str(tree / "build/auth-client.o"), "-Wl,--wrap=send", "-o", str(client)], check=True)
+    subprocess.run([str(client), str(tree / "Tests/auth-fake-helper.py")], check=True, timeout=60)
+    emergency = output / "make-emergency-unit"
+    flags = shlex.split(subprocess.check_output(
+        ["pkg-config", "--cflags", "--libs", "wayland-client", "xkbcommon"], text=True))
+    subprocess.run([*cc, definition, str(tree / "Tests/emergency-unit.c"),
+                    str(tree / "build/emergency-input.o"), str(tree / "build/emergency-render.o"),
+                    "-o", str(emergency), *flags], check=True)
+    subprocess.run([str(emergency)], check=True, timeout=30)
+    context = output / "make-auth-context"
+    flags = shlex.split(subprocess.check_output(
+        ["pkg-config", "--cflags", "--libs", "Qt6Core", "Qt6Test"], text=True))
+    subprocess.run([*cxx, "-std=c++17", "-fPIC", definition, str(tree / "Tests/auth-context-probe.cpp"),
+                    str(tree / "build/auth-context.o"), str(tree / "build/auth-client.o"),
+                    "-o", str(context), *flags], check=True)
+    subprocess.run([str(context), str(tree / "Tests/auth-fake-helper.py")], check=True, timeout=60)
+
+
+def auth_invalid_overrides(tree, output):
+    """Malformed values must be rejected before shell/compiler interpretation."""
+    marker = output / "injected"
+    values = ("0", "-1", "01", "1.5", "12 34", "256;touch " + str(marker),
+              "$(shell touch " + str(marker) + ")", "2147483647", "18446744073709551617")
+    for value in values:
+        result = subprocess.run(["make", "-C", str(tree), "pam-limits", "PAM_MAX_RESP_SIZE=" + value],
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0, "Make accepted an invalid response bound"
+        assert not marker.exists(), "Make evaluated a malformed override"
+    # CMake must validate its public cache setting too. The oversized integer
+    # is checked by compiling the shared header, not by a duplicated CMake cap.
+    for value in values[:-2]:
+        result = subprocess.run(["cmake", "-S", str(tree / "Tests"), "-B", str(output / "invalid"),
+                                 "-DAERIAL_BUILD_SETTINGS=OFF", "-DPAM_MAX_RESP_SIZE=" + value],
+                                capture_output=True, text=True, timeout=60)
+        assert result.returncode != 0, "CMake accepted malformed response bound syntax"
+        assert not marker.exists(), "CMake evaluated a malformed override"
+
+
+def auth(fixture, runtime):
+    root, tree, a, b = fixture.locations()
+    output = root / "auth-bound"
+    output.mkdir(exist_ok=True)
+    fixture.make(b, "pam-limits", "PAM_MAX_RESP_SIZE=")
+    metadata = tree / "Config/pam-limits.json"
+    default = json.loads(metadata.read_text())
+    assert default["source"] == "c-header"
+    bounds = (max(32, default["maxResponseSize"] // 2), default["maxResponseSize"] * 2)
+    assert bounds[0] != bounds[1]
+    build = output / "tests"
+    tracked = [tree / "build" / name for name in (
+        "aerial-lock-auth.o", "auth-client.o", "auth-context.o", "emergency-input.o", "emergency-render.o")]
+    for bound in bounds:
+        before = [path.stat().st_mtime_ns for path in tracked]
+        option = f"PAM_MAX_RESP_SIZE={bound}"
+        # Direct targets must regenerate metadata, including after a prior
+        # override, without needing a preceding `make all` or `pam-limits`.
+        fixture.make(b, "native/aerial-lock-auth", "emergency/aerial-lock-emergency",
+                     "native/qt-plugins/generic/libAerialLockSurfaceInput.so", option)
+        expected = {"maxResponseSize": bound, "source": "build-override"}
+        assert json.loads(metadata.read_text()) == expected
+        assert all(path.stat().st_mtime_ns > stamp for path, stamp in zip(tracked, before))
+        assert f"PAM_MAX_RESP_SIZE={bound}\n" in (tree / "build/native-config").read_text()
+        for name in ("gen-pam-limits", "aerial-lock-auth", "auth-client", "auth-context", "emergency-input"):
+            assert "security/_pam_types.h" in (tree / "build" / (name + ".d")).read_text(), "PAM system header missing from dependencies"
+        auth_make_consumers(tree, output, bound)
+        subprocess.run(["cmake", "-S", str(tree / "Tests"), "-B", str(build), "-G", "Ninja",
+                        "-DAERIAL_BUILD_SETTINGS=OFF", f"-DPAM_MAX_RESP_SIZE={bound}"], check=True, timeout=90)
+        subprocess.run(["cmake", "--build", str(build), "--target", "auth-limits-metadata",
+                        "auth-pam-fixture", "auth-helper-test", "auth-client-probe", "auth-context-probe",
+                        "emergency-unit"], check=True, timeout=120)
+        generator = build / "auth-limits-metadata"
+        assert json.loads(subprocess.check_output([str(generator)], text=True)) == expected
+        subprocess.run(["ctest", "--test-dir", str(build), "--output-on-failure", "-R",
+                        "^(auth-client|auth-context|auth-helper|emergency-unit)$"], check=True, timeout=120)
+        # Exercise the actual Make helper, not only the CMake copy.
+        subprocess.run([sys.executable, str(tree / "Tests/test-auth-helper.py"),
+                        str(tree / "native/aerial-lock-auth"), str(build / "libauth-pam-fixture.so"),
+                        str(generator)], check=True, timeout=60)
+        stamps = [path.stat().st_mtime_ns for path in [*tracked, metadata]]
+        fixture.make(b, "native/aerial-lock-auth", "emergency/aerial-lock-emergency",
+                     "native/qt-plugins/generic/libAerialLockSurfaceInput.so", option)
+        assert stamps == [path.stat().st_mtime_ns for path in [*tracked, metadata]], "unchanged bound rebuilt consumers/metadata"
+        fixture.make(b, "install", "PAMDIR=" + str(root / "pam"), option)
+        assert json.loads((b / "share/aerial-lock/Config/pam-limits.json").read_text()) == expected
+        assert (b / "share/aerial-lock/Modules/Lock/AuthResponseBytes.js").read_bytes() == (tree / "Modules/Lock/AuthResponseBytes.js").read_bytes()
+        subprocess.run([sys.executable, str(tree / "Tests/test-auth-helper.py"),
+                        str(b / "libexec/aerial-lock/aerial-lock-auth"), str(build / "libauth-pam-fixture.so"),
+                        str(generator)], check=True, timeout=60)
+    auth_invalid_overrides(tree, output)
+    fixture.make(b, "PAM_MAX_RESP_SIZE=")
+    assert json.loads(metadata.read_text()) == default, "removing override did not restore header metadata"
+    auth_make_consumers(tree, output, default["maxResponseSize"])
 
 
 def install(fixture, runtime):

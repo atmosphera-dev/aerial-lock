@@ -40,7 +40,7 @@ static int send_message(const struct pam_message *message) {
 
 static int read_response(char **response) {
     char frame[AUTH_LINE_SIZE] = {0};
-    char decoded[PAM_MAX_RESP_SIZE] = {0};
+    char decoded[AERIAL_AUTH_MAX_RESP_SIZE] = {0};
     size_t n = 0;
     int ok = 0;
     /* Unbuffered input: no stdio copy can retain a password after wiping. */

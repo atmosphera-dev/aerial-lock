@@ -19,6 +19,22 @@ CONFDIR ?= $(DATADIR)/Config
 I18NDIR ?= $(CONFDIR)/i18n
 
 PAM_MAX_RESP_SIZE ?=
+# Validate the raw Make value before it can become compiler/shell syntax.
+# In particular, do not expand a supplied $(shell ...) while checking it.
+AUTH_LIMIT_OVERRIDE := $(value PAM_MAX_RESP_SIZE)
+auth_non_digits = $(subst 9,,$(subst 8,,$(subst 7,,$(subst 6,,$(subst 5,,$(subst 4,,$(subst 3,,$(subst 2,,$(subst 1,,$(subst 0,,$(1)))))))))))
+ifneq ($(AUTH_LIMIT_OVERRIDE),)
+ifneq ($(call auth_non_digits,$(AUTH_LIMIT_OVERRIDE)),)
+$(error PAM_MAX_RESP_SIZE must be a positive decimal integer without leading zeroes)
+endif
+ifneq ($(words $(AUTH_LIMIT_OVERRIDE)),1)
+$(error PAM_MAX_RESP_SIZE must be a positive decimal integer without leading zeroes)
+endif
+ifneq ($(filter 0%,$(AUTH_LIMIT_OVERRIDE)),)
+$(error PAM_MAX_RESP_SIZE must be a positive decimal integer without leading zeroes)
+endif
+AUTH_LIMIT_CPPFLAGS := -DAERIAL_AUTH_MAX_RESP_SIZE_OVERRIDE=$(AUTH_LIMIT_OVERRIDE)
+endif
 DEBUG_DISMISS ?= 0
 DEBUG_VERBOSE ?= 0
 
@@ -26,6 +42,9 @@ DEBUG_VERBOSE ?= 0
 # Keep every object and final link of the Qt consumers on the same model.
 QT_PIC_FLAGS := -fPIC
 NATIVE_DEPFLAGS := -MMD -MP
+# PAM's header-derived default is a build input even though it is a system
+# header. Consumers of the response bound must invalidate alongside metadata.
+AUTH_LIMIT_DEPFLAGS := -MD -MP
 
 WAYLAND_PROTOCOLS ?= /usr/share/wayland-protocols
 SESSION_LOCK_XML := $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml
@@ -82,7 +101,8 @@ all: pam-limits build-flags recovery/aerial-unlock supervisor/aerial-lock-superv
 # Let the compiler own the complete transitive header graph. Private flags do
 # not leak into shared code-generation/config prerequisites or link commands.
 NATIVE_OBJS := $(sort $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS) $(AUTH_OBJS) $(EMERGENCY_OBJS) $(COMPANION_OBJS) $(PROBE_OBJS) $(CLI_OBJS) $(INPUT_OBJS))
-$(NATIVE_OBJS): private override CPPFLAGS += $(NATIVE_DEPFLAGS)
+AUTH_LIMIT_OBJS := $(AUTH_OBJS) $(EMERGENCY_OBJS) $(OBJDIR)/auth-context.o
+$(NATIVE_OBJS): private override CPPFLAGS += $(if $(filter $@,$(AUTH_LIMIT_OBJS)),$(AUTH_LIMIT_DEPFLAGS),$(NATIVE_DEPFLAGS)) $(AUTH_LIMIT_CPPFLAGS)
 -include $(wildcard $(OBJDIR)/*.d)
 
 # Make cannot see variable changes in a command line. One content-stable
@@ -97,12 +117,14 @@ CXXFLAGS=$(CXXFLAGS)
 LDFLAGS=$(LDFLAGS)
 QT_PIC_FLAGS=$(QT_PIC_FLAGS)
 NATIVE_DEPFLAGS=$(NATIVE_DEPFLAGS)
+AUTH_LIMIT_DEPFLAGS=$(AUTH_LIMIT_DEPFLAGS)
 DATADIR=$(DATADIR)
 BINDIR=$(BINDIR)
 LIBEXECDIR=$(LIBEXECDIR)
 AUTH_HELPER=$(AUTH_HELPER)
 EMERGENCY_CLIENT=$(EMERGENCY_CLIENT)
 PLUGINROOT=$(PLUGINROOT)
+PAM_MAX_RESP_SIZE=$(AUTH_LIMIT_OVERRIDE)
 endef
 
 $(OBJDIR):
@@ -114,19 +136,16 @@ $(OBJDIR)/native-config: force-native-config | $(OBJDIR)
 
 $(NATIVE_OBJS): $(OBJDIR)/native-config
 
-# Phony on purpose: the value can come from the environment, which Make
-# cannot express as a file prerequisite. The generator is sub-second, so
-# unconditional regeneration removes the stale-artifact bug class for free.
-pam-limits:
-ifdef PAM_MAX_RESP_SIZE
-	@printf '{"maxResponseSize": %d, "source": "build-override"}\n' \
-		$(PAM_MAX_RESP_SIZE) > Config/pam-limits.json
-else
-	@$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o gen-pam-limits.tmp gen-pam-limits.c
-	@./gen-pam-limits.tmp > Config/pam-limits.json
-	@rm -f gen-pam-limits.tmp
-endif
-	@cat Config/pam-limits.json
+# The same header and override compile metadata and every native consumer.
+# Publish content-stably even for direct binary targets, not just `all`.
+$(OBJDIR)/gen-pam-limits: gen-pam-limits.c native/auth-limits.h $(OBJDIR)/native-config
+	$(CC) $(CPPFLAGS) $(AUTH_LIMIT_DEPFLAGS) $(AUTH_LIMIT_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
+
+pam-limits: $(OBJDIR)/gen-pam-limits
+	@$(OBJDIR)/gen-pam-limits > Config/pam-limits.json.tmp
+	@cmp -s Config/pam-limits.json.tmp Config/pam-limits.json && rm -f Config/pam-limits.json.tmp || mv -f Config/pam-limits.json.tmp Config/pam-limits.json
+
+native/aerial-lock-auth emergency/aerial-lock-emergency $(INPUT_PLUGIN): | pam-limits
 
 # Phony on purpose, same rationale as pam-limits: the values come from the
 # environment, which Make cannot express as a file prerequisite. The two
@@ -482,6 +501,7 @@ install: all
 	install -m 644 Modules/Lock/AuthField.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/AuthResponseBytes.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 $(addprefix Modules/Lock/,MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml FontFile.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js) "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
@@ -612,7 +632,7 @@ clean:
 	rm -f settings/aerial-settings
 	rm -f settings/interactive $(OBJDIR)/settings-config $(OBJDIR)/settings-config.tmp
 	$(if $(wildcard $(CLIENT_BUILD)/build.ninja),cmake --build "$(CLIENT_BUILD)" --target clean, :)
-	rm -f gen-pam-limits.tmp Config/pam-limits.json Config/build-flags.json
+	rm -f gen-pam-limits.tmp $(OBJDIR)/gen-pam-limits Config/pam-limits.json Config/pam-limits.json.tmp Config/build-flags.json
 	rm -f recovery/aerial-unlock recovery/ext-session-lock-v1-client.h recovery/ext-session-lock-v1-protocol.c
 	rm -f supervisor/aerial-lock-supervisor supervisor/aerial-lock-supervisor.moc supervisor/ext-session-lock-v1-client.h supervisor/ext-session-lock-v1-protocol.c
 	rm -f native/connection-guard.moc $(GUARD_PLUGIN)

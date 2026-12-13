@@ -70,6 +70,8 @@ def check_layout(stage, prefix, libexec, bindir=None, settings=True, interactive
     text = notice.read_text()
     assert "MIT License" in text and "2015-present Guillaume Louel, and contributors" in text
     assert "THE SOFTWARE IS PROVIDED" in text and "SOFTWARE." in text
+    response_bytes = stage / prefix.relative_to("/") / "share/aerial-lock/Modules/Lock/AuthResponseBytes.js"
+    assert response_bytes.is_file() and response_bytes.stat().st_mode & 0o777 == 0o644
     if settings:
         check_settings_layout(stage, prefix, bindir, interactive_root)
     else:

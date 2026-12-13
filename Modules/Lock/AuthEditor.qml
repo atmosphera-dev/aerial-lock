@@ -1,5 +1,6 @@
 import QtQuick
 import AerialLock.Services
+import "AuthResponseBytes.js" as ResponseBytes
 
 // AuthEditor: the decoration-free shared input core. It supplies
 // native text/caret rendering, editing, IME handling, masking, focus,
@@ -176,6 +177,14 @@ Item {
 
     function publishEdit(cursor, anchor) {
         var model = root.input
+        if (!ResponseBytes.responseFits(field.text, root.maxResponseSize)) {
+            // Authority is still the pre-edit snapshot. Restore it before
+            // submission, handoff or a settled selection flush can publish.
+            // Check before applyEdit's normalization, as for the native cap.
+            root.pull()
+            model.responseLimitRejected()
+            return
+        }
         root._publishing = true
         var accepted = model.applyEdit(_token, _appliedRevision, field.text, cursor, anchor)
         root._publishing = false
@@ -460,15 +469,6 @@ Item {
         onTextEdited: {
             if (!root._active || root._syncing)
                 return
-            var model = root.input
-            if (root.maxResponseSize > 0 && field.length > root.maxResponseSize - 1) {
-                // The authoritative record is still the pre-edit snapshot.
-                // Password-mode undo cannot restore it. Re-pull synchronously
-                // before any submit/flush can observe a truncated password.
-                root.pull()
-                model.responseLimitRejected()
-                return
-            }
             root.publishEdit(field.cursorPosition, field.cursorPosition)
         }
 

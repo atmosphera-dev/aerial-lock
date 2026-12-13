@@ -10,8 +10,8 @@
 #include "../native/auth-protocol.h"
 
 struct secret {
-    char draft[PAM_MAX_RESP_SIZE];
-    char scratch[PAM_MAX_RESP_SIZE];
+    char draft[AERIAL_AUTH_MAX_RESP_SIZE];
+    char scratch[AERIAL_AUTH_MAX_RESP_SIZE];
     size_t length, scalars;
 };
 struct picture { size_t dots; bool rtl, busy, pulse, error; };

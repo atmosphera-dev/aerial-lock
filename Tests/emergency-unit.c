@@ -21,7 +21,24 @@ static void layout(struct seat *s,const char *name,const char *options) {
     s->state=xkb_state_new(s->keymap); CHECK(s->state);
     xkb_compose_state_reset(s->compose); secret_clear(s->app->secret);
 }
+static void response_boundaries(void) {
+    struct secret secret={0};
+    const char *scalars[]={"x", "\xc3\xa9", "\xe4\xb8\xad", "\xf0\x9f\x98\x80"};
+    for (size_t width=1;width<=4;++width) {
+        secret_clear(&secret);
+        for (size_t i=0;i<(AERIAL_AUTH_MAX_RESP_SIZE-1)/width;++i)
+            CHECK(secret_append(&secret,scalars[width-1],width,false));
+        while (secret.length<AERIAL_AUTH_MAX_RESP_SIZE-1)
+            CHECK(secret_append(&secret,"x",1,false));
+        CHECK(!secret_append(&secret,scalars[width-1],width,false));
+        CHECK(secret.length==AERIAL_AUTH_MAX_RESP_SIZE-1 && secret.draft[secret.length]==0);
+        secret_backspace(&secret);
+        CHECK(secret_append(&secret,"x",1,false));
+    }
+    secret_clear(&secret);
+}
 int main(void) {
+    response_boundaries();
     struct secret secret={0};
     CHECK(secret_append(&secret,"a\xc3\xa9\xf0\x9f\x98\x80",7,false)); CHECK(secret.scalars==3);
     secret_backspace(&secret); CHECK(secret.length==3 && secret.scalars==2);
@@ -31,8 +48,8 @@ int main(void) {
     const char *bad[]={"\0","\xc0\x80","\xed\xa0\x80","\xf4\x90\x80\x80","\xe2\x82"};
     size_t sizes[]={1,2,3,4,2};
     for (unsigned i=0;i<5;++i) CHECK(!secret_append(&secret,bad[i],sizes[i],false));
-    for (size_t i=0;i<PAM_MAX_RESP_SIZE-1;++i) CHECK(secret_append(&secret,"x",1,false));
-    CHECK(!secret_append(&secret,"a",1,false)); CHECK(secret.length==PAM_MAX_RESP_SIZE-1);
+    for (size_t i=0;i<AERIAL_AUTH_MAX_RESP_SIZE-1;++i) CHECK(secret_append(&secret,"x",1,false));
+    CHECK(!secret_append(&secret,"a",1,false)); CHECK(secret.length==AERIAL_AUTH_MAX_RESP_SIZE-1);
     secret_clear(&secret);
     CHECK(secret_append(&secret,"   ",3,true)); CHECK(secret.length==0 && secret.scalars==0);
     CHECK(secret_append(&secret,"  a b",5,true));
@@ -82,7 +99,7 @@ int main(void) {
     for (int scale=1;scale<=3;++scale) for (int rtl=0;rtl<=1;++rtl) {
         w=800*scale; h=600*scale;
         uint32_t *pixels=malloc((size_t)w*(size_t)h*4); CHECK(pixels);
-        struct picture p={.rtl=rtl,.dots=PAM_MAX_RESP_SIZE};
+        struct picture p={.rtl=rtl,.dots=AERIAL_AUTH_MAX_RESP_SIZE};
         emergency_draw(pixels,w,h,scale,&p);
         struct box b=emergency_box(w,h,scale,rtl);
         CHECK(b.x*2+b.width==w && b.y*2+b.height==h);

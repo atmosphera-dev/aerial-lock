@@ -148,7 +148,7 @@ static int flush_response(struct auth_client *client) {
 int auth_client_respond(struct auth_client *client, const char *bytes, size_t length) {
     if (!client || client->broken || client->stopped || !client->required ||
         client->terminal >= 0 || auth_client_wants_write(client)) return 0;
-    if (!bytes || length >= PAM_MAX_RESP_SIZE || memchr(bytes, 0, length)) {
+    if (!bytes || length >= AERIAL_AUTH_MAX_RESP_SIZE || memchr(bytes, 0, length)) {
         client->broken = true;
         return 0;
     }

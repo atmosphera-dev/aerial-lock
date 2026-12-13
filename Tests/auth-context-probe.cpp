@@ -1,4 +1,5 @@
 #include "../native/auth-context.h"
+#include "../native/auth-limits.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QSignalSpy>
@@ -65,7 +66,8 @@ int main(int argc, char **argv) {
         context.service = "crash";
         require(context.start() && until([&] { return errors.size() == 1; }), "restart after abort");
     }
-    for (const QString &response : {QString(512, 'a'), QString::fromUtf8("a\0b", 3), QString(256, QChar(0x044f))}) {
+    for (const QString &response : {QString(AERIAL_AUTH_MAX_RESP_SIZE, 'a'), QString::fromUtf8("a\0b", 3),
+                                   QString((AERIAL_AUTH_MAX_RESP_SIZE + 1) / 2, QChar(0x044f))}) {
         AuthContext context(fixture, nullptr);
         context.service = "success";
         context.username = "unused-fixture-user";
@@ -74,7 +76,8 @@ int main(int argc, char **argv) {
         context.respond(response);
         require(errors.size() == 1 && completed.isEmpty() && !context.active(), "response cap includes UTF-8 bytes and rejects NUL");
     }
-    for (const QString &response : {QString(511, 'a'), QString(255, QChar(0x044f))}) {
+    for (const QString &response : {QString(AERIAL_AUTH_MAX_RESP_SIZE - 1, 'a'),
+                                   QString((AERIAL_AUTH_MAX_RESP_SIZE - 1) / 2, QChar(0x044f))}) {
         AuthContext context(fixture, nullptr);
         context.service = "success";
         context.username = "unused-fixture-user";
