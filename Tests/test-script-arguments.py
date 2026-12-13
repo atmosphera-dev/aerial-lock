@@ -12,6 +12,120 @@ import unittest
 source = Path(sys.argv.pop(1)).resolve(strict=True)
 
 
+class IndexSnapshot(unittest.TestCase):
+    def git(self, root, env, *args):
+        return subprocess.run(["git", "-C", str(root), *args], env=env, check=True,
+                              capture_output=True, text=True, timeout=10)
+
+    def fixture(self, root, actual_qmllint=False, alternate=False):
+        tree = root / "work tree"
+        tree.mkdir()
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("GIT_") and key not in ("AERIAL_LOCK_QML_IMPORT_ROOT", "QMLLINT_EXPECTED_VERSION")}
+        # A gitfile checkout also exercises snapshots without a .git directory.
+        self.git(tree, env, "init", "--separate-git-dir=" + str(root / "git metadata"))
+        if alternate:
+            env["GIT_INDEX_FILE"] = str(root / "alternate index")
+        scripts = tree / "Scripts/dev"
+        scripts.mkdir(parents=True)
+        (tree / ".devcontainer").mkdir()
+        shutil.copy2(source / ".devcontainer/check.sh", tree / ".devcontainer/check.sh")
+        lint = scripts / "qmllint.sh"
+        if actual_qmllint:
+            shutil.copy2(source / "Scripts/dev/qmllint.sh", lint)
+        else:
+            lint.write_text("#!" + sys.executable + "\nimport json,os,sys\nfrom pathlib import Path\n"
+                            "root = Path(sys.argv[1]).resolve()\n"
+                            "Path(os.environ['QML_RECEIPT']).write_text(json.dumps({"
+                            "'root': str(root), 'cwd': str(Path.cwd()), 'script': str(Path(__file__).resolve()), "
+                            "'value': (root / 'input.txt').read_text()}))\n"
+                            "sys.exit(0 if (root / 'input.txt').read_text() == 'staged' else 1)\n")
+        lint.chmod(0o755)
+        tools = root / "tools"
+        tools.mkdir()
+        shellcheck = tools / "shellcheck"
+        shellcheck.write_text("#!" + sys.executable + "\nimport json,os,sys\nfrom pathlib import Path\n"
+                              "paths = sys.argv[sys.argv.index('--') + 1:]\n"
+                              "Path(os.environ['SHELL_RECEIPT']).write_text(json.dumps({"
+                              "'cwd': str(Path.cwd()), 'files': {p: Path(p).read_text() for p in paths}}))\n")
+        shellcheck.chmod(0o755)
+        scratch = root / "scratch"
+        scratch.mkdir()
+        env.update(PATH=str(tools) + os.pathsep + os.environ["PATH"], TMPDIR=str(scratch),
+                   QML_RECEIPT=str(root / "qml.json"), SHELL_RECEIPT=str(root / "shell.json"))
+        return tree, env
+
+    def check(self, tree, env, hook=True):
+        index = Path(env.get("GIT_INDEX_FILE", tree.parent / "git metadata/index"))
+        before = index.read_bytes()
+        result = subprocess.run(["bash", ".devcontainer/check.sh", *(["--hook"] if hook else [])],
+                                cwd=tree, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(index.read_bytes(), before, "lint mutated the index")
+        self.assertEqual(list(Path(env["TMPDIR"]).iterdir()), [], "snapshot cleanup leaked files")
+        return result
+
+    def test_snapshot_script_roots_nul_paths_and_alternate_index(self):
+        for alternate in (False, True):
+            with self.subTest(alternate=alternate), tempfile.TemporaryDirectory(prefix="aerial-index-") as directory:
+                root = Path(directory)
+                tree, env = self.fixture(root, alternate=alternate)
+                (tree / "input.txt").write_text("staged")
+                shell = tree / "script with\na newline"
+                shell.write_text("#!/bin/sh\nprintf staged\n")
+                self.git(tree, env, "add", ".")
+                if alternate:
+                    self.assertFalse((root / "git metadata/index").exists())
+                (tree / "input.txt").write_text("worktree")
+                shell.write_text("not a shell script\n")
+                (tree / "Scripts/dev/qmllint.sh").write_text("#!/bin/sh\nexit 91\n")
+                result = self.check(tree, env)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                qml = json.loads((root / "qml.json").read_text())
+                sh = json.loads((root / "shell.json").read_text())
+                self.assertNotEqual(qml["root"], str(tree))
+                self.assertEqual(qml["cwd"], qml["root"])
+                self.assertEqual(qml["script"], str(Path(qml["root"]) / "Scripts/dev/qmllint.sh"))
+                self.assertEqual(qml["value"], "staged")
+                self.assertEqual(sh["cwd"], qml["root"])
+                self.assertEqual(sh["files"][str(Path(qml["root"]) / shell.name)], "#!/bin/sh\nprintf staged\n")
+                self.assertEqual(self.check(tree, env, hook=False).returncode, 91,
+                                 "normal CI did not use its working-tree lint script")
+
+    def test_actual_qmllint_uses_staged_content(self):
+        with tempfile.TemporaryDirectory(prefix="aerial-index-qml-") as directory:
+            tree, env = self.fixture(Path(directory), actual_qmllint=True)
+            qml = tree / "Owned.qml"
+            good = "import QtQuick\nItem {}\n"
+            bad = "import QtQuick\nItem { unknownStagedProperty: 1 }\n"
+            for staged, working, passes in ((bad, good, False), (good, bad, True)):
+                qml.write_text(staged)
+                self.git(tree, env, "add", ".")
+                qml.write_text(working)
+                result = self.check(tree, env)
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+                if not passes:
+                    self.assertIn("unknownStagedProperty", result.stderr)
+
+    def test_actual_qmllint_resolves_staged_imports(self):
+        with tempfile.TemporaryDirectory(prefix="aerial-index-import-") as directory:
+            tree, env = self.fixture(Path(directory), actual_qmllint=True, alternate=True)
+            module = tree / "Fixture"
+            module.mkdir()
+            (module / "qmldir").write_text("module Fixture\nMarker 1.0 Marker.qml\n")
+            marker = module / "Marker.qml"
+            (tree / "Consumer.qml").write_text("import Fixture\nMarker { stagedValue: 3 }\n")
+            good = "import QtQuick\nItem { property int stagedValue: 0 }\n"
+            bad = "import QtQuick\nItem {}\n"
+            for staged, working, passes in ((good, bad, True), (bad, good, False)):
+                marker.write_text(staged)
+                self.git(tree, env, "add", ".")
+                marker.write_text(working)
+                result = self.check(tree, env)
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+                if not passes:
+                    self.assertIn("stagedValue", result.stderr)
+
+
 class LiteralArguments(unittest.TestCase):
     def test_lint_covers_project_not_vendor(self):
         with tempfile.TemporaryDirectory(prefix="aerial-lint-owner-") as d:
