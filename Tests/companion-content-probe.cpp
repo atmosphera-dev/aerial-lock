@@ -768,7 +768,9 @@ private slots:
         LocalContent removedSources;
         removedSources.freeze(cache.path(), state, {});
         QVERIFY(removedSources.forSource("fixture").isEmpty()); QCOMPARE(removedSources.lastPlayedPath(), QString());
-        // An external replacement is not the verified immutable object either.
+        // Keep the old inode alive so even a same-tick, same-size replacement
+        // cannot happen to have identical filesystem metadata.
+        QFile original(other); QVERIFY(original.open(QIODevice::ReadOnly));
         QVERIFY(QFile::remove(other));
         QFile replacement(other); QVERIFY(replacement.open(QIODevice::WriteOnly));
         QCOMPARE(replacement.write(QByteArray(4096, 'x')), qint64(4096)); replacement.close();
