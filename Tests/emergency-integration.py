@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -238,6 +239,12 @@ class RecoveryProbe:
                 self.crash(identity)
                 after = self.wait("backend-exit=9", after=after) + 1
         self.wait("phase=emergency")
+        if mode in ("malformed-schema", "missing-schema"):
+            self.wait("Bundle configuration failed validation")
+            self.wait("phase=normal attempt=1 backend-exit=72")
+            lines = [line for _, line in tuple(self.locker.lines)]
+            if sum("launching locker, attempt" in line for line in lines) != 1:
+                raise RuntimeError("bundle startup failure retried instead of entering emergency")
         self.wait("lock-state: lock-confirmed")
         self.wait("lock-state: surface-submitted")
         self.wait("state: locked", after=self.wait("launching emergency locker"))
@@ -420,9 +427,9 @@ class EmergencySession(driver.Session):
             if digest(staged) != digest(Path("/usr/libexec/aerial-lock") / name):
                 raise RuntimeError("compiled-path payload differs from owned staged binary")
 
-    def recovery(self):
+    def recovery(self, cases=RECOVERY_CASES):
         outcomes = []
-        for name in RECOVERY_CASES:
+        for name in cases:
             self.start()
             self.config(media=False)
             self.installed()
@@ -431,6 +438,8 @@ class EmergencySession(driver.Session):
                 time.sleep(0.2)
             probe = self.probe(name)
             try:
+                if name in ("malformed-schema", "missing-schema"):
+                    probe.env["AERIAL_LOCK_SHELL"] = str(self.broken_schema_bundle(name))
                 probe.launch(name)
                 self.locker = probe.locker
                 if self.args.backend == 'hyprland':
@@ -457,6 +466,21 @@ class EmergencySession(driver.Session):
                 if not probe.close(): self.locker = probe.locker
                 self.cleanup()
         return outcomes
+
+    def broken_schema_bundle(self, mode):
+        # Copy the installed bundle; only its schema is damaged. Production
+        # shell, runner, guards, native plugins and supervisor remain real.
+        bundle = self.output / mode / "bundle"
+        shutil.copytree(self.shell, bundle)
+        schema = bundle / "Config/settings-schema.json"
+        if mode == "missing-schema":
+            schema.unlink()
+        else:
+            schema.write_text("{broken schema\n")
+        return bundle
+
+    def startup_schema(self):
+        return self.recovery(("malformed-schema", "missing-schema"))
 
     def password(self):
         return Path(self.owned.auth_fixture()["secret_file"]).read_bytes().removesuffix(b"\n")
@@ -616,7 +640,7 @@ def main():
     parser.add_argument("--root", required=True)
     parser.add_argument("--vm-record", required=True)
     parser.add_argument("--backend", choices=("niri", "niri-drm", "hyprland"), required=True)
-    parser.add_argument("--case", choices=("recovery", "outputs", "failures"), required=True)
+    parser.add_argument("--case", choices=("recovery", "outputs", "failures", "startup-schema"), required=True)
     parser.add_argument("--outputs", type=int, default=1)
     parser.add_argument("--hyprland-virtual-outputs", action="store_true")
     parser.add_argument('--capture-dir', help='test evidence only, inside the owned workspace')
@@ -626,7 +650,7 @@ def main():
     session = EmergencySession(args)
     status = 1
     try:
-        outcomes = getattr(session, args.case)()
+        outcomes = getattr(session, args.case.replace("-", "_"))()
         (session.output / 'outcomes.json').write_text(json.dumps(outcomes, indent=2) + '\n')
         status = 0
         print("EMERGENCY_RECOVERY_PASS " + str(session.output), flush=True)

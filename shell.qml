@@ -15,10 +15,13 @@ ShellRoot {
     function inputReady() {
         return Quickshell.env("AERIAL_LOCK_SURFACE_INPUT_PID") === String(Quickshell.processId)
     }
+    function startupFailure() {
+        root.exitCode = 72
+        deferredQuit.start()
+    }
     Component.onCompleted: {
         if (!root.guardReady() || !root.inputReady()) {
-            root.exitCode = 72
-            deferredQuit.start()
+            root.startupFailure()
         }
     }
 
@@ -52,7 +55,7 @@ ShellRoot {
                               + " msg=" + errorMessage)
             if (failed) {
                 Services.Logger.w("aerial-lock", errorMessage)
-                deferredQuit.start()
+                root.startupFailure()
             }
         }
     }
@@ -100,8 +103,7 @@ ShellRoot {
 
     function maybeLock() {
         if (!root.guardReady() || !root.inputReady()) {
-            root.exitCode = 72
-            deferredQuit.start()
+            root.startupFailure()
             return
         }
         if (!cfg.ready || !pamProbe.checked) return

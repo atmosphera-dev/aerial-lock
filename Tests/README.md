@@ -546,6 +546,16 @@ conversation. It also requires the Lock's context to remain live until the
 release call returns, and warning-free release/exit for each notification mode;
 the unconfirmed cases still require the backstop's operational warning.
 
+`python3 Tests/test-shell-startup.py` uses the same real-Quickshell production
+shell loader with a synthetic native lock endpoint. Missing/malformed bundled
+schema must exit 72 without locking; malformed user configuration must retain
+the normal defaults/release path, and intentional PAM-probe refusal must exit 0.
+The separate `emergency-integration.py --root "$ROOT" --vm-record "$VM_RECORD"
+--backend niri --case startup-schema` lane copies the installed bundle and damages
+only its schema. It requires production exit 72, immediate emergency engagement,
+wrong-answer rejection, real PAM release and restored desktop input. Both drivers
+run only in the prepared owned VM; neither has been added to portable CTest.
+
 `auth-handoff-vm.py` exercises the staged production supervisor/runner on the
 owned guest's actual two-output niri DRM session, using the normal pam_unix
 fixture and workspace-local TMPDIR-only wtype. Run both daemon modes:
@@ -683,11 +693,18 @@ the real supervisor with a stub runner. It checks lock deduplication, unlock
 forwarding, real inhibitor-FD lifetime through confirmation/deadline/resume,
 login1 replacement (including replacement without an old resume and failed
 state snapshots), bypass-started locks, typed transient-unit arguments and
-detached process ancestry. The fake systemd merges its explicit manager
+detached process ancestry. A controllable State peer holds replies until actual
+inhibitor closure or a resume-acknowledging Inhibit call; deadline, zero-budget
+and resume cases require one eventual launch and no duplicate on the next sleep.
+The fake systemd merges its explicit manager
 environment with the unit's `Environment`, then applies `UnsetEnvironment`
 after parsing all properties. A stale manager shell override is replaced by a
 nonempty daemon override or removed when the daemon's override is unset/empty;
-the unset property must have D-Bus type `as`. Both launch paths
+the unset property must have D-Bus type `as`. Divergent manager cases also check
+present/empty/absent XDG roots and PAM overrides through the launched child's
+production config-path and emergency-auth readers. Unrelated manager variables
+remain private to unit launches; detached launches retain their own inherited
+variables, including non-text bytes. Both launch paths
 check the shell override seen by the launched process and the supervisor's
 actual shell operand, including unset/empty compiled fallback without `/usr`.
 Relative `.` and paths containing `..` are resolved against the daemon's cwd

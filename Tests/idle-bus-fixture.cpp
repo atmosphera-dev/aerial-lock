@@ -18,6 +18,8 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <unistd.h>
+#include "../common/config-document.h"
+#include "../supervisor/emergency-settings.h"
 
 using Display = std::tuple<QString, QDBusObjectPath>;
 Q_DECLARE_METATYPE(Display)
@@ -47,7 +49,14 @@ public:
             connection.send(msg.createReply({QVariant::fromValue(QDBusVariant(
                 QVariant::fromValue(Display{QStringLiteral("test-session"), QDBusObjectPath(sessionPath)})))}));
         } else if (method == "Get" && args.value(1).toString() == "InhibitDelayMaxUSec") {
-            connection.send(msg.createReply({QVariant::fromValue(QDBusVariant(QVariant::fromValue(qulonglong(2000000))))}));
+            connection.send(msg.createReply({QVariant::fromValue(QDBusVariant(QVariant::fromValue(delayUSec)))}));
+        } else if (method == "State") {
+            recordEvent({{"event", "state-query"}, {"held", holdState}, {"value", stateValue}});
+            if (holdState) {
+                heldStates.append(msg);
+                if (stateReleaseTriggered) releaseState();
+            }
+            else connection.send(msg.createReply(QVariant(stateValue)));
         } else if (method == "Get" && args.value(1).toString() == "PreparingForSleep") {
             recordEvent({{"event", "preparing"}, {"value", preparing}, {"fault", preparingFault}, {"systemOwner", sys.baseService()}});
             if (preparingFault == "error")
@@ -60,13 +69,14 @@ public:
             if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0) return false;
             const int id = ++inhibitors;
             auto *watch = new QSocketNotifier(fds[0], QSocketNotifier::Read, this);
-            QObject::connect(watch, &QSocketNotifier::activated, this, [watch, fd = fds[0], id] {
+            QObject::connect(watch, &QSocketNotifier::activated, this, [this, watch, fd = fds[0], id] {
                 char byte;
                 if (read(fd, &byte, 1) == 0) {
                     watch->setEnabled(false);
                     close(fd);
                     watch->deleteLater();
                     recordEvent({{"event", "closed"}, {"id", id}});
+                    releaseHeldState("closed");
                 }
             });
             QJsonArray values;
@@ -74,7 +84,9 @@ public:
             recordEvent({{"event", "inhibit"}, {"id", id}, {"args", values}});
             connection.send(msg.createReply({QVariant::fromValue(QDBusUnixFileDescriptor(fds[1]))}));
             close(fds[1]);
+            releaseHeldState("inhibit");
         } else if (method == "StartTransientUnit") {
+            if (rejectUnitAttempt(msg, connection)) return true;
             QJsonObject properties;
             QList<QProcess *> pending;
             QProcessEnvironment environment = managerEnvironment;
@@ -97,6 +109,7 @@ public:
                         execs.beginStructure(); execs >> path >> argv >> ignore; execs.endStructure();
                         list.append(QJsonObject{{"path", path}, {"argv", QJsonArray::fromStringList(argv)}, {"ignore", ignore}});
                         auto *process = new QProcess(this);
+                        QObject::connect(process, &QProcess::started, this, [this, process] { recordUnitStarted(process); });
                         process->setChildProcessModifier([] { setsid(); });
                         process->setProgram(path);
                         process->setArguments(argv.mid(1));
@@ -149,6 +162,17 @@ public:
             preparing = command.value("value").toBool(); // snapshot only, no signal
         } else if (op == "snapshot-fault") {
             preparingFault = command.value("mode").toString();
+        } else if (op == "delay") {
+            delayUSec = qulonglong(command.value("usec").toDouble());
+        } else if (op == "state-peer") {
+            stateService = command.value("service").toString();
+            stateValue = command.value("value").toString();
+            holdState = command.value("hold").toBool();
+            releaseOn = command.value("releaseOn").toString();
+            stateReleaseTriggered = false;
+            bus.registerService(stateService);
+        } else if (op == "state-release") {
+            releaseState();
         } else if (op == "lock" || op == "unlock") {
             sys.send(QDBusMessage::createSignal(sessionPath, "org.freedesktop.login1.Session", op == "lock" ? "Lock" : "Unlock"));
         } else if (op == "drop") {
@@ -160,6 +184,8 @@ public:
             sys.registerVirtualObject("/org/freedesktop/login1", this, QDBusConnection::SubPath);
             sys.registerService("org.freedesktop.login1");
         } else if (op == "systemd") {
+            rejectFirstUnit = command.value("rejectFirst").toBool();
+            unitAttempts = 0;
             managerEnvironment = QProcessEnvironment();
             const auto environment = command.value("environment").toObject();
             for (auto it = environment.begin(); it != environment.end(); ++it)
@@ -169,19 +195,67 @@ public:
         } else if (op == "quit") QCoreApplication::quit();
         recordEvent({{"event", "ack"}, {"op", op}, {"systemOwner", sys.baseService()}});
     }
+    bool rejectUnitAttempt(const QDBusMessage &message, const QDBusConnection &connection)
+    {
+        ++unitAttempts;
+        const bool rejected = rejectFirstUnit && unitAttempts == 1;
+        recordEvent({{"event", "unit-attempt"}, {"attempt", unitAttempts}, {"rejected", rejected},
+                     {"name", message.arguments().value(0).toString()}});
+        if (rejected)
+            connection.send(message.createErrorReply("org.freedesktop.DBus.Error.Failed", "injected first launch rejection"));
+        return rejected;
+    }
+    void recordUnitStarted(QProcess *process)
+    {
+        recordEvent({{"event", "unit-started"}, {"pid", double(process->processId())}});
+    }
+    void releaseHeldState(const QString &event)
+    {
+        if (releaseOn != event) return;
+        stateReleaseTriggered = true;
+        recordEvent({{"event", "state-release-trigger"}, {"trigger", event}});
+        if (!heldStates.isEmpty()) releaseState();
+    }
+    void releaseState()
+    {
+        // Vacate the name before replying so the real supervisor can claim it.
+        bus.unregisterService(stateService);
+        for (const auto &message : heldStates) bus.send(message.createReply(QVariant(stateValue)));
+        recordEvent({{"event", "state-replied"}, {"count", heldStates.size()}});
+        heldStates.clear();
+        holdState = false;
+        releaseOn.clear();
+    }
     QDBusConnection sys, bus;
     QProcessEnvironment managerEnvironment;
     QString sessionPath = QStringLiteral("/org/freedesktop/login1/session/test");
     int inhibitors = 0;
     int restarts = 0;
+    int unitAttempts = 0;
+    bool rejectFirstUnit = false;
     bool preparing = false;
     QString preparingFault;
+    qulonglong delayUSec = 2000000;
+    QString stateService, stateValue, releaseOn;
+    bool holdState = false, stateReleaseTriggered = false;
+    QList<QDBusMessage> heldStates;
     QList<QProcess *> children;
 };
+
+static int printLaunchContext(const QString &bundle)
+{
+    const auto paths = Aerial::ConfigPaths::environment(bundle);
+    const auto auth = emergencySettings(bundle);
+    const auto data = QJsonDocument(QJsonObject{{"config", paths.config}, {"cache", paths.cache},
+        {"state", paths.state}, {"pamService", auth.service}}).toJson(QJsonDocument::Compact) + '\n';
+    return fwrite(data.constData(), 1, size_t(data.size()), stdout) == size_t(data.size()) ? 0 : 1;
+}
 
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments().size() == 3 && app.arguments().at(1) == "--launch-context")
+        return printLaunchContext(app.arguments().at(2));
     clockTime.start();
     const auto sys = QDBusConnection::connectToBus(qEnvironmentVariable("DBUS_SYSTEM_BUS_ADDRESS"), "fake-system");
     const auto bus = QDBusConnection::sessionBus();
@@ -190,6 +264,7 @@ int main(int argc, char **argv)
     Peer peer(sys, bus);
     if (!peer.sys.registerVirtualObject("/org/freedesktop/login1", &peer, QDBusConnection::SubPath)
         || !peer.bus.registerVirtualObject("/org/freedesktop/systemd1", &peer, QDBusConnection::SubPath)
+        || !peer.bus.registerVirtualObject("/org/aeriallock/Supervisor", &peer)
         || !peer.sys.registerService("org.freedesktop.login1")) return 1;
     fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK);
     QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);

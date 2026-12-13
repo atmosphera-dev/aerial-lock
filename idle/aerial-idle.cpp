@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcessEnvironment>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <algorithm>
@@ -71,6 +72,30 @@ static bool loadConfig(const QString &shell, QJsonObject &idle)
     for (const auto &warning : document.diagnostics) qWarning().noquote() << "aerial-idle:" << warning;
     idle = document.effective.value("idle").toObject();
     return document.idleBundleValid;
+}
+
+struct LaunchContext {
+    QProcessEnvironment environment;
+    QStringList unset;
+};
+
+static LaunchContext projectLaunchContext(const QProcessEnvironment &inherited,
+                                         const QString &shell, bool shellOverride)
+{
+    LaunchContext result;
+    for (const auto *name : {"HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
+                            "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
+                            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
+                            "AERIAL_LOCK_PAM_SERVICE", "AERIAL_LOCK_SHELL"}) {
+        const QString key = QString::fromLatin1(name);
+        if (key == QLatin1String("AERIAL_LOCK_SHELL")) {
+            if (shellOverride) result.environment.insert(key, shell);
+            else result.unset.append(key);
+        } else if (inherited.contains(key)) {
+            result.environment.insert(key, inherited.value(key));
+        } else result.unset.append(key);
+    }
+    return result;
 }
 
 class Idle : public QObject {
@@ -189,22 +214,14 @@ private:
         qDBusRegisterMetaType<AuxiliaryUnit>();
         qDBusRegisterMetaType<AuxiliaryUnits>();
         const QString path = QString::fromLocal8Bit(command());
-        QStringList environment;
-        for (const auto *key : {"WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
-                               "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS"}) {
-            if (qEnvironmentVariableIsSet(key))
-                environment << QString::fromLatin1(key) + '=' + qEnvironmentVariable(key);
-        }
-        if (m_shellOverride) environment << QStringLiteral("AERIAL_LOCK_SHELL=") + m_shellDir;
+        const auto context = projectLaunchContext(QProcessEnvironment::systemEnvironment(), m_shellDir, m_shellOverride);
         UnitProperties properties {
             {QStringLiteral("ExecStart"), QDBusVariant(QVariant::fromValue(UnitExecs{{path, {path}, false}}))},
-            {QStringLiteral("Environment"), QDBusVariant(environment)},
+            {QStringLiteral("Environment"), QDBusVariant(context.environment.toStringList())},
+            {QStringLiteral("UnsetEnvironment"), QDBusVariant(context.unset)},
             {QStringLiteral("CollectMode"), QDBusVariant(QStringLiteral("inactive-or-failed"))},
             {QStringLiteral("Description"), QDBusVariant(QStringLiteral("aerial-lock session lock"))}
         };
-        if (!m_shellOverride)
-            properties.append(UnitProperty{QStringLiteral("UnsetEnvironment"),
-                QDBusVariant(QStringList{QStringLiteral("AERIAL_LOCK_SHELL")})});
         const QString unit = QStringLiteral("aerial-lock-%1-%2.service").arg(getpid()).arg(++m_episode);
         call(m_bus, QStringLiteral("org.freedesktop.systemd1"), QStringLiteral("/org/freedesktop/systemd1"),
             QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("StartTransientUnit"),
@@ -220,15 +237,21 @@ private:
     void startDetached()
     {
         const QByteArray path = command();
-        // Prepare the absolute override and envp in the parent: setenv/Qt
-        // allocation is not safe between fork and exec in the detached child.
-        QByteArray shell = QByteArray("AERIAL_LOCK_SHELL=") + m_shellDir.toLocal8Bit();
-        std::vector<char *> environment;
+        // Both launch routes apply the same identity projection. Detached
+        // launch also retains unrelated inherited variables. Prepare all byte
+        // storage and envp here: no Qt/allocation is safe in the forked child.
+        const auto context = projectLaunchContext(QProcessEnvironment::systemEnvironment(), m_shellDir, m_shellOverride);
+        std::vector<QByteArray> storage;
         for (char **entry = environ; *entry; ++entry) {
-            if (!m_shellOverride || strncmp(*entry, "AERIAL_LOCK_SHELL=", sizeof("AERIAL_LOCK_SHELL=") - 1) != 0)
-                environment.push_back(*entry);
+            const QByteArray bytes(*entry);
+            const auto key = QString::fromLocal8Bit(bytes.left(bytes.indexOf('=')));
+            // Keep unrelated values byte-for-byte, including non-text values
+            // which cannot round-trip through QString/toStringList on Unix.
+            if (!context.environment.contains(key) && !context.unset.contains(key)) storage.push_back(bytes);
         }
-        if (m_shellOverride) environment.push_back(shell.data());
+        for (const auto &entry : context.environment.toStringList()) storage.push_back(entry.toLocal8Bit());
+        std::vector<char *> environment;
+        for (auto &entry : storage) environment.push_back(entry.data());
         environment.push_back(nullptr);
         char **const childEnvironment = environment.data();
         char *const argv[] = {const_cast<char *>(path.constData()), nullptr};
@@ -398,6 +421,8 @@ private:
             m_stateQuery = false;
             if (!m_sleeping || cycle != m_sleepCycle || !m_guard.isActive()) return;
             if (value == "locked") releaseSleep("supervisor locked");
+            // Retry rejected starts only within this observation budget. The
+            // shared owner deduplicates queries/starts and survives its expiry.
             else if (value != "engaging") lock();
         });
     }
@@ -471,6 +496,9 @@ private slots:
         m_sleeping = preparing;
         ++m_sleepCycle;
         if (!preparing) { m_poll.stop(); m_guard.stop(); takeInhibitor(); return; }
+        // Request ownership is independent of permission to delay suspend.
+        // Neither a zero/expired guard nor resume cancels this State query.
+        lock();
         const auto guardMs = m_delayUSec > SleepMarginUSec ? (m_delayUSec - SleepMarginUSec) / 1000 : 0;
         m_guard.start(int(std::min(guardMs, qulonglong(std::numeric_limits<int>::max()))));
         m_poll.start();

@@ -533,7 +533,7 @@ target_include_directories(virtual-pointer-probe PRIVATE "${CMAKE_CURRENT_BINARY
 target_link_libraries(virtual-pointer-probe PRIVATE PkgConfig::WAYLAND)
 
 # Fake services run only on caller-created private buses.
-add_executable(idle-bus-fixture idle-bus-fixture.cpp)
+add_executable(idle-bus-fixture idle-bus-fixture.cpp "${AERIAL_LOCK_SOURCE}/common/config-document.cpp")
 target_link_libraries(idle-bus-fixture PRIVATE Qt6::Core Qt6::DBus)
 add_test(NAME idle-config
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-idle-config.py"

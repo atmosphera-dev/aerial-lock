@@ -20,6 +20,10 @@ from process_state import process_exited, thread_children
 
 binary, supervisor, peer = (Path(p).resolve(strict=True) for p in sys.argv[1:4])
 source = Path(__file__).resolve().parent.parent
+IDENTITY_KEYS = ("HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
+                 "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
+                 "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
+                 "AERIAL_LOCK_PAM_SERVICE", "AERIAL_LOCK_SHELL")
 
 
 def wait_for(predicate, message, timeout=8):
@@ -51,13 +55,18 @@ class Case:
         self.launcher = self.root / "aerial-lock"
         self.runner = self.root / "runner"
         self.launcher.write_text('''#!/usr/bin/python3
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, ''' + repr(str(source / "Tests")) + ''')
 from fixture_files import publish
 p = Path(''' + repr(str(self.root)) + ''')
+context = json.loads(subprocess.check_output([''' + repr(str(peer)) + ''', "--launch-context",
+    os.environ.get("AERIAL_LOCK_SHELL") or ''' + repr(str(source)) + '''], text=True))
 publish(p / "launches", json.dumps(dict(pid=os.getpid(), ppid=os.getppid(), sid=os.getsid(0), cwd=os.getcwd(),
                                       shell=os.environ.get("AERIAL_LOCK_SHELL"),
+                                      identity={key: os.environ.get(key) for key in ''' + repr(IDENTITY_KEYS) + '''},
+                                      context=context,
+                                      rawSentinel=list(os.environb.get(b"IDLE_RAW_SENTINEL", b"")),
                                       managerSentinel=os.environ.get("IDLE_MANAGER_SENTINEL"))) + "\\n", append=True)
 os.execve(''' + repr(str(lock_supervisor)) + ''', [''' + repr(str(lock_supervisor)) + '''],
           dict(os.environ, AERIAL_LOCK_RUNNER=''' + repr(str(self.runner)) + '''))
@@ -208,6 +217,96 @@ while not (p / "stop").exists():
         print(self.root.name, "DAEMON_LOG", (self.root / "idle.stderr").read_text() if self.idle else "not started", flush=True)
 
 
+def sleep_request_survives_observer(case, mode):
+    case.send("delay", usec=500000 if mode == "zero" else 550000 if mode == "deadline" else 2000000)
+    case.send("state-peer", service=case.service, value="idle", hold=True,
+              releaseOn="inhibit" if mode == "resume" else "closed")
+    if mode == "resume":
+        # Starting in a sleep snapshot takes no inhibitor. The first Inhibit
+        # call then acknowledges that Idle actually consumed resume, not just
+        # that the fake sent its signal on a different bus.
+        case.send("preparing", value=True)
+        case.start(inhibitor=False)
+        case.await_event("state-query")
+        case.send("sleep", value=False)
+        wait_for(lambda: "sleep inhibitor held" in (case.root / "idle.stderr").read_text(), "inhibitor retained")
+    else:
+        case.start()
+        case.send("sleep", value=True)
+        case.await_event("closed")
+    # The peer releases replies in its own event callback, avoiding a Python
+    # round trip against the production State timeout. These are event-order
+    # assertions, not elapsed-time ceilings.
+    replied = case.await_event("state-replied")
+    assert replied["count"] >= 1
+    assert case.matching("state-query")[0]["held"]
+    trigger = case.await_event("state-release-trigger")
+    assert case.events.index(trigger) < case.events.index(replied)
+    if mode != "resume":
+        assert case.events.index(case.matching("closed")[0]) < case.events.index(replied)
+    else:
+        assert case.events.index(case.matching("inhibit")[0]) < case.events.index(replied)
+    case.locked()
+    assert len(case.launches()) == 1
+    case.send("sleep", value=False)
+    if mode != "resume":
+        case.await_event("inhibit", 2)
+    case.send("sleep", value=True)
+    case.await_event("closed", 1 if mode == "resume" else 2)
+    assert len(case.launches()) == 1, "confirmation after a second sleep must not launch twice"
+    case.release()
+
+
+def sleep_retries_rejected_launch(case):
+    case.send("systemd", value=True, rejectFirst=True)
+    case.start()
+    case.send("sleep", value=True)
+    rejected = case.await_event("unit-attempt")
+    assert rejected["attempt"] == 1 and rejected["rejected"], rejected
+    accepted = case.await_event("unit-attempt", 2)
+    assert accepted["attempt"] == 2 and not accepted["rejected"], accepted
+    started = case.await_event("unit-started")
+    wait_for(lambda: len(case.launches()) == 1, "retry actually executes one lock child")
+    assert started["pid"] == case.launches()[0]["pid"]
+    assert case.events.index(rejected) < case.events.index(accepted) < case.events.index(started)
+    wait_for(lambda: case.state() == 's "engaging"', "retry reaches real supervisor")
+    assert not case.matching("closed"), "retry must retain inhibitor pending confirmation"
+    case.locked()
+    closed = case.await_event("closed")
+    # The daemon's release receipt identifies its observed State=locked,
+    # distinguishing confirmation from a guard expiry racing the state probe.
+    wait_for(lambda: "sleep inhibitor released:" in (case.root / "idle.stderr").read_text(),
+             "daemon records inhibitor release reason")
+    log = (case.root / "idle.stderr").read_text()
+    assert "sleep inhibitor released: supervisor locked" in log, log
+    assert "sleep inhibitor released: guard deadline" not in log, log
+    assert case.events.index(started) < case.events.index(closed)
+    assert len(case.matching("unit-attempt")) == 2
+    assert len(case.matching("unit-started")) == 1 and len(case.launches()) == 1
+    case.send("sleep", value=False)
+    case.await_event("inhibit", 2)
+    case.release()
+
+
+def assert_launch_identity(case, systemd, expected_shell):
+    launch = case.launches()[0]
+    expected = {key: case.env.get(key) for key in IDENTITY_KEYS}
+    expected["AERIAL_LOCK_SHELL"] = expected_shell
+    assert launch["identity"] == expected, (launch, expected)
+    if systemd:
+        unit = case.await_event("unit")
+        props = unit["properties"]
+        assert sorted(props["Environment"]) == sorted(f"{key}={value}" for key, value in expected.items() if value is not None)
+        assert sorted(props["UnsetEnvironment"]) == sorted(key for key, value in expected.items() if value is None)
+        assert unit["unsetEnvironmentSignature"] == "as", unit
+    home = case.env["HOME"]
+    assert launch["context"] == dict(
+        config=(case.env.get("XDG_CONFIG_HOME") or home + "/.config") + "/aerial-lock/config.json",
+        cache=(case.env.get("XDG_CACHE_HOME") or home + "/.cache") + "/aerial-lock/managed-v1",
+        state=(case.env.get("XDG_STATE_HOME") or home + "/.local/state") + "/aerial-lock",
+        pamService=case.env.get("AERIAL_LOCK_PAM_SERVICE") or "fixture-config-pam"), launch
+
+
 with tempfile.TemporaryDirectory(prefix="idle-logind-") as directory:
     root = Path(directory)
     cases = []
@@ -218,6 +317,25 @@ with tempfile.TemporaryDirectory(prefix="idle-logind-") as directory:
         return value
 
     try:
+        c = case("sleep-rejected-launch")
+        sleep_retries_rejected_launch(c)
+        c.close(); cases.remove(c)
+        for mode in ("deadline", "zero", "resume"):
+            c = case("sleep-held-state-" + mode)
+            sleep_request_survives_observer(c, mode)
+            c.close(); cases.remove(c)
+        for value in ("engaging", "locked"):
+            c = case("sleep-existing-" + value)
+            c.send("state-peer", service=c.service, value=value, hold=False)
+            c.send("delay", usec=550000)
+            c.start()
+            c.send("sleep", value=True)
+            c.await_event("state-query", 2)
+            c.await_event("closed")
+            assert not c.launches(), "existing " + value + " episode must not be duplicated"
+            c.send("state-release")
+            c.close(); cases.remove(c)
+
         c = case("lock-unlock")
         c.start()
         assert c.matching("inhibit")[0]["args"] == ["sleep", "aerial-idle", "Lock the screen before sleep", "delay"]
@@ -406,10 +524,8 @@ with tempfile.TemporaryDirectory(prefix="idle-logind-") as directory:
         assert c.launches()[0]["managerSentinel"] is None, c.launches()
         assert props["ExecStart"] == [{"path": str(c.launcher), "argv": [str(c.launcher)], "ignore": False}]
         assert props["CollectMode"] == "inactive-or-failed" and props["Description"]
-        expected = [f"{key}={c.env[key]}" for key in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
-                     "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS") if key in c.env]
-        expected.append("AERIAL_LOCK_SHELL=" + c.env["AERIAL_LOCK_SHELL"])
-        assert props["Environment"] == expected
+        expected = [f"{key}={c.env[key]}" for key in IDENTITY_KEYS if key in c.env]
+        assert sorted(props["Environment"]) == sorted(expected)
         c.locked()
         c.no_children()
         lock_pid = c.launches()[0]["pid"]
@@ -445,7 +561,7 @@ with tempfile.TemporaryDirectory(prefix="idle-logind-") as directory:
                 c.send("lock")
                 c.locked()
                 launch = c.launches()[0]
-                expected_shell = expected_dir if shell else (shell if not systemd else None)
+                expected_shell = expected_dir if shell else None
                 assert launch["shell"] == expected_shell, (name, launch)
                 if relative:
                     if systemd:
@@ -460,14 +576,41 @@ with tempfile.TemporaryDirectory(prefix="idle-logind-") as directory:
                     entries = unit["properties"]["Environment"]
                     assert [entry for entry in entries if entry.startswith("AERIAL_LOCK_SHELL=")] == (
                         ["AERIAL_LOCK_SHELL=" + expected_dir] if shell else []), entries
-                    if shell:
-                        assert "UnsetEnvironment" not in unit["properties"], unit
-                    else:
-                        assert unit["properties"]["UnsetEnvironment"] == ["AERIAL_LOCK_SHELL"], unit
-                        assert unit["unsetEnvironmentSignature"] == "as", unit
+                    assert ("AERIAL_LOCK_SHELL" in unit["properties"]["UnsetEnvironment"]) == (not bool(shell)), unit
+                    assert unit["unsetEnvironmentSignature"] == "as", unit
                 c.release()
                 c.close(); cases.remove(c)
                 print("IDLE_SHELL_PROPAGATION", name, "launcher shell", repr(expected_shell), "runner shell", expected_dir)
+
+        for systemd in (False, True):
+            for mode in ("present", "empty", "absent"):
+                c = case(("unit-" if systemd else "detached-") + "identity-" + mode)
+                c.env["HOME"] = str(c.root / "home")
+                optional = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
+                            "AERIAL_LOCK_PAM_SERVICE", "NIRI_SOCKET", "XDG_SESSION_ID")
+                for key in optional:
+                    if mode == "absent":
+                        c.env.pop(key, None)
+                    else:
+                        c.env[key] = str(c.root / key.lower()) if mode == "present" else ""
+                config = Path(c.env.get("XDG_CONFIG_HOME") or c.env["HOME"] + "/.config") / "aerial-lock"
+                config.mkdir(parents=True, exist_ok=True)
+                (config / "config.json").write_text(json.dumps({"idle": {"timeoutSeconds": 0}, "pamService": "fixture-config-pam"}))
+                if systemd:
+                    stale = {key: "stale-manager-" + key for key in IDENTITY_KEYS}
+                    stale["IDLE_MANAGER_SENTINEL"] = "retained-manager-value"
+                    c.send("systemd", value=True, environment=stale)
+                else:
+                    c.env["IDLE_MANAGER_SENTINEL"] = "retained-daemon-value"
+                    c.env["IDLE_RAW_SENTINEL"] = os.fsdecode(b"raw-\xff-value")
+                c.start()
+                c.send("lock")
+                c.locked()
+                assert_launch_identity(c, systemd, str(source))
+                assert c.launches()[0]["managerSentinel"] == ("retained-manager-value" if systemd else "retained-daemon-value")
+                assert c.launches()[0]["rawSentinel"] == ([] if systemd else list(b"raw-\xff-value"))
+                c.release()
+                c.close(); cases.remove(c)
 
         # Direct supervisor callers also resolve their own relative operand.
         c = case("supervisor-relative", shell="./Config/../.")
