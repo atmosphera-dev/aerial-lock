@@ -190,7 +190,7 @@ service keeps the startup behavior described above.
 
 | # | Click | User-manager change |
 |---|---|---|
-| 1 | About > Show tray icon on | Shows the icon now, then `enable` + `start` of `aerial-tray.service` for later graphical logins. If the window is already open, that unit run hands the tray to the window's process and exits. |
+| 1 | Overview > Show in the tray on | Shows the icon now, then `enable` + `start` of `aerial-tray.service` for later graphical logins. If the window is already open, that unit run hands the tray to the window's process and exits. |
 | 2 | Show tray icon off, or Hide tray icon in the tray menu | `disable` of `aerial-tray.service`; the icon goes away, an open window stays open |
 | 3 | Overview notice or Lock screen > Turn on, then confirm | `enable --now aerial-idle.service` |
 | 4 | Lock screen > Restart aerial-idle | `restart aerial-idle.service`, when saved idle settings need applying or startup freshness is uncertain |

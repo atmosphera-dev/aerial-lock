@@ -531,7 +531,8 @@ resolution, cache accounting and legacy migration.
 `night`, `mixed`, or `unknown`. This describes sampled brightness, not the time
 or place a clip was filmed. Aerial classifies downloads as it validates them and
 fills in older clips when the companion is idle. Local files and old unmanaged
-caches are not sampled. The classification does not change playback selection.
+caches are not sampled. When `lockScreen.matchDesktopAppearance` is enabled, playback
+uses this classification to match the desktop's light or dark appearance.
 
 ### Environment overrides
 
