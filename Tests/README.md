@@ -20,6 +20,16 @@ Full settings tests require coherent Qt >= 6.12.0 with SVG and ShaderTools.
 and `cmake -S Tests -B build/tests-core -DAERIAL_BUILD_SETTINGS=OFF`: this retains
 all non-settings cases and registers no settings/InterActive tests.
 
+With Settings enabled, ordinary CTest also runs the four vendored units:
+`interactive.color-edit-state`, `interactive.color-plane-surface`,
+`interactive.appearance`, and `interactive.trace`. `interactive-unit-inventory`
+checks this exact `interactive.` inventory using CTest's generated JSON, so
+missing units or accidentally enabled quick/performance/playground suites fail.
+Production Settings keeps `AERIAL_INTERACTIVE_UNIT_TESTS` OFF; the root Tests
+project enables it through the deployment adapter. The vendor's
+`INTERACTIVE_UNIT_TESTS_ONLY` option defaults OFF for standalone upstream builds.
+`build-config-paths` checks both defaults against configured build inventories.
+
 `interactive-vendor` proves complete signed-tag refresh and refusal/no-op cases.
 `interactive-metadata` compares tooling-only `settings/lint` descriptors with
 the actual built native metadata and references the original vendor QML, never

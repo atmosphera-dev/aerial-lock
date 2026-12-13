@@ -1,0 +1,20 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,4 +6,5 @@
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ option(INTERACTIVE_BUILD_PLAYGROUND "Build the visual playground" ON)
+ option(INTERACTIVE_BUILD_TESTS "Build the library verification suite" ON)
++option(INTERACTIVE_UNIT_TESTS_ONLY "Build only the unit verification suite" OFF)
+ set(INTERACTIVE_VERIFY_QT_VERSION "" CACHE STRING "Exact Qt version required by a verification lane")
+@@ -28,6 +29,8 @@
+     find_package(Qt6 6.12.0 REQUIRED COMPONENTS Test QuickTest)
+     enable_testing()
+     add_subdirectory(tests/unit)
+-    add_subdirectory(tests/quick)
+-    add_subdirectory(tests/perf)
++    if(NOT INTERACTIVE_UNIT_TESTS_ONLY)
++        add_subdirectory(tests/quick)
++        add_subdirectory(tests/perf)
++    endif()
+ endif()

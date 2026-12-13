@@ -10,6 +10,7 @@ find_package(Qt6 6.12.0 REQUIRED COMPONENTS Core Gui Widgets DBus Network Qml Qu
 get_filename_component(AERIAL_SETTINGS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(AERIAL_SETTINGS_BINDIR "${CMAKE_INSTALL_PREFIX}/bin" CACHE PATH "Settings executable directory")
 set(AERIAL_INTERACTIVE_ROOT "${CMAKE_INSTALL_PREFIX}/lib/aerial-lock/interactive" CACHE PATH "Private InterActive root")
+option(AERIAL_INTERACTIVE_UNIT_TESTS "Build the vendored InterActive unit tests" OFF)
 include(interactive-runtime.cmake)
 aerial_add_interactive()
 if(NOT TARGET aerial-client)

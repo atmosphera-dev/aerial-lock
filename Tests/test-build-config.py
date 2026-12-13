@@ -18,6 +18,7 @@ from unittest.mock import patch
 from private_runtime import PrivateRuntime
 from companion_install import check_layout
 from source_tree import copy_source_tree
+from interactive_inventory import UNIT_TESTS, interactive_inventory
 
 PHASES = ("paths", "dev", "flags", "auth", "install", "lto")
 
@@ -124,6 +125,30 @@ def settings_header_invalidation(fixture, prefix, header, consumers):
         assert output.stat().st_mtime_ns > stamp, f"{header} left Settings consumer stale: {output}"
 
 
+def settings_test_configuration(fixture):
+    """Production omits tests; standalone upstream keeps quick/perf by default."""
+    production = fixture.tree / "build/settings"
+    cache = dict(line.split("=", 1) for line in (production / "CMakeCache.txt").read_text().splitlines()
+                 if line and not line.startswith(("#", "//")) and "=" in line)
+    assert cache["AERIAL_INTERACTIVE_UNIT_TESTS:BOOL"] == "OFF"
+    assert cache["INTERACTIVE_BUILD_TESTS:BOOL"] == "OFF"
+    assert interactive_inventory(production) == [], "production registered vendor tests"
+    # A separate, fresh vendor configure exercises upstream defaults without the
+    # downstream adapter's forced cache values. Playground has its own switch.
+    upstream = fixture.root / "interactive-default-tests"
+    subprocess.run(["cmake", "-S", str(fixture.tree / "third_party/interactive"),
+                    "-B", str(upstream), "-G", "Ninja", "-DINTERACTIVE_BUILD_PLAYGROUND=OFF"],
+                   check=True, timeout=120)
+    cache = dict(line.split("=", 1) for line in (upstream / "CMakeCache.txt").read_text().splitlines()
+                 if line and not line.startswith(("#", "//")) and "=" in line)
+    assert cache["INTERACTIVE_UNIT_TESTS_ONLY:BOOL"] == "OFF"
+    assert cache["INTERACTIVE_BUILD_TESTS:BOOL"] == "ON"
+    names = interactive_inventory(upstream)
+    assert set(UNIT_TESTS).issubset(names), names
+    assert "interactive.controls" in names and "interactive.perf" in names, names
+    assert "interactive.playground-calibration" not in names, names
+
+
 def settings_vendor_reconfigure(fixture, prefix):
     """Observe vendor CMake evaluation without requiring an incidental relink."""
     source = fixture.tree / "third_party/interactive/src/components/CMakeLists.txt"
@@ -179,6 +204,7 @@ def paths(fixture, runtime):
     if fixture.settings:
         embedded(settings, a / "share/aerial-lock", b / "share/aerial-lock")
         settings_before = settings.stat().st_mtime_ns
+        settings_test_configuration(fixture)
     else:
         assert not settings.exists(), "core-only build produced settings"
     objects = fixture.objects()

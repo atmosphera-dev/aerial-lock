@@ -25,6 +25,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test DBus Network)
 enable_testing()
 add_subdirectory("${AERIAL_LOCK_SOURCE}/common/client" "${CMAKE_CURRENT_BINARY_DIR}/client")
 if(AERIAL_BUILD_SETTINGS)
+    set(AERIAL_INTERACTIVE_UNIT_TESTS ON)
     add_subdirectory("${AERIAL_LOCK_SOURCE}/settings" "${CMAKE_CURRENT_BINARY_DIR}/settings")
 endif()
 
@@ -165,6 +166,8 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/settings-qt-version.txt" CONTE
 set(settings_test_wrapper "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run-settings-test.py"
     --qt-version "${Qt6Core_VERSION}" --)
 add_test(NAME interactive-vendor COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-update-interactive.py")
+add_test(NAME interactive-unit-inventory COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test-interactive-inventory.py" "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(settings-portal-settings-peer settings-portal-settings-peer.cpp)
 target_link_libraries(settings-portal-settings-peer PRIVATE Qt6::Core Qt6::DBus)
 add_test(NAME interactive-metadata COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/interactive-metadata.py"

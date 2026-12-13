@@ -1,7 +1,8 @@
 # Aerial's private deployment adapter. Upstream install/export rules stay intact.
 function(aerial_add_interactive)
     set(INTERACTIVE_BUILD_PLAYGROUND OFF CACHE BOOL "" FORCE)
-    set(INTERACTIVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(INTERACTIVE_BUILD_TESTS "${AERIAL_INTERACTIVE_UNIT_TESTS}" CACHE BOOL "" FORCE)
+    set(INTERACTIVE_UNIT_TESTS_ONLY ON CACHE BOOL "" FORCE)
     # InterActive's project-scoped qml/bin variables cannot escape this function.
     add_subdirectory("${AERIAL_SETTINGS_SOURCE}/third_party/interactive"
         "${CMAKE_BINARY_DIR}/interactive")
