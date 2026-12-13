@@ -25,7 +25,7 @@ void presentWindow(QWindow &window, const QByteArray &token)
 }
 WindowController::WindowController(SettingsController &settings, QObject *parent, QUrl source)
     : QObject(parent), settings(settings), source(std::move(source)) {}
-WindowController::~WindowController() = default;
+WindowController::~WindowController() { settings.colorSession()->detachView(); }
 bool WindowController::hasWindow() const { return engine && !engine->rootObjects().isEmpty(); }
 QString WindowController::panel() const { return settings.panel(); }
 QString WindowController::intervalText() const { return hasWindow() ? engine->rootObjects().first()->property("intervalText").toString() : QString(); }
@@ -34,7 +34,7 @@ void WindowController::open(const QVariantMap &platform, int page)
 {
     // A launch arriving between close and deferred disposal must get a fresh
     // engine, not a briefly resurrected window that the old timer destroys.
-    if (closing) { ++generation; qDeleteAll(engine->rootObjects()); engine.reset(); closing = false; }
+    if (closing) { ++generation; settings.colorSession()->detachView(); qDeleteAll(engine->rootObjects()); engine.reset(); closing = false; }
     if (!engine) {
         engine = std::make_unique<QQmlApplicationEngine>();
         configureInterActive(*engine);
@@ -51,10 +51,13 @@ void WindowController::open(const QVariantMap &platform, int page)
     }
     auto *window = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
     if (page >= 0) window->setProperty("page", page);
+    else if (settings.colorSession()->active()) window->setProperty("page", SettingsController::LockPage);
+    settings.colorSession()->attachView();
     presentWindow(*window, platform.value("activation-token").toString().toUtf8());
 }
 void WindowController::disposeWindow()
 {
+    settings.colorSession()->detachView();
     closing = true; const auto epoch = ++generation;
     QTimer::singleShot(0, this, [this, epoch] {
         if (epoch != generation) return;

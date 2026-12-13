@@ -13,6 +13,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QQuickItem>
 #include <QTextStream>
 #include <QSaveFile>
 #include <QScopeGuard>
@@ -32,6 +33,18 @@ static double relativeLuminance(QRgb pixel)
         return srgb <= .04045 ? srgb / 12.92 : std::pow((srgb + .055) / 1.055, 2.4);
     };
     return .2126 * linear(qRed(pixel)) + .7152 * linear(qGreen(pixel)) + .0722 * linear(qBlue(pixel));
+}
+
+static QQuickWindow *settingsWindow()
+{
+    for (auto *window : QGuiApplication::topLevelWindows())
+        if (auto *quick = qobject_cast<QQuickWindow *>(window); quick && quick->title() == "Aerial") return quick;
+    return nullptr;
+}
+
+static void clickSettingsItem(QQuickWindow *window, QQuickItem *item)
+{
+    QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
 }
 
 static bool hasTwoToneContrast(const QImage &image)
@@ -164,6 +177,108 @@ class TrayTest : public QObject {
         return state->message;
     }
 private slots:
+    void colorDraftOutlivesTheWindow_data()
+    {
+        QTest::addColumn<bool>("immediate");
+        QTest::newRow("deferred disposal") << false;
+        QTest::newRow("immediate reopen") << true;
+    }
+    void colorDraftOutlivesTheWindow()
+    {
+        QFETCH(bool, immediate);
+        PeerProcess peer; QVERIFY(peer.ready()); Fixture f; QVERIFY(f.start());
+        TrayController tray(*f.controller, QDBusConnection::sessionBus(), nullptr, [] { return true; });
+        connect(&tray, &TrayController::changed, f.controller.get(), [&] { f.controller->setTrayKeepsAlive(tray.keepsAlive()); });
+        tray.show(); QTRY_VERIFY(tray.keepsAlive());
+        WindowController window(*f.controller); window.open({}, SettingsController::LockPage);
+        QPointer<QQuickWindow> first = settingsWindow(); QVERIFY(first);
+        QPointer<QQmlEngine> oldEngine = qmlEngine(first); QVERIFY(oldEngine);
+        auto *session = f.controller->colorSession();
+        const QColor baseline("#101A33");
+        session->begin(baseline, {}, Qt::TabFocusReason);
+        auto *drawer = first->findChild<QObject *>("colorDrawer"); QVERIFY(drawer);
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        session->selectColor(QColor("#223B4D"));
+        auto *hexField = first->findChild<QObject *>("hexField"); QVERIFY(hexField);
+        auto *editor = hexField->findChild<QQuickItem *>("fieldEditor"); QVERIFY(editor);
+        editor->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QTest::keyClick(first, Qt::Key_A, Qt::ControlModifier);
+        for (const char key : {'#', '1', '2'}) QTest::keyClick(first, key);
+        QCOMPARE(session->model()->text("hex"), QString("#12"));
+        QVERIFY(session->model()->pending("hex"));
+        QVERIFY(!session->model()->commit("hex"));
+        const auto fields = session->model()->fields();
+        const auto draft = session->draft();
+        f.cli({"config", "set", "backgroundColor", "\"#445566\""});
+        QTRY_COMPARE(f.control("backgroundColor").value("value").toString(), QString("#445566"));
+        QCOMPARE(session->saved(), baseline); QCOMPARE(session->draft(), draft);
+        const auto revision = f.service->snapshot().revision;
+        first->close();
+        QVERIFY(!session->attached());
+        QVERIFY(session->active() && f.controller->hasUnsavedEdits());
+        if (!immediate) QTRY_VERIFY(!window.hasWindow());
+        window.open();
+        QVERIFY(first.isNull()); QVERIFY(oldEngine.isNull());
+        QVERIFY(window.hasWindow()); QCOMPARE(window.page(), int(SettingsController::LockPage));
+        auto *replacement = settingsWindow(); QVERIFY(replacement);
+        drawer = replacement->findChild<QObject *>("colorDrawer"); QVERIFY(drawer);
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        QCOMPARE(session->model()->fields(), fields);
+        QCOMPARE(session->saved(), baseline); QCOMPARE(session->draft(), draft);
+        hexField = replacement->findChild<QObject *>("hexField"); QVERIFY(hexField);
+        editor = hexField->findChild<QQuickItem *>("fieldEditor"); QVERIFY(editor);
+        QCOMPARE(editor->property("text").toString(), QString("#12"));
+        QCOMPARE(hexField->property("error").toString(), QString("Needs 6 hex digits"));
+        QCOMPARE(drawer->property("saved").value<QColor>(), baseline);
+        QCOMPARE(drawer->property("draft").value<QColor>(), draft);
+        auto *cancel = replacement->findChild<QQuickItem *>("cancelColor"); QVERIFY(cancel);
+        clickSettingsItem(replacement, cancel);
+        QTRY_VERIFY(!drawer->property("visible").toBool());
+        QVERIFY(!session->active() && !f.controller->hasUnsavedEdits());
+        QCOMPARE(f.service->snapshot().revision, revision);
+
+        session->begin(QColor("#445566"), {}, Qt::OtherFocusReason);
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        session->model()->setDraft("hex", "#abc");
+        QSignalSpy mutations(f.service.get(), &Client::ServiceConnection::mutationFinished);
+        auto *done = replacement->findChild<QQuickItem *>("applyColor"); QVERIFY(done);
+        clickSettingsItem(replacement, done);
+        QTRY_VERIFY(!session->active() && !drawer->property("visible").toBool());
+        QTRY_VERIFY(!f.controller->hasUnsavedEdits());
+        QCOMPARE(mutations.size(), 1);
+        QCOMPARE(f.service->snapshot().user.value("backgroundColor").toString(), QString("#AABBCC"));
+        QCOMPARE(f.controller->recentColors()->colors().first(), QString("#AABBCC"));
+
+        session->begin(QColor("#AABBCC"), {}, Qt::OtherFocusReason);
+        replacement->close();
+        window.open({}, SettingsController::AboutPage);
+        QCOMPARE(window.page(), int(SettingsController::AboutPage));
+        QVERIFY(session->active());
+        session->cancel();
+    }
+    void pendingColorTextRequiresDiscardWithoutTray()
+    {
+        Fixture f; QVERIFY(f.start());
+        WindowController window(*f.controller); window.open({}, SettingsController::LockPage);
+        auto *quick = settingsWindow(); QVERIFY(quick);
+        auto *session = f.controller->colorSession();
+        session->begin(Qt::black, {}, Qt::OtherFocusReason);
+        auto *drawer = quick->findChild<QObject *>("colorDrawer"); QVERIFY(drawer);
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        session->model()->setDraft("hex", "#12");
+        QSignalSpy discarded(f.controller.get(), &SettingsController::discardConfirmed);
+        QSignalSpy mutations(f.service.get(), &Client::ServiceConnection::mutationFinished);
+        quick->close();
+        QVERIFY(window.hasWindow() && session->attached() && session->active());
+        auto *dialog = quick->findChild<QObject *>("discardDialog"); QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(session->model()->text("hex"), QString("#12"));
+        auto *discard = quick->findChild<QQuickItem *>("discardEdits"); QVERIFY(discard);
+        clickSettingsItem(quick, discard);
+        QCOMPARE(discarded.size(), 1);
+        QCOMPARE(mutations.size(), 0);
+    }
     void requestTimeoutCancelsItsCallback()
     {
         PeerProcess peer; QVERIFY(peer.ready()); peer.call("Hold");

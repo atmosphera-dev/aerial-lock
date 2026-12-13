@@ -240,6 +240,10 @@ private slots:
     void failedOpenDoesNotNotifyWindowClosed()
     {
         Test::Fixture fixture; QVERIFY(fixture.start());
+        auto *session = fixture.controller->colorSession();
+        session->begin(QColor("#101A33"), {}, Qt::OtherFocusReason);
+        session->selectColor(QColor("#223B4D"));
+        session->model()->setDraft("hex", "#12");
         WindowController window(*fixture.controller, nullptr, QUrl("qrc:/settings/missing-window.qml"));
         QSignalSpy closed(&window, &WindowController::closed);
         QTest::ignoreMessage(QtWarningMsg, "QQmlApplicationEngine failed to load component");
@@ -247,6 +251,10 @@ private slots:
         window.open();
         QVERIFY(!window.hasWindow());
         QCOMPARE(closed.size(), 0);
+        QVERIFY(session->active() && !session->attached() && session->dirty());
+        QCOMPARE(session->saved(), QColor("#101A33"));
+        QCOMPARE(session->draft(), QColor("#223B4D"));
+        QCOMPARE(session->model()->text("hex"), QString("#12"));
     }
     void inAppWindowClose_data()
     {

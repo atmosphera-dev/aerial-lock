@@ -37,6 +37,8 @@ public:
     QuickHarness(Aerial::Settings::Test::Fixture &fixture, InterActive::Appearance &appearanceState)
         : SettingsController(*fixture.service), fixture(fixture), appearanceState(appearanceState)
     {
+        // QuickTest supplies the view instead of WindowController.
+        colorSession()->attachView();
         if (!appearance(false)) qFatal("could not initialize the test appearance");
         QVariantList rows;
         const auto row = [](const char *id, const char *name, const char *description, const char *glyph, bool enabled, bool problem) {
@@ -49,6 +51,7 @@ public:
         for (int i = 0; i < rows.size(); ++i) { auto entry = rows[i].toMap(); entry["canMoveUp"] = i > 0; entry["canMoveDown"] = i + 1 < rows.size(); rows[i] = entry; }
         referenceRows.synchronize(rows);
     }
+    ~QuickHarness() override { colorSession()->detachView(); }
     Q_INVOKABLE bool requestWindowClose()
     {
         emit windowCloseRequested();

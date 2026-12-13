@@ -695,9 +695,8 @@ ViewPage {
     ViewColorPicker {
         id: colorDrawer
         objectName: "colorDrawer"
+        session: root.controller.colorSession
         catalogue: root.catalogue
         recentColors: root.controller.recentColors.colors
-        onDirtyChanged: root.controller.setColorDraftChanged(dirty)
-        onChosen: hex => root.controller.chooseSolidColor(hex)
     }
 }

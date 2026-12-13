@@ -9,6 +9,7 @@
 #include "notices-model.h"
 #include "decode-warning.h"
 #include "recent-colors.h"
+#include "color-session.h"
 #include "activity-model.h"
 #include "poster-provider.h"
 #include "transfer-rate.h"
@@ -48,6 +49,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool activityMore READ activityMore NOTIFY changed)
     Q_PROPERTY(bool decoderWarning READ decoderWarning NOTIFY changed)
     Q_PROPERTY(Aerial::Settings::RecentColors *recentColors READ recentColors CONSTANT)
+    Q_PROPERTY(Aerial::Settings::ColorSession *colorSession READ colorSession CONSTANT)
 public:
     enum Page { OverviewPage = 0, SourcesPage, DownloadsPage, LockPage, ActivityPage, AboutPage };
     Q_ENUM(Page)
@@ -85,6 +87,7 @@ public:
     bool activityMore() const { return moreActivity && !loadingActivity && !history.isEmpty(); }
     bool decoderWarning() const { return decodeWarning.visible(); }
     RecentColors *recentColors() { return &recentColorModel; }
+    ColorSession *colorSession() { return &colorEditorSession; }
     Q_INVOKABLE void dismissDecodeWarning() { decodeWarning.dismiss(); }
     Q_INVOKABLE QVariantMap activity(const QString &filter = {}) const;
     Q_INVOKABLE void loadMoreActivity();
@@ -107,7 +110,6 @@ public:
     Q_INVOKABLE void setColor(const QString &color);
     Q_INVOKABLE QString canonicalColor(const QString &color) const;
     Q_INVOKABLE void chooseSolidColor(const QString &hex);
-    Q_INVOKABLE void setColorDraftChanged(bool dirty);
     Q_INVOKABLE void chooseFallbackBackground(const QString &mode);
     Q_INVOKABLE void chooseImage();
     Q_INVOKABLE void refreshVideoInventory();
@@ -164,6 +166,7 @@ private:
     NoticesModel noticesModel;
     DecodeWarning decodeWarning;
     RecentColors recentColorModel;
+    ColorSession colorEditorSession{this};
     StillImageResolver wallpaper;
     ClipsModel clips;
     TransferRate rate;
@@ -191,7 +194,6 @@ private:
     QMap<QString, quint64> aboutRequests;
     QVariantMap aboutErrors;
     bool trayKeepsAlive = false;
-    bool colorDraftChanged = false;
 };
 class StatusFormatter {
 public:

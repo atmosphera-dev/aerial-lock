@@ -1,4 +1,5 @@
 #include "settings-controller.h"
+#include "merge-patch.h"
 #include "theme-preview.h"
 #include "common/content-snapshot.h"
 #include "common/playable-videos.h"
@@ -56,6 +57,8 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
       decodeWarning(service.profilePaths()), recentColorModel(service.profilePaths().state)
 {
     connect(&decodeWarning, &DecodeWarning::changed, this, &SettingsController::changed);
+    connect(&colorEditorSession, &ColorSession::changed, this, &SettingsController::unsavedEditsChanged);
+    connect(&colorEditorSession, &ColorSession::chosen, this, &SettingsController::chooseSolidColor);
     sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
         if (panel() != "settings") return QString("Repair the settings file before saving sources.");
         return enqueueEdit("sources", array.toVariantList(), std::move(base));
@@ -446,7 +449,7 @@ void SettingsController::settleEdit()
     const bool acceptedReply = !activeEdit->revision.isEmpty();
     const bool saved = edit.solidColor
         ? fresh.user == QJsonValue(edit.solidColor->hex)
-        : confirmed || fresh.user == QJsonValue::fromVariant(edit.value);
+        : confirmed || mergePatchSatisfied(fresh.user, QJsonValue::fromVariant(edit.value));
     activeEdit.reset();
     if (saved) {
         advanceEditBaselines(edit, fresh);
@@ -596,7 +599,15 @@ void SettingsController::chooseFallbackBackground(const QString &mode)
         startImageRequest(true);
         return;
     }
-    if (base.effective.toObject().value("mode").toString() == mode && !projectEdit("fallbackBackground").value("pending").toBool()) return;
+    if (base.effective.toObject().value("mode").toString() == mode && !projectEdit("fallbackBackground").value("pending").toBool()) {
+        const auto intent = unresolved.constFind("fallbackBackground");
+        if (intent != unresolved.cend() && mergePatchSatisfied(base.user, QJsonValue::fromVariant(intent.value()))) {
+            unresolved.remove("fallbackBackground");
+            errors.remove("fallbackBackground");
+            emit changed();
+        }
+        return;
+    }
     enqueueEdit("fallbackBackground", QVariantMap{{"mode", mode}}, base);
 }
 
@@ -770,13 +781,7 @@ bool SettingsController::canStartService() const
 }
 bool SettingsController::hasUnsavedEdits() const
 {
-    return colorDraftChanged || sourceController.sheetOpen() || activeEdit || !queued.isEmpty() || !unresolved.isEmpty();
-}
-void SettingsController::setColorDraftChanged(bool dirty)
-{
-    if (colorDraftChanged == dirty) return;
-    colorDraftChanged = dirty;
-    emit unsavedEditsChanged();
+    return colorEditorSession.dirty() || sourceController.sheetOpen() || activeEdit || !queued.isEmpty() || !unresolved.isEmpty();
 }
 bool SettingsController::requestWindowClose()
 {
@@ -883,6 +888,7 @@ bool SettingsController::setStorageLimitGb(const QString &gb)
 }
 void registerTypes()
 {
+    qmlRegisterUncreatableType<ColorSession>("AerialLock.Settings", 1, 0, "ColorSession", "Owned by the application");
     qmlRegisterUncreatableType<RecentColors>("AerialLock.Settings", 1, 0, "RecentColors", "Owned by the application");
     qmlRegisterUncreatableType<SettingsController>("AerialLock.Settings", 1, 0, "SettingsController", "Owned by the application");
     qmlRegisterUncreatableType<SourcesController>("AerialLock.Settings", 1, 0, "SourcesController", "Owned by the application");

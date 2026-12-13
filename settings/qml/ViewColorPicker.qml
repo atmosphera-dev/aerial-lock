@@ -1,20 +1,24 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import AerialLock.Settings
 import InterActive.Components as IA
 import "Controls" as VF
 import "Controls/PickerColors.js" as Colors
 
 VF.Drawer {
     id: picker
-    property color saved: "black"
-    property color draft: "black"
-    property var previewFixture: ({})
+    required property ColorSession session
+    readonly property IA.ColorEditState model: session.model
+    readonly property color saved: session.saved
+    readonly property color draft: session.draft
+    readonly property var previewFixture: session.previewFixture
     property var catalogue: []
     property var recentColors: []
-    property int openingFocusReason: Qt.OtherFocusReason
+    readonly property int openingFocusReason: session.openingFocusReason
     readonly property color shownColor: Colors.hex(draft)
-    readonly property bool dirty: visible && !Qt.colorEqual(shownColor, saved)
+    readonly property bool dirty: session.dirty
+    readonly property bool sessionOpen: session.active && session.attached
     readonly property var channels: ["hex", "rgbRed", "rgbGreen", "rgbBlue"]
     readonly property bool invalid: channels.some(key => !!model.fields[key]?.error)
     readonly property int singleWidth: 450
@@ -26,57 +30,41 @@ VF.Drawer {
     readonly property bool twoColumn: parent !== null && parent.width >= 600 && height < singleHeight
     title: qsTr("Background color")
     preferredWidth: twoColumn ? compactWidth : singleWidth
-    signal chosen(string hex)
-
-    function clearFields(): void {
-        for (const key of channels) model.revert(key)
-    }
     function selectColor(next: color): void {
-        clearFields()
-        draft = next
+        session.selectColor(next)
     }
     function openFor(value: color, fixture: var, reason: int): void {
-        saved = Qt.rgba(value.r, value.g, value.b, 1)
-        selectColor(saved)
-        previewFixture = Object.assign({}, fixture, { backdrop: "" })
-        openingFocusReason = reason
-        open()
+        session.begin(value, fixture, reason)
     }
     function apply(): void {
-        // A click on Done can precede the editor's implicit focus-out commit.
-        for (const key of channels) model.commit(key)
-        if (invalid) return
-        chosen(Colors.hex(draft))
-        close()
+        session.apply()
     }
+    function synchronizeVisibility(): void {
+        if (sessionOpen) open()
+        else close()
+    }
+    onSessionOpenChanged: synchronizeVisibility()
+    Component.onCompleted: synchronizeVisibility()
     onOpened: plane.forceActiveFocus(openingFocusReason)
-    onClosed: clearFields()
-
-    IA.ColorEditState {
-        id: model
-        colorValue: picker.draft
-        planeModel: IA.ColorEditState.Hsv
-        opaque: true
-        onColorEdited: value => picker.draft = value
-    }
+    onClosed: if (session.attached) session.cancel()
 
     component ChannelField: VF.Field {
         id: field
         required property string channel
         inlineError: true
-        text: model.fields[channel]?.text ?? ""
-        error: model.fields[channel]?.error ?? ""
+        text: picker.model.fields[channel]?.text ?? ""
+        error: picker.model.fields[channel]?.error ?? ""
         onTextEdited: {
-            model.setDraft(channel, field.text)
+            picker.model.setDraft(channel, field.text)
             // Full hex updates live. Shorthand is only interpreted on commit.
             if (channel === "hex" ? /^#?[0-9a-fA-F]{6}$/.test(field.text.trim())
                                   : /^[0-9]+$/.test(field.text.trim()) && Number(field.text) <= 255)
-                model.commit(channel)
+                picker.model.commit(channel)
         }
-        onEditingFinished: if (picker.opened) model.commit(channel)
+        onEditingFinished: if (picker.opened && picker.session.attached && picker.session.active) picker.model.commit(channel)
         onEscapeRequested: event => {
-            if (model.pending(channel)) {
-                model.revert(channel)
+            if (picker.model.pending(channel)) {
+                picker.model.revert(channel)
                 event.accepted = true
             }
         }
@@ -140,17 +128,17 @@ VF.Drawer {
                 objectName: "colorPlane"
                 Layout.fillWidth: true
                 Layout.preferredHeight: picker.twoColumn ? 112 : implicitHeight
-                hue: model.hue
-                saturation: model.hsvSaturation
-                value: model.value
-                onPositionEdited: (s, v) => model.editPlaneHsv(s, v)
+                hue: picker.model.hue
+                saturation: picker.model.hsvSaturation
+                value: picker.model.value
+                onPositionEdited: (s, v) => picker.model.editPlaneHsv(s, v)
             }
             VF.HueStrip {
                 id: hueStrip
                 objectName: "hueStrip"
                 Layout.fillWidth: true
-                value: model.hue
-                onHueEdited: hue => model.editHue(hue)
+                value: picker.model.hue
+                onHueEdited: hue => picker.model.editHue(hue)
             }
         }
         ColumnLayout {

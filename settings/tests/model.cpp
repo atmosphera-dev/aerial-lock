@@ -2,6 +2,7 @@
 #include "service-text.h"
 #include "theme-preview.h"
 #include "viewfinder-fonts.h"
+#include "merge-patch.h"
 #include <QBuffer>
 #include <QSaveFile>
 #include <QDBusReply>
@@ -32,6 +33,27 @@ const QString interval = "acquisition.checkIntervalSeconds";
 class ModelTest : public QObject {
     Q_OBJECT
 private slots:
+    void mergePatchSatisfaction()
+    {
+        const QJsonObject saved{{"mode", "image"}, {"imagePath", "/keep.png"},
+            {"nested", QJsonObject{{"wanted", true}, {"other", 7}}}, {"array", QJsonArray{1, 2}}};
+        QVERIFY(mergePatchSatisfied(saved, QJsonObject{{"mode", "image"}}));
+        QVERIFY(mergePatchSatisfied(saved, QJsonObject{{"nested", QJsonObject{{"wanted", true}}}}));
+        QVERIFY(!mergePatchSatisfied(saved, QJsonObject{{"nested", QJsonObject{{"wanted", false}}}}));
+        QVERIFY(mergePatchSatisfied(saved, QJsonObject{{"missing", QJsonValue::Null}}));
+        QVERIFY(!mergePatchSatisfied(saved, QJsonObject{{"imagePath", QJsonValue::Null}}));
+        QVERIFY(!mergePatchSatisfied(QJsonValue::Null, QJsonValue::Null));
+        QVERIFY(mergePatchSatisfied(QJsonValue::Undefined, QJsonValue::Null));
+        QVERIFY(mergePatchSatisfied(saved, QJsonObject{{"array", QJsonArray{1, 2}}}));
+        QVERIFY(!mergePatchSatisfied(saved, QJsonObject{{"array", QJsonArray{2, 1}}}));
+        QVERIFY(mergePatchSatisfied(saved, QJsonObject{}));
+        QVERIFY(!mergePatchSatisfied(QJsonValue::Undefined, QJsonObject{}));
+        QVERIFY(!mergePatchSatisfied(false, QJsonObject{}));
+        QVERIFY(!mergePatchSatisfied(saved, QJsonObject{{"mode", "image"}, {"imagePath", "/different.png"}}));
+        QVERIFY(mergePatchSatisfied(42, 42));
+        QVERIFY(!mergePatchSatisfied(42, "42"));
+    }
+
     void storageDriveAndLimit()
     {
         const quint64 gb = 1000000000;
@@ -791,7 +813,15 @@ private slots:
         service.start();
         QTRY_VERIFY(service.ready());
         const auto reads = peer.count("GetSettings");
-        settings.chooseSolidColor("#223B4D");
+        settings.colorSession()->begin(QColor("#101A33"), {}, Qt::OtherFocusReason);
+        settings.colorSession()->selectColor(QColor("#556677"));
+        settings.colorSession()->cancel();
+        QCOMPARE(recent.size(), 0);
+        QVERIFY(!QFile::exists(file));
+        settings.colorSession()->begin(QColor("#101A33"), {}, Qt::OtherFocusReason);
+        settings.colorSession()->selectColor(QColor("#223B4D"));
+        QCOMPARE(recent.size(), 0);
+        QVERIFY(settings.colorSession()->apply());
         QTRY_COMPARE(peer.count("UpdateSettings"), 1);
         QVERIFY(!QFile::exists(file));
         peer.call("Configure", {{"holdRead", true}, {"holdWrite", false}});
@@ -813,6 +843,28 @@ private slots:
         QCOMPARE(recent.size(), 1);
         const RecentColors reopened(paths.state);
         QCOMPARE(reopened.colors(), QStringList{"#223B4D"});
+    }
+    void unknownColorReadbackDoesNotRecordRecent()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer old; QVERIFY(old.start(paths));
+        old.call("Configure", {{"settings", "{\"backgroundColor\":\"#101A33\"}"}, {"holdWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        settings.colorSession()->begin(QColor("#101A33"), {}, Qt::OtherFocusReason);
+        settings.colorSession()->selectColor(QColor("#223B4D"));
+        QVERIFY(settings.colorSession()->apply());
+        QTRY_COMPARE(old.count("UpdateSettings"), 1);
+        old.call("Relinquish"); QTRY_VERIFY(settings.reconnecting());
+        SettingsPeer fresh; QVERIFY(fresh.start(paths));
+        fresh.call("Configure", {{"settings", "{\"backgroundColor\":\"#223B4D\",\"theme\":\"Iceland.qml\"}"}, {"revision", "r3"}});
+        QTRY_VERIFY(service.ready() && !settings.hasUnsavedEdits());
+        QCOMPARE(service.snapshot().user.value("backgroundColor").toString(), QString("#223B4D"));
+        QVERIFY(settings.recentColors()->colors().isEmpty());
+        QVERIFY(!QFile::exists(paths.state + "/settings-recent-colors.json"));
+        QCOMPARE(fresh.count("UpdateSettings"), 0);
     }
     void ownerLossRecovers()
     {
@@ -896,6 +948,109 @@ private slots:
         QVERIFY(shown().value("error").toString().contains("Couldn't confirm"));
         QVERIFY(!shown().value("pending").toBool()); QCOMPARE(shown().value("value").toInt(), 86400);
         QCOMPARE(service.snapshot().user.value("acquisition").toObject().value("checkIntervalSeconds").toInt(), 3600);
+    }
+    void partialPatchSettlesAcrossAnUnrelatedRevision_data()
+    {
+        QTest::addColumn<bool>("queued");
+        QTest::newRow("single intent") << false;
+        QTest::newRow("queued baseline advances") << true;
+    }
+    void partialPatchSettlesAcrossAnUnrelatedRevision()
+    {
+        QFETCH(bool, queued);
+        const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        SettingsPeer peer; QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", "{\"fallbackBackground\":{\"mode\":\"solid\",\"imagePath\":\"/keep.png\"}}"}, {"holdWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        const auto shown = [&] { return settings.controls().value("fallbackBackground").toMap(); };
+        QSignalSpy finished(&service, &Client::ServiceConnection::mutationFinished);
+        settings.chooseFallbackBackground("desktop");
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        if (queued) settings.chooseFallbackBackground("still");
+        const auto reads = peer.count("GetSettings");
+        peer.call("Configure", {{"holdWrite", false}, {"holdRead", true}}); peer.call("Release");
+        QTRY_VERIFY(peer.count("GetSettings") > reads);
+        QVERIFY(shown().value("pending").toBool());
+        QCOMPARE(finished.size(), 0);
+        peer.call("Configure", {{"revision", "r3"}, {"holdRead", false},
+            {"settings", "{\"fallbackBackground\":{\"mode\":\"desktop\",\"imagePath\":\"/keep.png\"},\"theme\":\"Iceland.qml\"}"}});
+        peer.call("Notify"); peer.call("Release");
+        QTRY_VERIFY(!shown().value("pending").toBool());
+        QVERIFY(shown().value("error").toString().isEmpty());
+        QVERIFY(!settings.hasUnsavedEdits());
+        const auto fallback = service.snapshot().user.value("fallbackBackground").toObject();
+        QCOMPARE(fallback.value("mode").toString(), QString(queued ? "still" : "desktop"));
+        QCOMPARE(fallback.value("imagePath").toString(), QString("/keep.png"));
+        QCOMPARE(service.snapshot().user.value("theme").toString(), QString("Iceland.qml"));
+        QCOMPARE(peer.count("UpdateSettings"), queued ? 2 : 1);
+    }
+    void unknownPartialPatchReconcilesWithoutReplay_data()
+    {
+        QTest::addColumn<bool>("satisfied");
+        QTest::newRow("persisted") << true;
+        QTest::newRow("intended leaf changed") << false;
+    }
+    void unknownPartialPatchReconcilesWithoutReplay()
+    {
+        QFETCH(bool, satisfied);
+        const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        SettingsPeer old; QVERIFY(old.start(paths));
+        old.call("Configure", {{"settings", "{\"fallbackBackground\":{\"mode\":\"solid\",\"imagePath\":\"/keep.png\"}}"}, {"holdWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        const auto shown = [&] { return settings.controls().value("fallbackBackground").toMap(); };
+        settings.chooseFallbackBackground("desktop"); QTRY_COMPARE(old.count("UpdateSettings"), 1);
+        old.call("Relinquish"); QTRY_VERIFY(settings.reconnecting());
+        SettingsPeer fresh; QVERIFY(fresh.start(paths));
+        const auto persisted = QString("{\"fallbackBackground\":{\"mode\":\"%1\",\"imagePath\":\"/keep.png\"},\"theme\":\"Iceland.qml\"}")
+            .arg(satisfied ? "desktop" : "image");
+        fresh.call("Configure", {{"settings", persisted}, {"revision", "r3"}, {"holdRead", true}});
+        QTRY_VERIFY(fresh.count("GetSettings") > 0);
+        fresh.call("Configure", {{"holdRead", false}}); fresh.call("Release");
+        QTRY_VERIFY(service.ready() && !shown().value("pending").toBool());
+        QCOMPARE(settings.hasUnsavedEdits(), !satisfied);
+        QCOMPARE(shown().value("error").toString().isEmpty(), satisfied);
+        QCOMPARE(service.snapshot().user.value("fallbackBackground").toObject().value("mode").toString(), QString(satisfied ? "desktop" : "image"));
+        QCOMPARE(service.snapshot().user.value("fallbackBackground").toObject().value("imagePath").toString(), QString("/keep.png"));
+        QCOMPARE(service.snapshot().user.value("theme").toString(), QString("Iceland.qml"));
+        old.call("Release");
+        QSignalSpy samples(&service, &Client::ServiceConnection::changed);
+        service.refresh(); QTRY_VERIFY(!samples.isEmpty() && service.ready());
+        QCOMPARE(fresh.count("UpdateSettings"), 0);
+        QCOMPARE(settings.hasUnsavedEdits(), !satisfied);
+    }
+    void sameModeReconcilesOnlyTheWholeRetainedPatch_data()
+    {
+        QTest::addColumn<bool>("sameImage");
+        QTest::newRow("whole patch persisted") << true;
+        QTest::newRow("different image remains unresolved") << false;
+    }
+    void sameModeReconcilesOnlyTheWholeRetainedPatch()
+    {
+        QFETCH(bool, sameImage);
+        const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        SettingsPeer peer; QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", "{\"fallbackBackground\":{\"mode\":\"image\",\"imagePath\":\"/old.png\"}}"}, {"reject", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        const auto shown = [&] { return settings.controls().value("fallbackBackground").toMap(); };
+        settings.edit("fallbackBackground", QVariantMap{{"mode", "image"}, {"imagePath", "/wanted.png"}});
+        QTRY_VERIFY(!shown().value("pending").toBool());
+        QVERIFY(settings.hasUnsavedEdits());
+        QVERIFY(!shown().value("error").toString().isEmpty());
+        const auto persisted = QString("{\"fallbackBackground\":{\"mode\":\"image\",\"imagePath\":\"%1\"},\"theme\":\"Iceland.qml\"}")
+            .arg(sameImage ? "/wanted.png" : "/different.png");
+        peer.call("Configure", {{"settings", persisted}, {"revision", "r3"}});
+        service.refresh(); QTRY_COMPARE(service.snapshot().revision, QString("r3"));
+        QVERIFY(settings.hasUnsavedEdits());
+        QSignalSpy changed(&settings, &SettingsController::unsavedEditsChanged);
+        settings.chooseFallbackBackground("image");
+        QCOMPARE(settings.hasUnsavedEdits(), !sameImage);
+        QCOMPARE(shown().value("error").toString().isEmpty(), sameImage);
+        QCOMPARE(peer.count("UpdateSettings"), 1);
+        if (sameImage) QVERIFY(!changed.isEmpty());
+        else QCOMPARE(shown().value("value").toMap().value("imagePath").toString(), QString("/wanted.png"));
     }
     void invalidExistingFieldIsAnObservedDefault()
     {

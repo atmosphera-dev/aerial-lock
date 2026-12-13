@@ -42,6 +42,7 @@ Module {
         Property { name: "cache"; type: "Aerial::Settings::CacheController"; isPointer: true; isReadonly: true }
         Property { name: "themes"; type: "Aerial::Settings::ThemeCatalog"; isPointer: true; isReadonly: true }
         Property { name: "recentColors"; type: "Aerial::Settings::RecentColors"; isPointer: true; isReadonly: true }
+        Property { name: "colorSession"; type: "Aerial::Settings::ColorSession"; isPointer: true; isReadonly: true }
         Property { name: "portal"; type: "Aerial::Settings::PortalClient"; isPointer: true; isReadonly: true }
         Property { name: "systemd"; type: "Aerial::Settings::SystemdController"; isPointer: true; isReadonly: true }
         Property { name: "about"; type: "QVariantMap"; isReadonly: true }
@@ -78,7 +79,6 @@ Module {
         Method { name: "setColor"; Parameter { name: "color"; type: "QString" } }
         Method { name: "canonicalColor"; type: "QString"; Parameter { name: "color"; type: "QString" } }
         Method { name: "chooseSolidColor"; Parameter { name: "hex"; type: "QString" } }
-        Method { name: "setColorDraftChanged"; Parameter { name: "dirty"; type: "bool" } }
         Method { name: "chooseFallbackBackground"; Parameter { name: "mode"; type: "QString" } }
         Method { name: "chooseImage" }
         Method { name: "refreshVideoInventory" }
@@ -108,6 +108,28 @@ Module {
         isCreatable: false
         Property { name: "colors"; type: "QStringList"; isReadonly: true; notify: "changed" }
         Signal { name: "changed" }
+    }
+    Component {
+        name: "Aerial::Settings::ColorSession"
+        prototype: "QObject"
+        exports: ["AerialLock.Settings/ColorSession 1.0"]
+        isCreatable: false
+        Property { name: "model"; type: "InterActive::ColorEditState"; isPointer: true; isReadonly: true }
+        Property { name: "saved"; type: "QColor"; isReadonly: true; notify: "changed" }
+        Property { name: "draft"; type: "QColor"; isReadonly: true; notify: "changed" }
+        Property { name: "active"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "attached"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "dirty"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "previewFixture"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "openingFocusReason"; type: "int"; isReadonly: true; notify: "changed" }
+        Signal { name: "changed" }
+        Signal { name: "chosen"; Parameter { name: "hex"; type: "QString" } }
+        Method { name: "begin"; Parameter { name: "saved"; type: "QColor" } Parameter { name: "fixture"; type: "QVariantMap" } Parameter { name: "reason"; type: "int" } }
+        Method { name: "selectColor"; Parameter { name: "color"; type: "QColor" } }
+        Method { name: "cancel" }
+        Method { name: "apply"; type: "bool" }
+        Method { name: "attachView" }
+        Method { name: "detachView" }
     }
     Component {
         name: "Aerial::Settings::SourcesController"

@@ -19,6 +19,13 @@ Item {
     TestCase {
         name: "ViewfinderLockScreen"
         when: windowShown
+        function initTestCase() {
+            Harness.colorSession.attachView()
+        }
+        function cleanupTestCase() {
+            Harness.colorSession.cancel()
+            Harness.colorSession.detachView()
+        }
         function test_rejected_details_save_has_feedback() {
             const key = "lockScreen.details.name.position"
             const saved = Harness.saved(key)
