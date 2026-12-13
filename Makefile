@@ -493,7 +493,7 @@ install: all
 	install -m 644 Themes/Enfield.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -m 644 Themes/Clockwork.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes/preview"
-	install -m 644 Themes/preview/Scene.qml Themes/preview/PreviewContext.qml "$(DESTDIR)$(DATADIR)/Themes/preview/"
+	install -m 644 Themes/preview/Scene.qml Themes/preview/PreviewContext.qml Themes/preview/PreviewContents.qml "$(DESTDIR)$(DATADIR)/Themes/preview/"
 	# d44 font bundles + attribution/notices (OFL 1.1; see Themes/ATTRIBUTION.md)
 	install -m 644 Themes/ATTRIBUTION.md "$(DESTDIR)$(DATADIR)/Themes/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts"

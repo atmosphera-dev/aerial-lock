@@ -15,6 +15,7 @@ Item {
             height: 480
             configDir: ""
             effectiveTheme: ""
+            localFileUrl: path => { throw new Error("URL conversion is outside the recovery fixture") }
             logger: Services.Logger
             promptGraceClock: Timer { interval: 60000 }
         }

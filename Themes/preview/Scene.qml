@@ -1,5 +1,4 @@
 import QtQuick
-import AerialLock.Lock as LockModule
 
 Item {
     id: root
@@ -8,17 +7,14 @@ Item {
     property color backgroundColor: "black"
     property int backdropPixels: 960
     property var previewOwner: null
-    readonly property var previewContext: previewOwner?.context ?? fallbackContext
-    readonly property var loadedTheme: previewOwner ? previewOwner.item : bundledLoader.item
+    readonly property var loadedTheme: previewOwner ? previewOwner.item : (fallback.item as PreviewContents)?.loadedTheme ?? null
     readonly property bool ready: loadedTheme !== null && (loadedTheme.previewFontsReady ?? true) && sceneryReady
     readonly property bool sceneryReady: !scenery.source.toString().length
         || scenery.status === Image.Ready || scenery.status === Image.Error
     enabled: false
 
-    PreviewContext { id: fallbackContext; fixture: root.fixture; catalogue: root.catalogue }
-
     Rectangle {
-        id: backdrop
+        id: background
         anchors.fill: parent
         color: root.backgroundColor
         Image {
@@ -34,27 +30,20 @@ Item {
         anchors.fill: parent
     }
     Loader {
-        id: bundledLoader
+        id: fallback
         anchors.fill: parent
         active: !root.previewOwner
+        sourceComponent: PreviewContents {
+            fixture: root.fixture
+            catalogue: root.catalogue
+            backdrop: background
+            loadBundled: true
+        }
     }
     function refreshTheme(): void {
         const url = fixture.themeUrl ?? ""
         if (previewOwner)
-            previewOwner.load(url, Qt.resolvedUrl("PreviewContext.qml"), themeStage, fixture, catalogue)
-        else if (String(bundledLoader.source) !== String(url))
-            bundledLoader.setSource(url, {context: fallbackContext})
-    }
-    Binding {
-        target: root.loadedTheme
-        property: "backdrop"
-        value: backdrop
-        when: root.loadedTheme !== null && root.loadedTheme.hasOwnProperty("backdrop")
-    }
-    LockModule.DetailsLayer {
-        anchors.fill: parent
-        context: previewContext
-        theme: root.loadedTheme
+            previewOwner.load(url, Qt.resolvedUrl("PreviewContents.qml"), themeStage, background, fixture, catalogue)
     }
     onFixtureChanged: refreshTheme()
     onCatalogueChanged: refreshTheme()

@@ -14,6 +14,7 @@ Item {
     required property Logger logger
     required property string configDir
     required property string effectiveTheme
+    required property var localFileUrl
     property Item backdrop: null
     property bool allowLoading: false
     property bool fallbackPinned: false
@@ -164,7 +165,7 @@ Item {
         internal.phase = "candidate"
         // Bundled imports must share Quickshell's root URL/type identity.
         var url = internal.selectedPath.indexOf(Quickshell.shellDir + "/Themes/") === 0
-                ? "root:/Themes/" + internal.name : "file://" + internal.selectedPath
+                ? "root:/Themes/" + internal.name : root.localFileUrl(internal.selectedPath)
         candidate.setSource(url, { "context": root.context })
     }
 

@@ -17,6 +17,11 @@
 #include <random>
 #include <unistd.h>
 
+QUrl LocalContent::localFileUrl(const QString &path) const
+{
+    return QUrl::fromLocalFile(path);
+}
+
 void LocalContent::freeze(const QString &cacheRoot, const QString &stateRoot, const QVariantList &sources)
 {
     if (frozen) return;

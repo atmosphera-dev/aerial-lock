@@ -108,6 +108,7 @@ Module {
         Method { name: "reportPlayback"; Parameter { name: "path"; type: "QString" } }
         Method { name: "available"; type: "bool"; Parameter { name: "path"; type: "QString" } }
         Method { name: "playbackStartIndex"; type: "int"; Parameter { name: "count"; type: "int" } }
+        Method { name: "localFileUrl"; type: "QUrl"; Parameter { name: "path"; type: "QString" } }
         Method { name: "episodeThemeCandidates"; type: "QStringList"; Parameter { name: "bundleRoot"; type: "QString" } Parameter { name: "configDir"; type: "QString" } }
         Method { name: "storedEpisodeTheme"; type: "QString" }
         Method { name: "saveEpisodeTheme"; Parameter { name: "theme"; type: "QString" } }

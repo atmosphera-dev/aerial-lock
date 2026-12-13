@@ -564,6 +564,7 @@ Scope {
         configDir: root.config.configDir
         logger: root.logger
         effectiveTheme: root.effectiveTheme
+        localFileUrl: path => episodeContent.localFileUrl(path)
         allowLoading: episodeTheme.chosen && sessionLock.secure && root.locked
         fallbackPinned: root.themeFallbackPinned
         onFallbackRequested: root.themeFallbackPinned = true

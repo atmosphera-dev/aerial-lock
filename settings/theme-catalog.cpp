@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <sys/stat.h>
 
 namespace Aerial::Settings {
 namespace {
@@ -27,15 +28,27 @@ ThemeCatalog::ThemeCatalog(Client::ServiceConnection &service, QObject *parent) 
 
 void ThemeCatalog::resample(const QString &path)
 {
-    if (!service.ready()) return;
-    if (path == user) {
-        // An atomic replacement can invalidate a file watch before its signal.
-        for (auto it = revisions.begin(); it != revisions.end(); ++it) it.value() = ++nextRevision;
-    } else if (revisions.contains(path)) {
-        revisions[path] = ++nextRevision;
-    }
-    user.clear();
+    // Remember notifications even while the service cannot supply a snapshot.
+    // Directory events include same-name replacements and directory recreation.
+    if (revisions.contains(path)) pendingFiles.insert(path);
+    else pendingDirectory = true;
     sample();
+}
+
+ThemeCatalog::FileRevision ThemeCatalog::observeFile(const QString &path, const FileRevision &previous,
+                                                     bool notified, quint64 &nextRevision)
+{
+    FileRevision observed;
+    struct stat file{};
+    if (::stat(QFile::encodeName(path).constData(), &file) == 0) {
+        observed.identity = {qint64(file.st_dev), qint64(file.st_ino), qint64(file.st_mode), file.st_size,
+                             file.st_mtim.tv_sec, file.st_mtim.tv_nsec, file.st_ctim.tv_sec, file.st_ctim.tv_nsec};
+    }
+    // A parent-directory event requests discovery, but does not identify a
+    // changed entry. Compare the file itself, including same-name replacement.
+    observed.revision = notified || !previous.revision || observed.identity != previous.identity
+        ? ++nextRevision : previous.revision;
+    return observed;
 }
 
 bool ThemeCatalog::isInstalledBuiltin(const QString &name) const
@@ -77,7 +90,9 @@ void ThemeCatalog::sample()
     const auto bundleRoot = paths.value("bundle").toString(), config = paths.value("config").toString();
     if (bundleRoot.isEmpty() || config.isEmpty()) return;
     const bool bundleChanged = bundle != bundleRoot + "/Themes";
-    if (!bundleChanged && user == QFileInfo(config).absolutePath() + "/themes") return;
+    const bool pathsChanged = bundleChanged || user != QFileInfo(config).absolutePath() + "/themes";
+    if (!pathsChanged && pendingFiles.isEmpty() && !pendingDirectory) return;
+    if (pathsChanged) revisions.clear();
     bundle = bundleRoot + "/Themes"; user = QFileInfo(config).absolutePath() + "/themes";
     if (bundleChanged) {
         fonts = readClockFontCatalogue(bundleRoot);
@@ -90,7 +105,7 @@ void ThemeCatalog::sample()
     auto order = bundledThemeIds();
     for (const auto &name : files.keys()) if (!order.contains(name)) order << name;
     QVariantList next; QStringList watches;
-    QMap<QString, quint64> nextRevisions;
+    QMap<QString, FileRevision> nextRevisions;
     for (const auto &root : {bundle, user, QFileInfo(user).absolutePath()}) if (QFileInfo::exists(root)) watches << root;
     QString ancestor = user;
     while (!QFileInfo(ancestor).isDir() && ancestor != "/") ancestor = QFileInfo(ancestor).absolutePath();
@@ -109,15 +124,16 @@ void ThemeCatalog::sample()
             continue;
         }
         const auto path = root + '/' + name;
-        const auto known = revisions.value(path);
-        const auto revision = known ? known : ++nextRevision;
-        nextRevisions.insert(path, revision);
-        row["revision"] = QString::number(revision);
+        const auto observed = observeFile(path, revisions.value(path), pendingFiles.contains(path), nextRevision);
+        nextRevisions.insert(path, observed);
+        row["revision"] = QString::number(observed.revision);
         next << row;
         watches << path;
     }
     watches.removeDuplicates();
     revisions = std::move(nextRevisions);
+    pendingFiles.clear();
+    pendingDirectory = false;
     const auto old = watcher.directories() + watcher.files();
     for (const auto &path : old) if (!watches.contains(path)) watcher.removePath(path);
     for (const auto &path : watches) if (!old.contains(path)) watcher.addPath(path);

@@ -24,6 +24,7 @@ Item {
             visible: false
             configDir: "/profile"
             effectiveTheme: "Enfield.qml"
+            localFileUrl: path => { throw new Error("URL conversion is outside the handoff fixture") }
             logger: Services.Logger
             promptGraceClock: Timer { interval: 60000 }
         }

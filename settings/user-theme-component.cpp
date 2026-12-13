@@ -1,4 +1,5 @@
 #include "user-theme-component.h"
+#include "theme-runtime.h"
 #include <QFile>
 #include <QQmlEngine>
 #include <QUrlQuery>
@@ -24,19 +25,15 @@ bool readRegularFile(const QString &path, QByteArray &bytes)
 }
 }
 
-bool UserThemeComponent::ownsWarning(const QUrl &source)
+bool UserThemeComponent::isAuthoredEntry(const QUrl &source)
 {
     return source.isLocalFile() && QUrlQuery(source).hasQueryItem("aerialPreview");
 }
 
 void UserThemeComponent::observeWarnings(const QList<QQmlError> &warnings)
 {
-    if (!firstError.isEmpty()) return;
-    for (const auto &warning : warnings) {
-        if (warning.url() != url) continue;
-        setError(warning.description());
-        break;
-    }
+    if (!url.isEmpty() && firstError.isEmpty() && !warnings.isEmpty())
+        setError(warnings.first().description());
 }
 
 UserThemeComponent::~UserThemeComponent() { retire(); }
@@ -44,10 +41,11 @@ UserThemeComponent::~UserThemeComponent() { retire(); }
 void UserThemeComponent::retire()
 {
     // A preview item can unregister its editor during destruction. Its
-    // fixture lives in an independent QML creation context and outlives it.
+    // composition owns the fixture and outlives the theme.
     theme.reset();
     compiled.reset();
-    fixture.reset();
+    composition.reset();
+    previewEngine.reset();
 }
 
 void UserThemeComponent::close()
@@ -68,10 +66,10 @@ void UserThemeComponent::setError(const QString &error)
     emit errorChanged();
 }
 
-void UserThemeComponent::fitTheme()
+void UserThemeComponent::fitComposition()
 {
-    if (!theme || !stage) return;
-    theme->setSize(stage->size());
+    if (!composition || !stage) return;
+    composition->setSize(stage->size());
 }
 
 void UserThemeComponent::finishLoading()
@@ -82,25 +80,26 @@ void UserThemeComponent::finishLoading()
         return;
     }
     if (!compiled->isReady()) return;
-    std::unique_ptr<QObject> created(compiled->createWithInitialProperties({{"context", QVariant::fromValue(fixture.get())}}));
+    std::unique_ptr<QObject> created(compiled->createWithInitialProperties(
+        {{"context", QVariant::fromValue(fixture.data())}}));
     auto *visual = qobject_cast<QQuickItem *>(created.get());
     if (!visual) {
         setError(compiled->errors().isEmpty() ? tr("Theme must provide a visual item.") : compiled->errors().first().description());
         return;
     }
     theme.reset(static_cast<QQuickItem *>(created.release()));
-    fitTheme();
-    theme->setParentItem(stage);
+    composition->setProperty("theme", QVariant::fromValue(theme.get()));
     emit itemChanged();
 }
 
-void UserThemeComponent::load(const QUrl &source, const QUrl &fixtureUrl, QQuickItem *mount,
-                             const QVariantMap &projection, const QVariantList &fonts)
+void UserThemeComponent::load(const QUrl &source, const QUrl &compositionUrl, QQuickItem *mount, QQuickItem *backdrop,
+                              const QVariantMap &projection, const QVariantList &fonts)
 {
     if (source == url && mount == stage) {
-        if (fixture) {
-            fixture->setProperty("fixture", projection);
-            fixture->setProperty("catalogue", fonts);
+        if (composition) {
+            composition->setProperty("fixture", projection);
+            composition->setProperty("catalogue", fonts);
+            composition->setProperty("backdrop", QVariant::fromValue(backdrop));
         }
         return;
     }
@@ -110,29 +109,42 @@ void UserThemeComponent::load(const QUrl &source, const QUrl &fixtureUrl, QQuick
         stage = mount;
         if (stage) {
             connect(stage, &QObject::destroyed, this, &UserThemeComponent::close);
-            connect(stage, &QQuickItem::widthChanged, this, &UserThemeComponent::fitTheme);
-            connect(stage, &QQuickItem::heightChanged, this, &UserThemeComponent::fitTheme);
+            connect(stage, &QQuickItem::widthChanged, this, &UserThemeComponent::fitComposition);
+            connect(stage, &QQuickItem::heightChanged, this, &UserThemeComponent::fitComposition);
         }
     }
     auto *engine = qmlEngine(this);
     if (!stage || source.isEmpty() || !engine) return;
     url = source;
-    QQmlComponent contextComponent(engine, fixtureUrl);
-    fixture.reset(contextComponent.createWithInitialProperties({{"fixture", projection}, {"catalogue", fonts}}));
-    if (!fixture) { setError(tr("Could not prepare the preview context.")); return; }
+    const bool authored = isAuthoredEntry(url);
+    previewEngine = std::make_unique<QQmlEngine>();
+    configurePreviewRuntime(*previewEngine, *engine, authored);
+    connect(previewEngine.get(), &QQmlEngine::warnings, this, &UserThemeComponent::observeWarnings);
+    // Keep JS-valued theme and context properties in one engine. Only the
+    // data projection and the outer scene's backdrop item cross this boundary.
+    QQmlComponent contents(previewEngine.get(), compositionUrl);
+    std::unique_ptr<QObject> created(contents.createWithInitialProperties(
+        {{"fixture", projection}, {"catalogue", fonts}, {"backdrop", QVariant::fromValue(backdrop)}}));
+    auto *visual = qobject_cast<QQuickItem *>(created.get());
+    if (visual) fixture = visual->property("context").value<QObject *>();
+    if (!fixture) {
+        setError(tr("Could not prepare the preview context."));
+        return;
+    }
+    composition.reset(static_cast<QQuickItem *>(created.release()));
+    fitComposition();
+    composition->setParentItem(stage);
     emit contextChanged();
 
-    compiled = std::make_unique<QQmlComponent>(engine);
-    if (!observing) {
-        connect(engine, &QQmlEngine::warnings, this, &UserThemeComponent::observeWarnings);
-        observing = true;
-    }
-    if (ownsWarning(url)) {
+    compiled = std::make_unique<QQmlComponent>(previewEngine.get());
+    if (authored) {
         QByteArray bytes;
         if (!readRegularFile(url.toLocalFile(), bytes)) { setError(tr("Could not read the theme file.")); return; }
         // Bypass Qt's cached directory listing but retain normal relative imports.
         compiled->setData(bytes, url);
-    } else compiled->loadUrl(url);
+    } else {
+        compiled->loadUrl(url);
+    }
 
     connect(compiled.get(), &QQmlComponent::statusChanged, this, &UserThemeComponent::finishLoading);
     finishLoading();

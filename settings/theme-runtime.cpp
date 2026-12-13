@@ -1,5 +1,4 @@
 #include "theme-runtime.h"
-#include "user-theme-component.h"
 #include <QDir>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
@@ -39,6 +38,7 @@ private:
 class ThemeUrls final : public QObject, public QQmlAbstractUrlInterceptor, public QQmlNetworkAccessManagerFactory {
 public:
     ThemeUrls(const QString &bundle, QObject *parent) : QObject(parent), bundle(bundle) {}
+    QString bundlePath() const { return bundle.path(); }
 private:
     QUrl intercept(const QUrl &url, DataType type) override
     {
@@ -50,20 +50,33 @@ private:
     QNetworkAccessManager *create(QObject *parent) override { return new ThemeRequests(bundle, parent); }
     const QDir bundle;
 };
+
+void installThemeUrls(QQmlEngine &engine, const QString &bundle)
+{
+    auto *urls = new ThemeUrls(bundle, &engine);
+    engine.addUrlInterceptor(urls);
+    engine.setNetworkAccessManagerFactory(urls);
+}
 }
 
 void configureThemeRuntime(QQmlEngine &engine, const QString &bundle)
 {
     engine.addImportPath(bundle);
-    auto *urls = new ThemeUrls(bundle, &engine);
-    engine.addUrlInterceptor(urls);
-    engine.setNetworkAccessManagerFactory(urls);
-    // Authored-theme errors are displayed on their own preview; maintain
-    // Qt's warning path for unrelated application and bundled-theme errors.
-    engine.setOutputWarningsToStandardError(false);
-    QObject::connect(&engine, &QQmlEngine::warnings, &engine, [](const QList<QQmlError> &errors) {
-        for (const auto &error : errors)
-            if (!UserThemeComponent::ownsWarning(error.url())) qWarning().noquote() << error.toString();
-    });
+    installThemeUrls(engine, bundle);
+}
+
+void configurePreviewRuntime(QQmlEngine &preview, const QQmlEngine &window, bool authored)
+{
+    preview.setImportPathList(window.importPathList());
+    preview.setPluginPathList(window.pluginPathList());
+    for (const auto *interceptor : window.urlInterceptors()) {
+        if (const auto *urls = dynamic_cast<const ThemeUrls *>(interceptor)) {
+            installThemeUrls(preview, urls->bundlePath());
+            break;
+        }
+    }
+    // The preview owns all of this engine's diagnostics, including Qt's
+    // objectless signal-handler exceptions from imported components.
+    preview.setOutputWarningsToStandardError(!authored);
 }
 }

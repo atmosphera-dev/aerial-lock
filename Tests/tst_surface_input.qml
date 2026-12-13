@@ -60,6 +60,7 @@ Item {
             windowActive: false
             configDir: ""
             effectiveTheme: ""
+            localFileUrl: path => { throw new Error("URL conversion is outside the input fixture") }
             logger: Services.Logger
         }
     }

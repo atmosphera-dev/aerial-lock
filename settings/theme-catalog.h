@@ -1,6 +1,8 @@
 #pragma once
 #include "common/client/service-connection.h"
 #include <QFileSystemWatcher>
+#include <QSet>
+#include <array>
 
 namespace Aerial::Settings {
 class ThemeCatalog : public QObject {
@@ -17,6 +19,12 @@ signals:
     void changed();
     void clockFontsChanged();
 private:
+    struct FileRevision {
+        std::array<qint64, 8> identity{};
+        quint64 revision = 0;
+    };
+    static FileRevision observeFile(const QString &path, const FileRevision &previous, bool notified,
+                                    quint64 &nextRevision);
     bool isInstalledBuiltin(const QString &name) const;
     void resample(const QString &path = {});
     void sample();
@@ -24,7 +32,9 @@ private:
     QFileSystemWatcher watcher;
     QVariantList themes, fonts;
     QString bundle, user;
-    QMap<QString, quint64> revisions;
+    QMap<QString, FileRevision> revisions;
+    QSet<QString> pendingFiles;
+    bool pendingDirectory = false;
     quint64 nextRevision = 0;
 };
 }

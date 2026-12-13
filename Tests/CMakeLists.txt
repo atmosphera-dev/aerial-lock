@@ -190,6 +190,11 @@ add_executable(settings-color-session-probe "${AERIAL_LOCK_SOURCE}/settings/test
 set_target_properties(settings-color-session-probe PROPERTIES AUTOMOC ON)
 target_link_libraries(settings-color-session-probe PRIVATE aerial-settings-core Qt6::Test)
 add_test(NAME settings-color-session COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-color-session-probe>")
+add_executable(settings-user-theme-probe "${AERIAL_LOCK_SOURCE}/settings/tests/user-theme.cpp")
+set_target_properties(settings-user-theme-probe PROPERTIES AUTOMOC ON)
+target_link_libraries(settings-user-theme-probe PRIVATE aerial-settings-core Qt6::Test)
+add_test(NAME settings-user-theme COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-user-theme-probe>")
+set_tests_properties(settings-user-theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_executable(settings-appearance-probe "${AERIAL_LOCK_SOURCE}/settings/tests/appearance.cpp"
     "${AERIAL_LOCK_SOURCE}/native/desktop-appearance.cpp" "${AERIAL_LOCK_SOURCE}/native/desktop-appearance.h")
 set_target_properties(settings-appearance-probe PROPERTIES AUTOMOC ON)
@@ -308,6 +313,17 @@ target_link_options(companion-disk-probe PRIVATE "-Wl,--wrap=write")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
     COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/native/local-content.h" -o "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc"
     DEPENDS "${AERIAL_LOCK_SOURCE}/native/local-content.h")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/theme-host-url.moc"
+    COMMAND Qt6::moc "${CMAKE_CURRENT_SOURCE_DIR}/theme-host-url.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/theme-host-url.moc"
+    DEPENDS theme-host-url.cpp)
+add_executable(theme-host-url-probe theme-host-url.cpp "${CMAKE_CURRENT_BINARY_DIR}/theme-host-url.moc" ${snapshot_sources}
+    "${AERIAL_LOCK_SOURCE}/common/playable-videos.cpp"
+    "${AERIAL_LOCK_SOURCE}/native/local-content.cpp" "${CMAKE_CURRENT_BINARY_DIR}/local-content.moc")
+target_include_directories(theme-host-url-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(theme-host-url-probe PRIVATE AERIAL_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
+target_link_libraries(theme-host-url-probe PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
+add_test(NAME theme-host-url COMMAND theme-host-url-probe)
+set_tests_properties(theme-host-url PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 foreach(stem IN ITEMS cache-store http-operation local-probe transfer manifest-store transfer-queue policy-monitor service job-object)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${stem}.moc"
         COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/companion/${stem}.h" -o "${CMAKE_CURRENT_BINARY_DIR}/${stem}.moc"

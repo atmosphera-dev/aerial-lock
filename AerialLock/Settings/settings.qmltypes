@@ -10,7 +10,7 @@ Module {
         Signal { name: "contextChanged" }
         Signal { name: "itemChanged" }
         Signal { name: "errorChanged" }
-        Method { name: "load"; Parameter { name: "source"; type: "QUrl" } Parameter { name: "fixtureUrl"; type: "QUrl" } Parameter { name: "mount"; type: "QQuickItem"; isPointer: true } Parameter { name: "projection"; type: "QVariantMap" } Parameter { name: "fonts"; type: "QVariantList" } }
+        Method { name: "load"; Parameter { name: "source"; type: "QUrl" } Parameter { name: "compositionUrl"; type: "QUrl" } Parameter { name: "mount"; type: "QQuickItem"; isPointer: true } Parameter { name: "backdrop"; type: "QQuickItem"; isPointer: true } Parameter { name: "projection"; type: "QVariantMap" } Parameter { name: "fonts"; type: "QVariantList" } }
         Method { name: "close" }
     }
     Component {

@@ -551,6 +551,87 @@ private slots:
         f.controller->edit("theme", "Enfield.qml"); QTRY_VERIFY(!f.control("theme").value("pending").toBool());
         QCOMPARE(f.control("theme").value("value").toString(), QString("Enfield.qml"));
     }
+    void pendingFileInvalidationKeepsUntouchedPreviewRevisions()
+    {
+        Fixture f;
+        const auto dir = f.root.path() + "/XDG_CONFIG_HOME/aerial-lock/themes";
+        QVERIFY(QDir().mkpath(dir));
+        for (const auto *name : {"Macintosh.qml", "Enfield.qml"}) {
+            QFile file(dir + '/' + name); QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write("first"), 5);
+        }
+        QVERIFY(f.start());
+        const auto preview = [&](const QString &name) {
+            return f.controller->themePreview(name, QDateTime::currentDateTime()).value("themeUrl").toUrl();
+        };
+        const auto changed = preview("Macintosh.qml"), untouched = preview("Enfield.qml");
+        QVERIFY(changed.hasQuery()); QVERIFY(untouched.hasQuery());
+        f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished()); QTRY_VERIFY(!f.service->ready());
+        const auto path = dir + "/Macintosh.qml";
+        const auto configDir = QFileInfo(dir).absolutePath();
+        QFileSystemWatcher observer({path, configDir});
+        QSignalSpy notification(&observer, &QFileSystemWatcher::fileChanged);
+        QSignalSpy directoryNotification(&observer, &QFileSystemWatcher::directoryChanged);
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("edited in place"), 15); file.close();
+        QFile unrelated(configDir + "/unrelated-receipt");
+        QVERIFY(unrelated.open(QIODevice::WriteOnly)); unrelated.close();
+        QTRY_VERIFY(!notification.isEmpty());
+        QTRY_VERIFY(!directoryNotification.isEmpty());
+        QCOMPARE(preview("Macintosh.qml"), changed);
+        f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {});
+        QVERIFY(f.daemon.waitForStarted()); QTRY_VERIFY(f.service->ready());
+        QTRY_VERIFY(preview("Macintosh.qml") != changed);
+        QCOMPARE(preview("Enfield.qml"), untouched);
+    }
+    void themeInvalidationSurvivesAnOutageAndRearmsWatches()
+    {
+        Fixture f; QVERIFY(f.start());
+        const auto dir = QFileInfo(f.paths.config).absolutePath() + "/themes";
+        const auto path = dir + "/Macintosh.qml";
+        QVERIFY(QDir().mkpath(dir));
+        const auto replace = [&](const QByteArray &content) {
+            QSaveFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(content) == content.size() && file.commit();
+        };
+        const auto preview = [&] { return f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()); };
+        QVERIFY(replace("first"));
+        QTRY_VERIFY(preview().value("userTheme").toBool());
+        const auto before = preview().value("themeUrl").toUrl();
+        f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished()); QTRY_VERIFY(!f.service->ready());
+        QFileSystemWatcher observer({dir, path});
+        QSignalSpy replaced(&observer, &QFileSystemWatcher::directoryChanged);
+        QVERIFY(replace("during outage"));
+        QTRY_VERIFY(!replaced.isEmpty()); // Deliver filesystem notifications while not ready.
+        QCOMPARE(preview().value("themeUrl").toUrl(), before);
+        f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {});
+        QVERIFY(f.daemon.waitForStarted()); QTRY_VERIFY(f.service->ready());
+        QTRY_VERIFY(preview().value("themeUrl").toUrl() != before);
+        auto revision = preview().value("themeUrl").toUrl();
+        QCOMPARE(revision.toLocalFile(), path);
+        QVERIFY(replace("second replacement"));
+        QTRY_VERIFY(preview().value("themeUrl").toUrl() != revision);
+        revision = preview().value("themeUrl").toUrl();
+        // In-place modification does not change directory entries: this proves
+        // that replacement rearmed the file watch, not just the directory watch.
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("in-place"), 8); file.close();
+        QTRY_VERIFY(preview().value("themeUrl").toUrl() != revision);
+        revision = preview().value("themeUrl").toUrl();
+        f.daemon.terminate(); QVERIFY(f.daemon.waitForFinished()); QTRY_VERIFY(!f.service->ready());
+        replaced.clear(); QVERIFY(QFile::remove(path));
+        QTRY_VERIFY(!replaced.isEmpty());
+        f.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {});
+        QVERIFY(f.daemon.waitForStarted()); QTRY_VERIFY(f.service->ready());
+        QTRY_VERIFY(!preview().value("userTheme").toBool());
+        QVERIFY(replace("recreated"));
+        QTRY_VERIFY(preview().value("userTheme").toBool());
+        QVERIFY(preview().value("themeUrl").toUrl() != revision);
+        revision = preview().value("themeUrl").toUrl();
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("after recreation"), 16); file.close();
+        QTRY_VERIFY(preview().value("themeUrl").toUrl() != revision);
+    }
     void builtinThemeCopyAndReset()
     {
         Fixture f;
