@@ -31,11 +31,11 @@ QString waitTitle(const QString &reason)
 }
 }
 
-QString outcomeId(Outcome kind) { return QString::fromLatin1(ids.at(size_t(kind))); }
+QString outcomeId(Outcome kind) { return kind == Outcome::Unrecognized ? QString() : QString::fromLatin1(ids.at(size_t(kind))); }
 Outcome outcomeFromId(const QString &id)
 {
     for (size_t i = 0; i < ids.size(); ++i) if (id == QLatin1String(ids[i])) return Outcome(i);
-    return Outcome::Ready; // Older services and future IDs are neutral, not inferred from diagnostics.
+    return id.isEmpty() ? Outcome::Ready : Outcome::Unrecognized;
 }
 QString outcomeSeverityId(OutcomeSeverity severity)
 {
@@ -124,7 +124,9 @@ OutcomeText describeOutcome(Outcome kind, const QString &blocker, const QString 
                 text("Try another video or source. If the same video repeatedly fails, report it."), "circle-alert", A::OpenSources};
     case Outcome::UnknownFailure:
         return {S::Action, true, text("The operation couldn't finish"),
-                text("Review the service details and provide feedback if it happens again."), "circle-alert", A::OpenAbout};
+                 text("Review the service details and provide feedback if it happens again."), "circle-alert", A::OpenAbout};
+    case Outcome::Unrecognized:
+        return {S::Info, false, text("Unknown outcome"), {}, "history", A::None};
     }
     return {};
 }

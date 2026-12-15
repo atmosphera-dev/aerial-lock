@@ -39,6 +39,13 @@ QStringList uniqueStrings(QStringList values)
     return values;
 }
 
+bool isOverCap(const QJsonObject &record)
+{
+    // Both conditions use storage-limit for presentation; only the
+    // over-cap observation is resolved by clearing the over-cap target.
+    return record.value("outcome") == "storage-limit" && record.value("reason") == "OverCap";
+}
+
 bool validRow(const QJsonObject &row)
 {
     const auto id = row.value("outcome").toString();
@@ -102,7 +109,8 @@ bool ActivityLog::preserveUnreadable(const QString &name) const
 QJsonObject ActivityLog::coalesceIncident(const QJsonObject &open, const QJsonObject &next)
 {
     if (!open.value("open").toBool() || next.value("severity") != "action"
-        || open.value("outcome") != next.value("outcome") || open.value("scope") != next.value("scope")) return {};
+        || open.value("outcome") != next.value("outcome") || open.value("scope") != next.value("scope")
+        || isOverCap(open) != isOverCap(next)) return {};
     auto combined = next;
     combined["id"] = open.value("id");
     combined["firstAt"] = open.value("firstAt");

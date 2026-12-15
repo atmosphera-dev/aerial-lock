@@ -157,6 +157,8 @@ private:
     void dispatchEdit();
     void observeIdleWrites();
     void sampleViewfinder();
+    bool videoInventoryInputsMatch() const;
+    void finishVideoInventory();
     Client::ServiceConnection &service;
     PortalClient portalClient;
     SourcesController sourceController;

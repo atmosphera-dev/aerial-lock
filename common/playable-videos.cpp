@@ -11,7 +11,7 @@ namespace Aerial {
 namespace {
 QString expandHome(const QString &path, const QString &home)
 {
-    if (path == "~") return home;
+    if (path == "~" || path == "$HOME") return home;
     if (path.startsWith("~/")) return home + path.mid(1);
     if (path.startsWith("$HOME/")) return home + path.mid(5);
     return path;

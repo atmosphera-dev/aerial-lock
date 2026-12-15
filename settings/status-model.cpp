@@ -69,7 +69,7 @@ QString StatusModel::badge(const QVariantMap &p, bool downloading, bool paused)
     if (downloading) return "downloading";
     if (p.contains("Outcome")) {
         const auto outcome = outcomeFromId(p.value("Outcome").toString());
-        return paused || outcome == Aerial::Outcome::Waiting ? "paused" : "ready";
+        return paused || outcome == Aerial::Outcome::Waiting || outcome == Aerial::Outcome::Unrecognized ? "paused" : "ready";
     }
     if (paused || currentOutcome(p) != ServiceText::Outcome::Ready) return "paused";
     return "ready";

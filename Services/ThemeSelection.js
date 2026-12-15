@@ -4,15 +4,16 @@
 // enough (OR semantics). No stemming, embeddings, semantic categories,
 // ranking, or network.
 
-// draw() supplies a uniform value in [0, 1). A valid receipt never draws again.
-function chooseEpisodeTheme(candidates, stored, draw) {
+// startIndex(count) draws from the same episode's seed on every locker attempt.
+// A valid receipt remains authoritative.
+function chooseEpisodeTheme(candidates, stored, startIndex) {
     if (candidates.length === 0)
         return ""
     for (let i = 0; i < candidates.length; i++) {
         if (candidates[i] === stored)
             return stored
     }
-    return candidates[Math.floor(draw() * candidates.length)]
+    return candidates[startIndex(candidates.length)]
 }
 
 function normalizeWords(s) {

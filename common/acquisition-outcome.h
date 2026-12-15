@@ -7,7 +7,7 @@
 namespace Aerial {
 enum class Outcome { Ready, Downloaded, CleanedUp, CatalogueChecked, CacheFull, Waiting,
                      StorageLimit, DiskFull, StorageError, StorageOff, ConfigInvalid, NoSources,
-                     SourceIncompatible, SourceUntrusted, ConnectionFailed, VideoInvalid, UnknownFailure };
+                     SourceIncompatible, SourceUntrusted, ConnectionFailed, VideoInvalid, UnknownFailure, Unrecognized };
 enum class OutcomeSeverity { Normal, Info, Action };
 enum class OutcomeAction { None, OpenDownloads, OpenCacheFolder, OpenSources, RetryCheck,
                            FetchAgain, OpenAbout, OpenConfiguration };

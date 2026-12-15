@@ -922,6 +922,7 @@ bool CacheStore::removeFile(const QString &relative, bool *unlinked)
 void CacheStore::removeSidecars(const QString &key)
 {
     if (!contentKey(key)) return;
+    attemptedBackfill.remove(key);
     if (thumbnails) {
         removeSidecar(*thumbnails, posterName(key));
         removeSidecar(*thumbnails, posterTimeName(key));
@@ -956,6 +957,7 @@ void CacheStore::reconcileSidecars()
         if (!detailsSourcesConfigured || detailsSources.contains(entry.value("sourceId").toString()))
             kept.insert(entry.value("key").toString());
     }
+    attemptedBackfill.intersect(kept);
     const auto reconcile = [&kept](const std::unique_ptr<OwnedDirectory> &sidecars, bool posters) {
         if (!sidecars || !sidecars->valid()) return;
         const auto scan = sidecars->scan();
@@ -985,17 +987,28 @@ QString CacheStore::daylightClass(const QString &key) const
     return value.isEmpty() ? QStringLiteral("unknown") : value;
 }
 
-QString CacheStore::nextProbeBackfill(const QSet<QString> &attempted) const
+bool CacheStore::allowsBackfill(const QJsonObject &entry) const
+{
+    return !detailsSourcesConfigured || detailsSources.contains(entry.value("sourceId").toString());
+}
+
+QString CacheStore::nextProbeBackfill() const
 {
     for (const auto &value : verified) {
         const auto entry = value.toObject();
-        if (detailsSourcesConfigured && !detailsSources.contains(entry.value("sourceId").toString())) continue;
+        if (!allowsBackfill(entry)) continue;
         const auto key = entry.value("key").toString();
-        if (attempted.contains(key)) continue;
+        if (attemptedBackfill.contains(key)) continue;
         if (posterFile(key).isEmpty() || (stills && stills->valid() && stillRecord(key).path.isEmpty())
             || (daylight && daylight->valid() && readDaylight(*daylight, key).isEmpty())) return key;
     }
     return {};
+}
+
+void CacheStore::recordProbeBackfillAttempt(const QString &key)
+{
+    const auto index = entryOffset(verified, key);
+    if (index >= 0 && allowsBackfill(verified.at(index).toObject())) attemptedBackfill.insert(key);
 }
 
 int CacheStore::openCommittedForProbe(const QString &key) const
@@ -1063,6 +1076,9 @@ bool CacheStore::storeStill(const QString &key, const QByteArray &bytes, double 
 
 void CacheStore::storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster, const QByteArray &still)
 {
+    const auto index = entryOffset(verified, key);
+    if (index < 0 || !allowsBackfill(verified.at(index).toObject())) return;
+    attemptedBackfill.insert(key);
     if (posterFile(key).isEmpty()) storePoster(key, poster);
     const bool timeAdded = storeBackfilledPosterTime(key, probe.value("posterTime").toDouble(-1.), poster);
     const bool classAdded = storeDaylight(key, probe.value("daylight").toString());

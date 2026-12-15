@@ -48,7 +48,7 @@ TrayPresentation TrayPresentation::project(const QVariantMap &facts, const Forma
 {
     TrayPresentation result;
     const auto badge = facts.value("badge").toString();
-    result.needsAttention = facts.value("attention").toBool() && facts.value("outcomeSeverity") == "action";
+    result.needsAttention = facts.value("attention").toBool();
     if (result.needsAttention) result.glyph = Glyph::Attention;
     else if (badge == "downloading") result.glyph = Glyph::Downloading;
     else if (badge == "paused") result.glyph = Glyph::Paused;

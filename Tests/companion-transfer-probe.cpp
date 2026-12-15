@@ -438,6 +438,7 @@ private slots:
 
     void acquisitionOutcomeClassification()
     {
+        QCOMPARE(describeOutcome(outcomeFromId("outcome-from-a-newer-service")).title, QString("Unknown outcome"));
         QCOMPARE(classifyOutcome({"automatic", "CacheFull", true, 10}), Outcome::CacheFull);
         QCOMPARE(classifyOutcome({"manual", "CacheFull", true, 10}), Outcome::StorageLimit);
         QCOMPARE(classifyOutcome({"manual", "CacheFull", false, 10}), Outcome::StorageOff);
@@ -453,6 +454,31 @@ private slots:
         QVERIFY(!describeOutcome(Outcome::Waiting).activity);
         QVERIFY(!describeOutcome(Outcome::CacheFull).activity);
         QCOMPARE(canonicalOutcomeScope({"b", "a", "b"}), (QStringList{"a", "b"}));
+    }
+
+    void activityOverCapRecoveryKeepsFailedFitOpen()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        ActivityLog activity(root.path());
+        const auto at = QDateTime::currentSecsSinceEpoch();
+        const QJsonObject fit{{"kind", "problem"}, {"outcome", "storage-limit"}, {"reason", "CacheFull"},
+            {"severity", "action"}, {"scope", QJsonArray{"cache"}}, {"open", true}, {"events", QJsonArray{"fit"}},
+            {"firstAt", at}, {"lastAt", at}, {"count", 1}, {"clips", QJsonArray{}}, {"targets", QJsonArray{}}};
+        auto over = fit;
+        over["reason"] = "OverCap";
+        over["events"] = QJsonArray{"cap"};
+        over["targets"] = QJsonArray{"over-cap"};
+        QVERIFY(activity.append(fit));
+        QVERIFY(activity.append(over));
+        QVERIFY(activity.append(QJsonObject{{"outcome", "ready"}, {"recovery", true}, {"lastAt", at},
+            {"scope", QJsonArray{"cache"}}, {"targets", QJsonArray{"over-cap"}}}));
+        const auto rows = activity.page(0, 10);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toObject().value("reason").toString(), QString("OverCap"));
+        QVERIFY(!rows.first().toObject().value("open").toBool());
+        QCOMPARE(rows.last().toObject().value("reason").toString(), QString("CacheFull"));
+        QVERIFY(rows.last().toObject().value("open").toBool());
     }
 
     void activityKeepsPartialFailuresAndRecoversExactTarget()
@@ -704,7 +730,7 @@ private slots:
         QVERIFY(cache.append(fd, media));
         cache.closePartial(fd);
         QVERIFY(cache.complete(legacy, {{"initialFrameDecoded", true}}, 1));
-        QCOMPARE(cache.nextProbeBackfill({}), legacy.key);
+        QCOMPARE(cache.nextProbeBackfill(), legacy.key);
         QVERIFY(cache.posterFile(legacy.key).isEmpty());
         PlannerState state(paths.state, [] { return 123; }, [] { return 0; });
         HttpTransport network;
@@ -800,7 +826,7 @@ private slots:
             QCOMPARE(cache.daylightClass(legacy.key), "unknown");
             QCOMPARE(cache.daylightClass(other.key), "day");
             QCOMPARE(cache.posterTime(cache.entries().first().toObject()), -1.);
-            QVERIFY(cache.nextProbeBackfill({legacy.key}).isEmpty());
+            QCOMPARE(cache.nextProbeBackfill(), legacy.key);
             const auto settings = config.document().effective;
             cache.setDetailsConfig(settings.value("language").toString(), settings.value("sources").toArray());
             QVERIFY(cache.publishDetails());
@@ -825,6 +851,7 @@ private slots:
             QTRY_VERIFY(ended(queue, job)); // FIFO was never released: only cancellation allows idle work to move on.
             QCOMPARE(queue.job(job).value("state").toString(), "succeeded");
             QTRY_COMPARE(cache.daylightClass(legacy.key), "day");
+            QVERIFY(cache.nextProbeBackfill().isEmpty());
             QCOMPARE(cache.posterTime(cache.entries().first().toObject()), 0.3);
             QTRY_VERIFY(!changed.isEmpty());
             QCOMPARE(service.ListClips().first().value("daylight").toString(), "day");
@@ -840,13 +867,23 @@ private slots:
             QCOMPARE(cache.metadata("current.json"), priorIndex);
             QCOMPARE(enumerations, scanCount);
             QFile calls(launched); QVERIFY(calls.open(QIODevice::ReadOnly)); QCOMPARE(calls.readAll(), QByteArray("start\nstart\n"));
+            calls.close();
+            QVERIFY(config.update(config.document().revision, {{"sources", QJsonArray{}}}).ok());
+            QTRY_VERIFY(cache.posterFile(legacy.key).isEmpty());
+            QCOMPARE(cache.entries().size(), 2);
+            QVERIFY(config.update(config.document().revision, {{"sources", QJsonArray{source(server)}}}).ok());
+            QTRY_COMPARE(cache.daylightClass(legacy.key), QString("day"));
+            QTRY_VERIFY(!cache.posterFile(legacy.key).isEmpty());
+            // Both restored clips have to finish before the queue is retired.
+            QTRY_COMPARE(cache.daylightClass(other.key), QString("day"));
+            QVERIFY(!cache.posterFile(other.key).isEmpty());
         }
         {
             CacheStore cache(paths.cache, cap); QVERIFY(cache.valid());
             cache.configure(cap, 0);
             QCOMPARE(cache.daylightClass(legacy.key), "day");
             QCOMPARE(cache.posterTime(cache.entries().first().toObject()), 0.3);
-            QVERIFY(cache.nextProbeBackfill({}).isEmpty());
+            QVERIFY(cache.nextProbeBackfill().isEmpty());
             const auto still = cache.stillRecord(legacy.key);
             QCOMPARE(still.time, 0.3);
             QVERIFY(QFileInfo::exists(still.path));

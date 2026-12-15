@@ -466,8 +466,8 @@ private slots:
         snapshot.jobs.clear();
         snapshot.properties["DeferReason"] = "StorageError";
         visual = project(us, next);
-        QCOMPARE(visual.glyph, Glyph::Ready); // An older service supplied no severity.
-        QVERIFY(!visual.needsAttention);
+        QCOMPARE(visual.glyph, Glyph::Attention); // Legacy services supply the reason without an Outcome.
+        QVERIFY(visual.needsAttention);
         snapshot.properties["Outcome"] = "storage-error";
         visual = project(us, next);
         QCOMPARE(visual.glyph, Glyph::Attention);

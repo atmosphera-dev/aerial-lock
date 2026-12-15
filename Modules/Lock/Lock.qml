@@ -546,7 +546,8 @@ Scope {
         if (root.config.data.randomTheme === true) {
             const stored = episodeContent.storedEpisodeTheme()
             const candidates = episodeContent.episodeThemeCandidates(Quickshell.shellDir, root.config.configDir)
-            episodeTheme.name = ThemeSelection.chooseEpisodeTheme(candidates, stored, Math.random)
+            episodeTheme.name = ThemeSelection.chooseEpisodeTheme(candidates, stored,
+                count => episodeContent.playbackStartIndex(count))
             if (episodeTheme.name !== stored)
                 episodeContent.saveEpisodeTheme(episodeTheme.name)
         } else {
@@ -789,7 +790,7 @@ Scope {
                 z: background && background.presented ? 0 : -2
                 readonly property string demand: PlaybackDemand.playbackDemand({released: !root.locked,
                     terminalFailure: false, power: outputPower.power, videoState: root.videoState})
-                active: demand !== "stop" && (!root.stillPath || !stillImages.pending)
+                active: PlaybackDemand.playerActive(demand, background !== null, !!root.stillPath && stillImages.pending)
                 source: "LockBackground.qml"
                 readonly property LockBackground background: item as LockBackground
                 property string reportedTrack: ""

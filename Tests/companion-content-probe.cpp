@@ -134,6 +134,39 @@ private slots:
         QCOMPARE(unknown.value("hwdecCurrent").toString(), "unknown");
     }
 
+    void failedDecoderReceiptCanBeRetried_data()
+    {
+        QTest::addColumn<bool>("replacement");
+        QTest::newRow("same-locker") << false;
+        QTest::newRow("replacement-locker") << true;
+    }
+
+    void failedDecoderReceiptCanBeRetried()
+    {
+        QFETCH(bool, replacement);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto episode = root.filePath("episode");
+        const auto state = root.filePath("state");
+        const auto blockedReceipt = state + "/last-decode.json";
+        QVERIFY(QDir().mkpath(episode));
+        QVERIFY(QDir().mkpath(blockedReceipt));
+        const auto prior = qgetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+        const auto restore = qScopeGuard([&] {
+            if (prior.isNull()) qunsetenv("AERIAL_LOCK_PLAYBACK_EPISODE");
+            else qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", prior);
+        });
+        qputenv("AERIAL_LOCK_PLAYBACK_EPISODE", episode.toUtf8());
+        LocalContent first, retry;
+        first.reportDecoder(state, "h264", "no", "auto", "opengl");
+        QVERIFY(QFileInfo(blockedReceipt).isDir());
+        QVERIFY(QDir().rmdir(blockedReceipt));
+        auto &writer = replacement ? retry : first;
+        writer.reportDecoder(state, "h264", "no", "auto", "opengl");
+        const auto saved = OwnedDirectory(state).read("last-decode.json", 4096);
+        QCOMPARE(QJsonDocument::fromJson(saved).object().value("hwdecCurrent").toString(), QString("no"));
+    }
+
     void incrementalAccounting()
     {
         QTemporaryDir root; QVERIFY(root.isValid());
@@ -741,8 +774,9 @@ private slots:
         const auto first = representation("old-poster"), second = representation("kept-poster");
         QVERIFY(publish(cache, first, 1));
         QVERIFY(publish(cache, second, 2));
-        QCOMPARE(cache.nextProbeBackfill({}), first.key);
-        QCOMPARE(cache.nextProbeBackfill({first.key}), second.key);
+        QCOMPARE(cache.nextProbeBackfill(), first.key);
+        cache.recordProbeBackfillAttempt(first.key);
+        QCOMPARE(cache.nextProbeBackfill(), second.key);
         QVERIFY(cache.posterFile(first.key).isEmpty());
         QVERIFY(cache.posterFile(second.key).isEmpty());
 
@@ -1008,6 +1042,7 @@ private slots:
         QVERIFY(directory.replace("other.webm", "media"));
         QVERIFY(directory.replace("ignored.txt", "not a clip"));
         QVERIFY(directory.replace("empty.mp4", {}));
+        QVERIFY(OwnedDirectory(root.path()).replace("home.mp4", "home media"));
         CacheStore cache(root.filePath("managed-v1"));
         cache.configure(1000000, 0);
         QVERIFY(cache.valid());
@@ -1024,6 +1059,7 @@ private slots:
             QJsonObject{{"id", "fixture"}, {"type", "community"}, {"name", "Downloaded"}},
             QJsonObject{{"id", "only"}, {"type", "file"}, {"source", "~/local/good.MP4"}},
             QJsonObject{{"id", "folder"}, {"type", "folder"}, {"source", "$HOME/local"}},
+            QJsonObject{{"id", "home"}, {"type", "folder"}, {"source", "$HOME"}},
             QJsonObject{{"id", "disabled"}, {"type", "folder"}, {"source", "$HOME/local"}, {"enabled", false}},
             QJsonObject{{"id", "gone"}, {"type", "file"}, {"source", "~/gone.mp4"}}};
         const ContentSnapshot snapshot(cache.path());
@@ -1033,6 +1069,8 @@ private slots:
         QVERIFY(local.first().toMap().value("local").toBool());
         QVERIFY(local.first().toMap().value("stillPath").toString().isEmpty());
         QCOMPARE(rows.value("folder").toList().size(), 2);
+        QCOMPARE(rows.value("home").toList().size(), 1);
+        QCOMPARE(rows.value("home").toList().first().toMap().value("path").toString(), root.filePath("home.mp4"));
         QVERIFY(!rows.contains("disabled") && !rows.contains("gone"));
         const auto downloads = rows.value("fixture").toList();
         QCOMPARE(downloads.size(), 1);

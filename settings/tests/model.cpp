@@ -7,6 +7,7 @@
 #include <QSaveFile>
 #include <QDBusReply>
 #include <QDBusPendingCallWatcher>
+#include <QThreadPool>
 #include <limits>
 using namespace Aerial;
 using namespace Aerial::Settings;
@@ -93,6 +94,34 @@ private slots:
         QTemporaryDir path;
         QVERIFY(path.isValid() && CacheController::cacheDriveFree(path.path()).has_value());
         QVERIFY(!CacheController::cacheDriveFree(path.filePath("missing")).has_value());
+    }
+
+    void inventoryPublishesDespiteUnchangedPoll()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QFile media(root.filePath("local.mp4"));
+        QVERIFY(media.open(QIODevice::WriteOnly));
+        QCOMPARE(media.write("fixture"), 7);
+        media.close();
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        auto &snapshot = const_cast<Client::ServiceConnection::Snapshot &>(service.snapshot());
+        snapshot.effective["sources"] = QJsonArray{QJsonObject{{"id", "local"}, {"type", "folder"}, {"source", root.path()}}};
+        SettingsController settings(service);
+        // Finish reading the fixture without delivering the future's completion yet.
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        settings.refreshVideoInventory();
+        const auto path = media.fileName();
+        QVERIFY(media.remove());
+        QStringList observedPaths;
+        connect(&settings, &SettingsController::changed, this, [&] {
+            for (const auto &video : settings.videoInventory().value("local").toList())
+                observedPaths.append(video.toMap().value("path").toString());
+        });
+        // Only the completed scan saw the file. An unrelated change notification is harmless.
+        QTRY_VERIFY(observedPaths.contains(path));
     }
 
     void viewfinderProjection()

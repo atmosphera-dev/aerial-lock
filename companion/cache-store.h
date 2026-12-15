@@ -59,7 +59,8 @@ public:
     double posterTime(const QJsonObject &entry) const;
     StillRecord stillRecord(const QString &key) const;
     QString daylightClass(const QString &key) const;
-    QString nextProbeBackfill(const QSet<QString> &attempted) const;
+    QString nextProbeBackfill() const;
+    void recordProbeBackfillAttempt(const QString &key);
     void storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster, const QByteArray &still);
     int openCommittedForProbe(const QString &key) const;
     bool discardPartial(const QString &key);
@@ -107,6 +108,7 @@ private:
     bool removeFile(const QString &relative, bool *unlinked = nullptr);
     void removeSidecars(const QString &key);
     void reconcileSidecars();
+    bool allowsBackfill(const QJsonObject &entry) const;
     void reportPosterFailure(const QString &key);
     bool storeDaylight(const QString &key, const QString &value);
     bool storeBackfilledPosterTime(const QString &key, double time, const QByteArray &poster);
@@ -127,6 +129,7 @@ private:
     std::unique_ptr<OwnedDirectory> stills;
     std::unique_ptr<OwnedDirectory> daylight;
     QSet<QString> reportedPosterFailures;
+    QSet<QString> attemptedBackfill; // Retired with the corresponding sidecars.
     Bootstrap bootstrap;
     Ledger ledger, rebuilding;
     int changes = -1;

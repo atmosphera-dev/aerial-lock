@@ -76,12 +76,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     connect(&systemdController, &SystemdController::changed, this, &SettingsController::changed);
     connect(&portalClient, &PortalClient::finished, this, &SettingsController::imageChosen);
     connect(&wallpaper, &StillImageResolver::changed, this, &SettingsController::changed);
-    connect(&videoReader, &QFutureWatcherBase::finished, this, [this] {
-        videoRefreshActive = false;
-        if (!videoRefreshQueued) backgroundVideos = videoReader.result();
-        else refreshVideoInventory();
-        emit changed();
-    });
+    connect(&videoReader, &QFutureWatcherBase::finished, this, &SettingsController::finishVideoInventory);
     connect(&themeCatalog, &ThemeCatalog::changed, this, &SettingsController::changed);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &SettingsController::refreshWallpaper);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &SettingsController::refreshWallpaper);
@@ -116,13 +111,26 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
 void SettingsController::sampled()
 {
     sampleViewfinder();
-    const auto &snapshot = service.snapshot();
-    if (inventoriedSources != snapshot.effective.value("sources").toArray() || inventoriedClips != snapshot.clips)
-        refreshVideoInventory();
+    if (!videoInventoryInputsMatch()) refreshVideoInventory();
     settleEdit();
     dispatchEdit();
     observeIdleWrites();
     observeWallpaperMode();
+    emit changed();
+}
+
+bool SettingsController::videoInventoryInputsMatch() const
+{
+    const auto &snapshot = service.snapshot();
+    return inventoriedSources == snapshot.effective.value("sources").toArray() && inventoriedClips == snapshot.clips;
+}
+
+void SettingsController::finishVideoInventory()
+{
+    videoRefreshActive = false;
+    const bool current = videoInventoryInputsMatch();
+    if (current) backgroundVideos = videoReader.result();
+    if (!current || videoRefreshQueued) refreshVideoInventory();
     emit changed();
 }
 

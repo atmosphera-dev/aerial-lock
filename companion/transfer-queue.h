@@ -132,7 +132,6 @@ private:
     QPointer<RepresentationSizer> sizer;
     QPointer<Transfer> transfer;
     QPointer<LocalProbe> probeBackfill;
-    QSet<QString> attemptedBackfill; // One completed/failed idle attempt per key for this classifier version.
     QStringList pending, topics;
     QString active, phase = "idle", reason, policyReason;
     QJsonObject current;

@@ -4,6 +4,10 @@ function playbackDemand({released, terminalFailure, power, videoState = "plays"}
     return power === "off" ? "pause" : "play"
 }
 
+function playerActive(demand, loaded, waitingForStill) {
+    return demand !== "stop" && (loaded || !waitingForStill)
+}
+
 function handoffOffset(items, still) {
     const first = items[0]
     return first?.kind === "file" && first.path === still?.clip

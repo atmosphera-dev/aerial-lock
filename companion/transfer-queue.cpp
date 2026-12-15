@@ -688,13 +688,12 @@ void TransferQueue::pump()
 void TransferQueue::startProbeBackfill()
 {
     if (!cache.usage().safe) return;
-    for (auto key = cache.nextProbeBackfill(attemptedBackfill); !key.isEmpty(); key = cache.nextProbeBackfill(attemptedBackfill)) {
+    for (auto key = cache.nextProbeBackfill(); !key.isEmpty(); key = cache.nextProbeBackfill()) {
         const auto input = cache.openCommittedForProbe(key);
-        if (input < 0) { attemptedBackfill.insert(key); continue; }
+        if (input < 0) { cache.recordProbeBackfillAttempt(key); continue; }
         auto *worker = new LocalProbe(probe, this);
         probeBackfill = worker;
         connect(worker, &LocalProbe::finished, this, [this, worker, key] {
-            attemptedBackfill.insert(key);
             probeBackfill = nullptr;
             worker->deleteLater();
             cache.storeBackfill(key, worker->result(), worker->poster(), worker->still());

@@ -15,6 +15,7 @@
 #include <array>
 #include <fcntl.h>
 #include <random>
+#include <sys/stat.h>
 #include <unistd.h>
 
 QUrl LocalContent::localFileUrl(const QString &path) const
@@ -209,14 +210,17 @@ void LocalContent::reportDecoder(const QString &statePath, const QString &codec,
 {
     if (decoderReported)
         return;
-    decoderReported = true;
     // The supervisor reuses the directory when it replaces a locker within
     // the same episode. Do not publish a second result on a retry.
+    const auto claimName = QStringLiteral("decode-reported");
     const Aerial::OwnedDirectory episode(qEnvironmentVariable("AERIAL_LOCK_PLAYBACK_EPISODE"));
+    struct stat claimIdentity{};
+    bool claimed = false;
     if (episode.valid()) {
-        const int claim = episode.open("decode-reported", O_WRONLY | O_CREAT | O_EXCL);
+        const int claim = episode.open(claimName, O_WRONLY | O_CREAT | O_EXCL);
         if (claim < 0)
             return;
+        claimed = fstat(claim, &claimIdentity) == 0;
         close(claim);
     }
     const auto token = [](const QString &value) {
@@ -230,4 +234,8 @@ void LocalContent::reportDecoder(const QString &statePath, const QString &codec,
         {"hwdecCurrent", observedDecoder}, {"hwdecOption", token(option)}, {"renderer", token(renderer)}};
     const Aerial::OwnedDirectory state(statePath, true);
     state.replace("last-decode.json", QJsonDocument(receipt).toJson(QJsonDocument::Compact));
+    // A rename that happened before a directory sync failure is already
+    // observable. Release only our own claim when nothing was published.
+    decoderReported = state.lastMutation() != Aerial::OwnedDirectory::Mutation::NotApplied;
+    if (!decoderReported && claimed) episode.remove(claimName, claimIdentity);
 }

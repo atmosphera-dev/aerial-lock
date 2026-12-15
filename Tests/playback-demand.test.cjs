@@ -4,8 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const {playbackDemand, handoffOffset} = vm.runInNewContext(fs.readFileSync(
-    path.join(__dirname, '../Modules/Lock/PlaybackDemand.js'), 'utf8') + '\n({playbackDemand, handoffOffset})');
+const playback = vm.runInNewContext(fs.readFileSync(
+    path.join(__dirname, '../Modules/Lock/PlaybackDemand.js'), 'utf8') + '\nthis');
+const {playbackDemand, handoffOffset} = playback;
 
 test('playbackDemand: all power and terminal states', () => {
     for (const [power, live] of [['on', 'play'], ['off', 'pause'], ['unknown', 'play']]) {
@@ -50,4 +51,23 @@ test('only the opener displayed as a still gets a presentation offset', () => {
     assert.equal(handoffOffset([a], {}), 0);
     assert.equal(handoffOffset([a], {...still, time: -1}), 0);
     assert.equal(handoffOffset([a], {...still, time: Infinity}), 0);
+});
+
+test('the lock defers creating a player but keeps an existing player during a still refresh', () => {
+    const lock = fs.readFileSync(path.join(__dirname, '../Modules/Lock/Lock.qml'), 'utf8');
+    const binding = lock.match(/id: bgLoader[\s\S]*?^\s*active: (.+)$/m)[1];
+    const active = new vm.Script(binding);
+    const surface = vm.createContext({demand: 'play', root: {stillPath: 'lock.jpg'},
+        stillImages: {pending: true}, background: null, PlaybackDemand: playback});
+    assert.equal(active.runInContext(surface), false);
+    surface.stillImages.pending = false;
+    assert.equal(active.runInContext(surface), true);
+    surface.background = {};
+    surface.stillImages.pending = true;
+    for (const demand of ['play', 'pause']) {
+        surface.demand = demand;
+        assert.equal(active.runInContext(surface), true);
+    }
+    surface.demand = 'stop';
+    assert.equal(active.runInContext(surface), false);
 });
