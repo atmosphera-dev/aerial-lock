@@ -223,6 +223,10 @@ make PAM_MAX_RESP_SIZE=1024
 
 Type and submit on any locked output; all surfaces share one draft and the panel stays pinned to its selected output.
 
+Press `Esc` to cancel an open power confirmation or clear typed password text.
+With an empty password field, press and release `Esc` to turn off the monitors
+on niri, Hyprland and Sway. The session stays locked.
+
 The installed supervisor launches the shared guarded runner on every attempt,
 including solid-background/no-video locks. Its private Qt generic plugin watches
 the actual locker Wayland connection independently of GUI/media teardown. A
@@ -705,7 +709,7 @@ supervisor never performs takeover-and-unlock automatically.
 Aerial pauses video and accent sampling on each powered-off lock screen output
 when it can read a matching DRM connector in `/sys/class/drm`. It resumes the
 same video when the output wakes. If Aerial cannot determine the output's power
-state, playback continues. Aerial does not turn monitors on or off.
+state, playback continues.
 
 The locker logs `playback: decode=... codec=...` after it observes video
 progress. `decode=no` means software decoding. An unknown result does not mean

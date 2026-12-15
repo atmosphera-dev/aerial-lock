@@ -23,6 +23,10 @@ runtime modules and are never installed.
 Replace any existing binding for the chosen key rather than keeping two lock
 commands. The executable must be on the compositor's `PATH`.
 
+During a lock, `Esc` cancels an open power confirmation or clears typed
+password text. With an empty field, press and release `Esc` to power off the
+monitors on niri, Hyprland and Sway. Wake the displays normally to unlock.
+
 ### niri
 
 Add this line inside the existing `binds` block in
