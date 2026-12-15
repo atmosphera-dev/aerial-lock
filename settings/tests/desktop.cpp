@@ -832,6 +832,16 @@ private slots:
             QVERIFY(settings.tray().value("on").toBool());
         }
     }
+    void disconnectedInstalledServiceShowsStopped()
+    {
+        PeerProcess peer; QVERIFY(peer.ready());
+        const auto bus = QDBusConnection::sessionBus();
+        const auto paths = Aerial::ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        Aerial::Client::ServiceConnection service(bus, paths, paths.bundle);
+        SettingsController settings(service);
+        QTRY_COMPARE(settings.about().value("serviceState").toString(), QString("Service stopped"));
+    }
+
     void failedOperationKeepsDisplayReason()
     {
         PeerProcess peer; QVERIFY(peer.ready()); peer.configure({{"inactiveAfterJob", true}});

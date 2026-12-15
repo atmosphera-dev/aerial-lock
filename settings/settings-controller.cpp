@@ -49,6 +49,16 @@ bool isUncertainReply(const QString &error)
         || error.endsWith(".Disconnected") || error.endsWith(".Timeout") || error.endsWith(".ServiceUnknown");
 }
 
+QString serviceTitle(bool connected, const QVariantMap &unit)
+{
+    if (connected) return QStringLiteral("Service running");
+    const auto file = unit.value("fileState").toString();
+    const auto active = unit.value("active").toString();
+    if (!file.isEmpty() && file != "unknown" && file != "not-found" && (active == "inactive" || active == "failed"))
+        return QStringLiteral("Service stopped");
+    return QStringLiteral("Service unavailable");
+}
+
 }
 SettingsController::SettingsController(Client::ServiceConnection &service, QObject *parent)
     : QObject(parent), service(service), portalClient(QDBusConnection::sessionBus()), sourceController(service, portalClient),
@@ -828,8 +838,7 @@ QVariantMap SettingsController::about() const
     const auto unit = systemdController.units().value("aerial.service").toMap();
     const auto file = unit.value("fileState").toString();
     const bool pending = systemdController.pending("aerial.service");
-    const auto observed = service.ready() ? QString("aerial, running")
-        : reconnecting() ? QString("Service is reconnecting.") : QString("Service not connected");
+    const auto observed = serviceTitle(service.ready(), unit);
     const auto note = !systemdController.available() ? QString("No systemd user manager. Restart aerial manually.")
         : file.startsWith("masked") ? QString("The user unit is masked. Aerial will not unmask it.")
         : file == "not-found" ? QString("The aerial user unit is not installed. Restart aerial manually.")

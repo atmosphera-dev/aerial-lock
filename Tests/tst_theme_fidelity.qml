@@ -88,6 +88,17 @@ Item {
             expected.destroy()
         }
 
+        function test_macintosh_date_uses_application_face() {
+            load("Macintosh.qml")
+            const preferred = Qt.application.font.family
+            const fallback = Qt.createQmlObject('import QtQuick; FontInfo { font: Qt.font({family: "sans-serif"}) }', root)
+            const expected = preferred && preferred !== "Bebas Neue" ? preferred : fallback.family
+            verify(expected.length > 0)
+            compare(LockModule.ClockFonts.dateFamily, expected)
+            compare(region("macintoshDate").obj.font.family, expected)
+            fallback.destroy()
+        }
+
         function test_clock_formats_and_details_data() {
             const rows = []
             for (const filename of bundledThemes) {

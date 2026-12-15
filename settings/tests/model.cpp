@@ -582,7 +582,7 @@ private slots:
         settings.dispatchAction("open-downloads"); QCOMPARE(navigation.takeFirst().first().toString(), QString("downloads"));
         settings.sources()->begin(); settings.sources()->field("name", "Unsaved source");
         const auto about = settings.about();
-        QCOMPARE(about.value("serviceState").toString(), QString("aerial, running"));
+        QCOMPARE(about.value("serviceState").toString(), QString("Service running"));
         // The private test bus has no systemd peer. Wait for discovery rather
         // than sampling its initial state against a later service outage.
         QTRY_VERIFY(!settings.systemd()->error().isEmpty());
@@ -590,7 +590,7 @@ private slots:
         fixture.daemon.terminate(); QVERIFY(fixture.daemon.waitForFinished(5000));
         QTRY_VERIFY(settings.reconnecting());
         QCOMPARE(settings.panel(), QString("settings"));
-        QCOMPARE(settings.about().value("serviceState").toString(), QString("Service is reconnecting."));
+        QCOMPARE(settings.about().value("serviceState").toString(), QString("Service unavailable"));
         QCOMPARE(settings.about().value("version"), about.value("version"));
         QCOMPARE(settings.about().value("paths"), about.value("paths"));
         QTRY_VERIFY(!fixture.service->errorName().isEmpty());

@@ -241,7 +241,8 @@ add_test(NAME settings-systemd COMMAND ${settings_test_wrapper} "$<TARGET_FILE:s
     subscriptionRetriesWithoutOwnerChange alreadySubscribedIsReady idleRestartCannotConfirmAnUnknownUnitProfile
     failedFileStateReadRecoversWithoutAnOwnerChange missingIdleFileIsUnavailable failedPropertiesCannotClaimCachedActivity
     idleLifecycleCannotOvertakeSettingsWrites jobDeadlineFencesLateSignalsAndReplies timedOutRestartErrorRequiresNewInvocation
-    disableBothStartupScopes failedOperationKeepsDisplayReason trayStartupPersistenceIsNotSessionEnablement)
+    disableBothStartupScopes failedOperationKeepsDisplayReason trayStartupPersistenceIsNotSessionEnablement
+    disconnectedInstalledServiceShowsStopped)
 add_test(NAME settings-window-close COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-desktop-probe>" inAppWindowClose)
 set_tests_properties(settings-window-close PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME settings-single-instance COMMAND dbus-run-session -- "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-settings-single-instance.py" "$<TARGET_FILE:aerial-settings>" "${AERIAL_LOCK_SOURCE}" "$<TARGET_FILE:settings-units-probe>")

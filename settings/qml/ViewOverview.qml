@@ -203,7 +203,17 @@ ViewPage {
                         onToggled: root.controller.edit("automatic", checked)
                     }
                 }
-                VF.Txt { Layout.fillWidth: true; text: root.controller.downloadObservation; color: VF.Viewfinder.ink2; font.pixelSize: 13 }
+                VF.Txt {
+                    objectName: "overviewDownloadObservation"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: root.controller.downloadObservation
+                    color: VF.Viewfinder.ink2
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    maximumLineCount: 2147483647
+                }
             }
         }
         VF.Panel {
@@ -276,7 +286,7 @@ ViewPage {
             }
             VF.SettingRow {
                 Layout.fillWidth: true
-                title: root.appFacts.serviceState ?? qsTr("Service not connected")
+                title: root.appFacts.serviceState ?? qsTr("Service unavailable")
                 detail: root.appFacts.restartError || root.appFacts.serviceNote || root.appFacts.release || ""
                 glyph: "circle-check"; divider: false
                 VF.Button {

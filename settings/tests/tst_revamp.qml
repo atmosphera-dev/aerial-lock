@@ -77,6 +77,15 @@ TestCase {
     function insetsData() {
         return [{ tag: "reference", w: 920, h: 760 }, { tag: "minimum", w: 640, h: 480 }];
     }
+    function test_downloadObservationFits_data() { return insetsData(); }
+    function test_downloadObservationFits(data) {
+        Harness.publishOverviewFixture({ Observations: {} }, [], [], true);
+        resize(data.w, data.h);
+        const status = find(overview, "overviewDownloadObservation");
+        compare(status.text, "Now: Unknown connection (metering unknown), unknown power source.");
+        verify(!status.truncated);
+        verify(status.height >= status.contentHeight);
+    }
     function capture(page, name, fraction) {
         const viewport = page.contentItem;
         const end = Math.max(0, viewport.contentHeight - viewport.height);
