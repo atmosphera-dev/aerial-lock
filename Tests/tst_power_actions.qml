@@ -12,6 +12,8 @@ Item {
     property int confirmations: 0
     property int cancellations: 0
     property int dismissals: 0
+    property int unhandledEscapes: 0
+    Keys.onEscapePressed: function() { root.unhandledEscapes++ }
     Component { id: contextComponent; Services.LockContext {} }
     Component {
         id: hibernateConsumer
@@ -64,6 +66,7 @@ Item {
             root.context.power.canSuspend = true
             root.requests = []
             root.confirmations = root.cancellations = root.dismissals = 0
+            root.unhandledEscapes = 0
             root.Window.window.requestActivate()
         }
         function cleanup() {
@@ -132,8 +135,12 @@ Item {
             keyClick(Qt.Key_Escape)
             compare(root.cancellations, 1)
             compare(root.confirmations, 0)
+            compare(root.unhandledEscapes, 0)
             control = item(rebootName(data.name))
             control.forceActiveFocus()
+            keyClick(Qt.Key_Escape)
+            compare(root.unhandledEscapes, 1, "a normal power control leaves Esc to the surface")
+            compare(root.cancellations, 1)
             keyPress(Qt.Key_Return); keyRelease(Qt.Key_Return)
             tryCompare(item("powerCancel"), "activeFocus", true)
             compare(root.confirmations, 0, "opening key release cannot confirm")

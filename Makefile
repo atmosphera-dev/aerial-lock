@@ -92,6 +92,7 @@ INPUT_OBJS := $(OBJDIR)/surface-input.o $(OBJDIR)/auth-context.o $(OBJDIR)/auth-
 INPUT_OBJS += $(OBJDIR)/format-settings.o $(OBJDIR)/formats.o
 INPUT_OBJS += $(OBJDIR)/appearance-portal.o $(OBJDIR)/desktop-appearance.o $(OBJDIR)/moc-appearance-portal.o $(OBJDIR)/moc-desktop-appearance.o
 INPUT_OBJS += $(OBJDIR)/output-power.o $(OBJDIR)/moc-output-power.o $(OBJDIR)/playable-videos.o
+INPUT_OBJS += $(OBJDIR)/display-sleep.o $(OBJDIR)/moc-display-sleep.o
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
 
@@ -264,6 +265,14 @@ $(OBJDIR)/moc-output-power.o: $(OBJDIR)/moc-output-power.cpp $(OBJDIR)/native-co
 $(filter %output-power.o,$(INPUT_OBJS)):
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $(filter %.cpp,$^) $$(pkg-config --cflags Qt6Gui) -o $@
 
+$(OBJDIR)/moc-display-sleep.cpp: native/display-sleep.h | $(OBJDIR)
+	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Core) $< -o $@
+
+$(OBJDIR)/display-sleep.o: native/display-sleep.cpp native/display-sleep.h $(OBJDIR)/native-config
+$(OBJDIR)/moc-display-sleep.o: $(OBJDIR)/moc-display-sleep.cpp $(OBJDIR)/native-config
+$(filter %display-sleep.o,$(INPUT_OBJS)):
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $(filter %.cpp,$^) $$(pkg-config --cflags Qt6Network) -o $@
+
 native/aerial-lock-auth: $(AUTH_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< -lpam
 
@@ -287,7 +296,7 @@ emergency/aerial-lock-emergency: $(EMERGENCY_OBJS)
 
 $(INPUT_PLUGIN): $(INPUT_OBJS)
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -shared -o $@ $(INPUT_OBJS) $$(pkg-config --libs Qt6Quick Qt6DBus) -ldl
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -shared -o $@ $(INPUT_OBJS) $$(pkg-config --libs Qt6Quick Qt6DBus Qt6Network) -ldl
 
 idle/ext-idle-notify-v1-client.h: $(IDLE_NOTIFY_XML)
 	wayland-scanner client-header $< $@
@@ -509,6 +518,7 @@ install: all installed-wrappers
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthResponseBytes.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/LockEscapeHandler.qml Modules/Lock/LockEscapePolicy.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 $(addprefix Modules/Lock/,MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml FontFile.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js) "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
@@ -646,6 +656,7 @@ clean:
 	rm -f native/surface-input.moc $(INPUT_PLUGIN) $(OBJDIR)/surface-input.o
 	rm -f native/auth-context.moc native/aerial-lock-auth $(INPUT_OBJS) $(AUTH_OBJS)
 	rm -f native/power-actions.moc
+	rm -f $(OBJDIR)/moc-display-sleep.cpp
 	rm -f idle/aerial-idle idle/aerial-idle.moc idle/ext-idle-notify-v1-client.h idle/ext-idle-notify-v1-protocol.c
 	rm -f $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS)
 	rm -f emergency/aerial-lock-emergency emergency/ext-session-lock-v1-client.h emergency/ext-session-lock-v1-protocol.c $(EMERGENCY_OBJS)

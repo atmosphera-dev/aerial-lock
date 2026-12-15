@@ -53,6 +53,11 @@ add_executable(output-power-test output-power-test.cpp
 set_target_properties(output-power-test PROPERTIES AUTOMOC ON)
 target_link_libraries(output-power-test PRIVATE Qt6::Gui Qt6::Test)
 add_test(NAME output-power COMMAND output-power-test)
+add_executable(display-sleep-probe display-sleep-probe.cpp
+    "${AERIAL_LOCK_SOURCE}/native/display-sleep.cpp" "${AERIAL_LOCK_SOURCE}/native/display-sleep.h")
+set_target_properties(display-sleep-probe PROPERTIES AUTOMOC ON)
+target_link_libraries(display-sleep-probe PRIVATE Qt6::Network Qt6::Test)
+add_test(NAME display-sleep COMMAND display-sleep-probe)
 add_executable(still-image-test still-image-test.cpp "${AERIAL_LOCK_SOURCE}/common/still-image.cpp"
     "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.h")
 set_target_properties(still-image-test PROPERTIES AUTOMOC ON)

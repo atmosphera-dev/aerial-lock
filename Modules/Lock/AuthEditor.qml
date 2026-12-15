@@ -36,12 +36,15 @@ Item {
 
     required property AuthInputState input
     property bool inputBusy: false
+    property bool powerConfirmation: false
+    property bool displaySleepAllowed: true
     property bool responseVisible: false
     property int maxResponseSize: 0
     // Sinks are not candidates for elective theme replacement.
     property bool themeEditor: true
     readonly property int writerToken: _token
     signal submitRequested()
+    signal displaySleepRequested()
 
     // Character presentation (decorations — frame, fill, border, radius,
     // height, padding — are the theme's, around this core). Selection
@@ -434,6 +437,16 @@ Item {
         }
     }
 
+    LockEscapeHandler {
+        id: escapeHandler
+        input: root.input
+        available: root.displaySleepAllowed && root._active && root.windowActive && field.activeFocus
+        composing: field.inputMethodComposing || root.input.compositionActive
+        confirming: root.powerConfirmation
+        busy: root.inputBusy
+        onDisplaySleepRequested: root.displaySleepRequested()
+    }
+
     TextInput {
         id: field
         objectName: "authNativeInput"
@@ -467,6 +480,7 @@ Item {
         // Committed native edits (typing, paste, cut, undo, IME commit):
         // publish coherently; an edit collapses the selection at the caret.
         onTextEdited: {
+            escapeHandler.cancel()
             if (!root._active || root._syncing)
                 return
             root.publishEdit(field.cursorPosition, field.cursorPosition)
@@ -508,6 +522,7 @@ Item {
         Keys.onPressed: function (event) {
             if (root._active)
                 root.input.noteInteraction(root._token)
+            escapeHandler.press(event)
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 // Both Return/Enter and any themed submit button share the
                 // one submission path. While composing, leave the key to
@@ -525,6 +540,7 @@ Item {
             }
         }
         Keys.onReleased: function (event) {
+            escapeHandler.release(event)
             if (event.key === Qt.Key_Space && root._active)
                 root.input.noteInitialSpaceRelease(root._token)
         }

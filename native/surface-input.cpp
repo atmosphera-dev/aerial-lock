@@ -4,6 +4,7 @@
 #include "surface-input.h"
 #include "auth-context.h"
 #include "power-actions.h"
+#include "display-sleep.h"
 #include "output-power.h"
 #include "local-config.h"
 #include "../common/still-image-resolver.h"
@@ -46,6 +47,7 @@ public:
             pinModule();
             qmlRegisterType<AuthContext>("AerialLock.Native", 1, 0, "AuthContext");
             qmlRegisterType<PowerActions>("AerialLock.Native", 1, 0, "PowerActions");
+            qmlRegisterType<Aerial::DisplaySleep>("AerialLock.Native", 1, 0, "DisplaySleep");
             qmlRegisterType<Aerial::OutputPower>("AerialLock.Native", 1, 0, "OutputPower");
             qmlRegisterType<LocalConfig>("AerialLock.Native", 1, 0, "LocalConfig");
             qmlRegisterType<Aerial::StillImageResolver>("AerialLock.Native", 1, 0, "StillImageResolver");

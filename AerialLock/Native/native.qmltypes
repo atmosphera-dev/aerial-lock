@@ -2,6 +2,12 @@ import QtQuick.tooling 1.2
 
 Module {
     Component {
+        name: "Aerial::DisplaySleep"
+        prototype: "QObject"
+        exports: ["AerialLock.Native/DisplaySleep 1.0"]
+        Method { name: "requestSleep"; type: "bool" }
+    }
+    Component {
         name: "Aerial::OutputPower"
         prototype: "QObject"
         exports: ["AerialLock.Native/OutputPower 1.0"]

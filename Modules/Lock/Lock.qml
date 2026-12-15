@@ -255,6 +255,8 @@ Scope {
 
     LockContext {
         id: lockContext
+        displaySleepAllowed: root.locked && root.secure && !root.tearingDown && !root.unlockHandled
+        onDisplaySleepRequested: root.requestDisplaySleep()
 
         Component.onCompleted: {
             auth.input.normalizeDraft = draft => root.normalizePasswordDraft(draft)
@@ -265,6 +267,12 @@ Scope {
             powerCancelRequested.connect(function () { root.powerEndpoint.cancel() })
             powerErrorDismissRequested.connect(function () { root.powerEndpoint.clearError() })
         }
+    }
+
+    DisplaySleep { id: displaySleep }
+    function requestDisplaySleep() {
+        if (lockContext.displaySleepAllowed && !root.unlockInProgress && !lockContext.power.interactionActive)
+            displaySleep.requestSleep()
     }
 
     Binding { target: lockContext.auth; property: "status"; value: root.statusMessage }
@@ -728,7 +736,7 @@ Scope {
             property bool complete: false
             function register() {
                 if (complete)
-                    root.registerSurface(lockSurface, lockSurface.screen, lockSurface.contentItem, bgLoader.background)
+                    root.registerSurface(lockSurface, lockSurface.screen, lockKeys, bgLoader.background)
             }
             function reportPictureKind(targetScreen: var): void {
                 if (complete && targetScreen)
@@ -746,21 +754,6 @@ Scope {
                 property: "objectName"
                 value: "aerial-lock-surface"
                 when: lockSurface.inputWindow !== null
-            }
-
-            // A window can receive its first key before Qt's activation-time
-            // focus resolution. Construct its editor with the surface, directly
-            // in the window's focus scope, rather than behind a Loader scope.
-            // Keep editing on this sink until a visible editor can take over.
-            AuthInputSink {
-                id: surfaceInput
-                panelAttached: themeHost.settled && root.selectedSurface !== null
-                               && root.selectedSurface.surface === lockSurface
-                input: lockContext.auth.input
-                inputBusy: lockContext.auth.inProgress || lockContext.power.interactionActive
-                responseVisible: lockContext.auth.responseVisible
-                maxResponseSize: lockContext.auth.maxResponseSize
-                onSubmitRequested: lockContext.auth.submit()
             }
 
             // Scene order: solid window, still/cover, presented video, theme, details.
@@ -860,6 +853,35 @@ Scope {
                     if (status === Loader.Error)
                         root.logger.w("aerial-lock", "video background unavailable — using fallback background")
                     lockSurface.register()
+                }
+            }
+
+            LockEscapeHandler {
+                id: lockKeys
+                anchors.fill: parent
+                input: lockContext.auth.input
+                confirming: lockContext.power.confirmationRequired
+                composing: lockContext.auth.input.compositionActive
+                busy: lockContext.auth.inProgress || lockContext.power.busy
+                available: lockContext.displaySleepAllowed && Window.active
+                focusOwner: Window.window ? Window.window.activeFocusItem : null
+                onDisplaySleepRequested: lockContext.displaySleepRequested()
+
+                // A window can receive its first key before Qt's activation-time
+                // focus resolution. Keep this editor directly in the window's
+                // focus scope, with no Loader or extra FocusScope in between.
+                AuthInputSink {
+                    id: surfaceInput
+                    panelAttached: themeHost.settled && root.selectedSurface !== null
+                                   && root.selectedSurface.surface === lockSurface
+                    input: lockContext.auth.input
+                    inputBusy: lockContext.auth.inProgress || lockContext.power.interactionActive
+                    powerConfirmation: lockContext.power.confirmationRequired
+                    displaySleepAllowed: lockContext.displaySleepAllowed
+                    responseVisible: lockContext.auth.responseVisible
+                    maxResponseSize: lockContext.auth.maxResponseSize
+                    onSubmitRequested: lockContext.auth.submit()
+                    onDisplaySleepRequested: lockContext.displaySleepRequested()
                 }
             }
 

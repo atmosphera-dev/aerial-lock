@@ -20,6 +20,9 @@ QtObject {
     // Debug dismiss — Lock.qml no-ops it unless debugAllowDismiss.
     signal dismissRequested()
 
+    property bool displaySleepAllowed: true
+    signal displaySleepRequested()
+
     signal powerRequested(string action)
     signal powerConfirmRequested()
     signal powerCancelRequested()

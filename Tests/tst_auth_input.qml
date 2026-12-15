@@ -517,6 +517,7 @@ Item {
         property int submitCount: 0
         property int rejectedCount: 0
         property int limitRejections: 0
+        property int displaySleepCount: 0
         property var accepted: []
 
         Connections {
@@ -526,6 +527,7 @@ Item {
 
         Connections {
             target: coreCase.ctx
+            function onDisplaySleepRequested() { coreCase.displaySleepCount++ }
             // Mimics Lock.qml's zero-argument acceptance: busy submissions
             // are rejected without touching the draft; accepted submissions
             // consume exactly once. Handlers run in the Connections' own
@@ -548,6 +550,7 @@ Item {
             submitCount = 0
             rejectedCount = 0
             limitRejections = 0
+            displaySleepCount = 0
             accepted = []
         }
 
@@ -582,6 +585,46 @@ Item {
             field.focusField()
             tryVerify(function () { return field.hasActiveFocus }, 1000,
                       "field did not gain active focus")
+        }
+
+        function test_escape_clears_then_sleeps_on_release() {
+            var f = mkfield()
+            focused(f)
+            keyClick(Qt.Key_A)
+            compare(model.text, "a")
+            keyPress(Qt.Key_Escape)
+            compare(model.text, "")
+            keyRelease(Qt.Key_Escape)
+            compare(displaySleepCount, 0)
+            keyPress(Qt.Key_Escape)
+            compare(displaySleepCount, 0)
+            keyRelease(Qt.Key_Escape)
+            compare(displaySleepCount, 1)
+            compare(submitCount, 0)
+        }
+
+        function test_escape_disarms_on_key_edit_and_lock_state() {
+            var f = mkfield()
+            focused(f)
+            keyClick(Qt.Key_Escape, Qt.ControlModifier)
+            keyPress(Qt.Key_Escape)
+            keyClick(Qt.Key_Left)
+            keyRelease(Qt.Key_Escape)
+            compare(displaySleepCount, 0)
+
+            keyPress(Qt.Key_Escape)
+            verify(model.applyEdit(f.writerToken, model.revision, "a", 1, 1))
+            model.clear()
+            keyRelease(Qt.Key_Escape)
+            compare(displaySleepCount, 0)
+
+            keyPress(Qt.Key_Escape)
+            ctx.displaySleepAllowed = false
+            ctx.displaySleepAllowed = true
+            keyRelease(Qt.Key_Escape)
+            compare(displaySleepCount, 0)
+            keyClick(Qt.Key_Escape)
+            compare(displaySleepCount, 1)
         }
 
         function test_typing_publishes_coherently() {

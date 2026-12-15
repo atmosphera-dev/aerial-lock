@@ -59,7 +59,10 @@ FocusScope {
     }
     onConfirmingChanged: { if (confirming) Qt.callLater(root.focusFirst) }
     onVisibleChanged: { if (visible && confirming) Qt.callLater(root.focusFirst) }
-    Keys.onEscapePressed: function(event) {
-        if (confirming) { context.power.cancel(); event.accepted = true }
+    Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Escape && root.confirming) {
+            event.accepted = true
+            root.context.power.cancel()
+        }
     }
 }

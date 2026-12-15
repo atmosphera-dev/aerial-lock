@@ -8,6 +8,7 @@ AuthField AuthField.qml
 AuthStatusCaption AuthStatusCaption.qml
 AuthEditor AuthEditor.qml
 AuthInputSink AuthInputSink.qml
+internal LockEscapeHandler LockEscapeHandler.qml
 Avatar Avatar.qml
 singleton MacintoshFonts MacintoshFonts.qml
 singleton ClockFonts ClockFonts.qml
