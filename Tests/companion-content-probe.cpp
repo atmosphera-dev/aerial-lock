@@ -878,6 +878,12 @@ private slots:
         QVERIFY(!cache.stillRecord(clip.key).path.isEmpty());
         const OwnedDirectory stills(root.path() + "/stills");
         const auto oldReceipt = stills.read(clip.key + ".json", 4096);
+        // Keep the original inode alive across both replacements. The new
+        // JPEG has identical bytes; inode reuse on a coarse clock could
+        // otherwise make the fixture's old receipt match it again.
+        const int original = stills.open(clip.key + ".jpg", O_RDONLY);
+        QVERIFY(original >= 0);
+        const auto closeOriginal = qScopeGuard([original] { close(original); });
         QVERIFY(stills.replace(clip.key + ".jpg", "invalidated"));
         QVERIFY(cache.stillRecord(clip.key).path.isEmpty());
         int checks = 0;
