@@ -54,7 +54,7 @@ Scope {
     property string authStatusMessage: ""
     property bool responseLimitHint: false
     readonly property string statusMessage: responseLimitHint
-            ? (i18n.passwordTooLong || "Password too long (maximum %1 characters)")
+            ? (i18n.passwordTooLongBytes || "Password too long (maximum %1 UTF-8 bytes)")
                 .replace("%1", String(lockContext.auth.maxResponseSize - 1))
             : authStatusMessage
     property int authState: authIdle

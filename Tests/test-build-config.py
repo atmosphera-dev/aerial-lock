@@ -190,6 +190,20 @@ def settings_resources(fixture, prefix):
         assert settings_resource_bytes(fixture, resource) == original
 
 
+def settings_output_follows_selected_build(fixture, prefix):
+    """A cached CMake output must replace an equally new stale Make binary."""
+    published = fixture.tree / "settings/aerial-settings"
+    selected = fixture.tree / "build/settings/aerial-settings"
+    with published.open("ab") as stream:
+        stream.write(b"\nother build output\n")
+    stamp = selected.stat().st_mtime_ns
+    os.utime(published, ns=(stamp, stamp))
+
+    fixture.make(prefix, "settings/aerial-settings")
+
+    assert published.read_bytes() == selected.read_bytes(), "Make published the wrong Settings binary"
+
+
 FOREIGN = ("share/applications/foreign.desktop", "share/icons/hicolor/scalable/apps/foreign.svg",
            "share/icons/hicolor/scalable/status/foreign-symbolic.svg", "share/dbus-1/services/org.example.Foreign.service",
            "lib/systemd/user/foreign.service")
@@ -267,6 +281,7 @@ def paths(fixture, runtime):
     assert after == [p.stat().st_mtime_ns for p in objects], "unchanged configuration rebuilt native objects"
     if fixture.settings:
         assert settings.stat().st_mtime_ns == settings_after, "unchanged configuration rebuilt the settings app"
+        settings_output_follows_selected_build(fixture, b)
         settings_resources(fixture, b)
         # Make must see vendor-only inputs, not just the app's own sources.
         vendor = tree / "third_party/interactive/src"
@@ -275,11 +290,13 @@ def paths(fixture, runtime):
                             ("foundation/shaders/icon-tint.frag", "foundation"),
                             ("foundation/icons/check.svg", "foundation")):
             backing = tree / "build/settings/interactive/lib" / ("libinteractive_" + str(owner) + ".so")
-            outputs = [settings] + ([backing] if owner else [])
+            selected = tree / "build/settings/aerial-settings"
+            outputs = [selected, backing]
             before_vendor = [path.stat().st_mtime_ns for path in outputs]
             touch_after_outputs(vendor / name, *outputs)
             make(b, "settings/aerial-settings")
             assert all(path.stat().st_mtime_ns > stamp for path, stamp in zip(outputs, before_vendor)), name
+            assert settings.read_bytes() == selected.read_bytes(), name
         settings_vendor_reconfigure(fixture, b)
     # Registration embeds LocalConfig/ConfigDocument's layout; it must rebuild
     # for a transitive header edit, including one not named in its manual rule.

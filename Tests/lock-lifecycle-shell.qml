@@ -153,13 +153,13 @@ ShellRoot {
                 if (typeof input.responseLimitRejected === "function") {
                     const prompt = lock.statusMessage
                     input.responseLimitRejected()
-                    check(lock.context.auth.status === "Password too long (maximum " + cap + " characters)", "limit message reaches theme status")
+                    check(lock.context.auth.status === "Password too long (maximum " + cap + " UTF-8 bytes)", "byte limit message reaches theme status")
                     const originalI18n = fixtureConfig.i18n
-                    check(originalI18n.passwordTooLong === "Password too long (maximum %1 characters)", "shipped hint translation loaded")
-                    fixtureConfig.i18n = ({ passwordTooLong: "Synthetic limit: %1 units" })
-                    check(lock.context.auth.status === "Synthetic limit: " + cap + " units", "translated hint substitutes actual cap")
-                    fixtureConfig.i18n = ({})
-                    check(lock.context.auth.status === "Password too long (maximum " + cap + " characters)", "missing translation uses substituted fallback")
+                    check(originalI18n.passwordTooLongBytes === "Password too long (maximum %1 UTF-8 bytes)", "shipped byte hint translation loaded")
+                    fixtureConfig.i18n = ({ passwordTooLongBytes: "Synthetic limit: %1 UTF-8 bytes" })
+                    check(lock.context.auth.status === "Synthetic limit: " + cap + " UTF-8 bytes", "translated hint substitutes actual cap")
+                    fixtureConfig.i18n = ({ passwordTooLong: "Synthetic character limit: %1" })
+                    check(lock.context.auth.status === "Password too long (maximum " + cap + " UTF-8 bytes)", "legacy character translation cannot label a byte count")
                     fixtureConfig.i18n = originalI18n
                     draft("synthetic")
                     check(lock.context.auth.status === prompt, "changed draft clears limit hint")
