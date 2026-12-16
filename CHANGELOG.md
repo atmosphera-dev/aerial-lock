@@ -3,6 +3,28 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.2] - 2026-12-16
+
+[Compare v0.5.1 and v0.5.2](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.1...v0.5.2)
+
+### Added
+
+- On niri, Hyprland and Sway, press and release Esc with an empty password
+  field to put the monitors to sleep. Esc still cancels a power confirmation
+  or clears typed password text first.
+
+### Fixed
+
+- Preserve lock requests across suspend and use the same UTF-8 byte limit
+  in the password field and PAM helper.
+- Use the system font for the Macintosh theme's date and clarify service
+  and download messages on Overview.
+- Keep color drafts when closing Settings to the tray, refresh edited theme
+  previews, and preserve custom idle durations.
+- Check the configured free-space reserve before writing download previews
+  and report cleanup failures. Clear stale download speed readings and keep
+  loaded Activity pages when newer entries arrive.
+
 ## [0.5.1] - 2026-12-13
 
 [Compare v0.5.0 and v0.5.1](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.0...v0.5.1)
