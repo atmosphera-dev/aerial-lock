@@ -37,7 +37,8 @@ static bool recentColorsUnit()
     if (recent.colors() != expected || reloaded.colors() != expected || changed.size() != 10) return false;
     const auto retryState = root.filePath("retry-state");
     const auto blocked = retryState + "/settings-recent-colors.json";
-    if (!QDir().mkpath(blocked)) return false;
+    const auto ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+    if (!QDir().mkpath(blocked, ownerOnly)) return false;
     RecentColors retry(retryState);
     retry.record("#123456");
     if (!retry.colors().isEmpty()) {

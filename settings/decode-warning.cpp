@@ -106,7 +106,10 @@ void DecodeWarning::dismiss()
         }
         return;
     }
+    const bool clearedError = !m_error.isEmpty();
     m_error.clear();
     refresh();
+    // A newer receipt can keep the banner visible, so refresh may not notify.
+    if (clearedError && m_visible) emit changed();
 }
 } // namespace Aerial::Settings

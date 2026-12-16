@@ -101,17 +101,22 @@ Item {
         function test_decode_dismissal_error_keeps_retry_available() {
             const banner = findChild(overview, "decoderWarningBanner")
             const action = findChild(banner, "dismissDecoderWarning")
+            const error = findChild(banner, "decoderDismissalError")
             verify(Harness.setDecodeFixture("h264", "no", 1))
             tryCompare(banner, "visible", true)
             verify(Harness.blockDecodeDismissal(true))
             try {
                 Harness.dismissDecodeWarning()
                 verify(banner.visible && action.enabled)
-                const error = findChild(banner, "decoderDismissalError")
                 tryVerify(() => error?.visible && error.text.length > 0)
             } finally {
                 verify(Harness.blockDecodeDismissal(false))
             }
+            // Retry in the same turn, before the watcher sees the new receipt.
+            verify(Harness.setDecodeFixture("hevc", "no", 2))
+            Harness.dismissDecodeWarning()
+            verify(banner.visible)
+            compare(error.text, "", "a successful retry clears the error while the newer warning stays visible")
             const viewport = overview.contentItem as Flickable
             verify(viewport)
             viewport.contentY = 0
