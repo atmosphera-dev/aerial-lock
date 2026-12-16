@@ -35,6 +35,7 @@ Item {
     Component { id: detailsComponent; LockModule.DetailsLayer {} }
     Component { id: legacyDetailsComponent; LockModule.VideoDetails { width: 160 } }
     Component { id: previewComponent; Preview.Scene {} }
+    Component { id: previewContextComponent; Preview.PreviewContext {} }
     Component {
         id: reservationsComponent
         Item {
@@ -97,6 +98,18 @@ Item {
             compare(LockModule.ClockFonts.dateFamily, expected)
             compare(region("macintoshDate").obj.font.family, expected)
             fallback.destroy()
+        }
+
+        function test_recreated_preview_uses_fixture_time() {
+            const time = new Date(2026, 3, 15, 20, 42)
+            for (let i = 0; i < 2; ++i) {
+                const projection = createTemporaryObject(previewContextComponent, root, {fixture: {clock: {now: time}}})
+                verify(projection !== null)
+                compare(projection.clock.now.getTime(), time.getTime())
+                compare(projection.clock.time, time.toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
+                compare(projection.clock.date, time.toLocaleDateString(Qt.locale(), Locale.ShortFormat))
+                projection.destroy()
+            }
         }
 
         function test_clock_formats_and_details_data() {

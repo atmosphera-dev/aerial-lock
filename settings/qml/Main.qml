@@ -121,12 +121,31 @@ C.ApplicationWindow {
                         ColumnLayout {
                             id: recovery
                             anchors.fill: parent; anchors.margins: 16; spacing: 10
-                            VF.Txt { Layout.fillWidth: true; visible: root.configurationBlocked; text: "Fix the settings file, then try again. The file is left unchanged." }
+                             VF.Txt {
+                                 objectName: "serviceRecoveryInstructions"
+                                 Layout.fillWidth: true
+                                 Layout.minimumWidth: 0
+                                 visible: root.configurationBlocked
+                                 text: "Fix the settings file, then try again. The file is left unchanged."
+                                 wrapMode: Text.Wrap
+                                 elide: Text.ElideNone
+                                 maximumLineCount: 2147483647
+                             }
                             Text {
                                 Layout.fillWidth: true; text: root.controller.diagnostic; wrapMode: Text.Wrap
                                 textFormat: Text.PlainText; color: VF.Viewfinder.ink2; font.family: VF.Viewfinder.bodyFamily; font.pixelSize: 15
                             }
-                            VF.Txt { Layout.fillWidth: true; visible: text.length > 0; text: root.controller.systemd.error; color: VF.Viewfinder.ink2 }
+                             VF.Txt {
+                                 objectName: "serviceRecoveryError"
+                                 Layout.fillWidth: true
+                                 Layout.minimumWidth: 0
+                                 visible: text.length > 0
+                                 text: root.controller.systemd.error
+                                 color: VF.Viewfinder.ink2
+                                 wrapMode: Text.Wrap
+                                 elide: Text.ElideNone
+                                 maximumLineCount: 2147483647
+                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 VF.Button { objectName: "connectionRetry"; text: "Try again"; kind: "primary"; glyph: "rotate-ccw"; onClicked: root.controller.dispatchAction("retry-service") }

@@ -80,6 +80,11 @@ public:
             {"hwdecOption", "auto"}, {"renderer", "opengl"}}).toJson(QJsonDocument::Compact);
         return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
     }
+    Q_INVOKABLE bool blockDecodeDismissal(bool block)
+    {
+        const auto path = fixture.paths.state + "/settings-decode-dismissed.json";
+        return block ? QDir().mkdir(path) : QDir().rmdir(path);
+    }
 signals:
     void windowCloseRequested();
 public:

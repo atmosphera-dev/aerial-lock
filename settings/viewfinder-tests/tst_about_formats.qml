@@ -105,5 +105,22 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(drawer, "opened", false)
         }
+        function test_regions_keep_distinct_serbian_scripts() {
+            const rows = Harness.regions("Serbian")
+            const latin = rows.find(row => row.id === "sr_Latn_RS")
+            const cyrillic = rows.find(row => row.id === "sr_RS")
+            verify(latin && cyrillic)
+            verify(latin.title.includes("Latin"))
+            verify(cyrillic.title.includes("Cyrillic"))
+            const prior = Harness.formats.region
+            try {
+                Harness.edit("formats.region", latin.id)
+                tryCompare(Harness.formats, "region", latin.id)
+                compare(Harness.saved("formats.region"), "sr_Latn_RS")
+            } finally {
+                Harness.edit("formats.region", prior)
+                tryVerify(() => Harness.formats.region === prior)
+            }
+        }
     }
 }

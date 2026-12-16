@@ -28,8 +28,9 @@ ViewPage {
     property date clockTime: wallClock.now
     property date sampleTime: new Date()
     property date fontSampleTime: new Date()
-    property int savedMinutes: 5
-    readonly property int minutes: Math.floor((controls["idle.timeoutSeconds"]?.value ?? 0) / 60)
+    property real savedIdleSeconds: 300
+    readonly property var idleTimeout: controls["idle.timeoutSeconds"] ?? ({})
+    readonly property real idleSeconds: idleTimeout.value ?? 0
     readonly property var catalogue: controller.themes.clockFonts
     readonly property var selectedFixture: preview(selectedTheme)
     readonly property var fontTiles: Fonts.fontTiles(catalogue)
@@ -155,7 +156,14 @@ ViewPage {
         controller.refreshVideoInventory()
     }
     Timer { interval: 5000; running: root.visible; repeat: true; onTriggered: root.controller.refreshVideoInventory() }
-    onMinutesChanged: if (minutes > 0) savedMinutes = Math.min(60, minutes)
+    onIdleSecondsChanged: if (idleSeconds > 0) savedIdleSeconds = idleSeconds
+    function idleDuration(seconds: real): string {
+        const minutes = Math.floor(seconds / 60)
+        const remainder = seconds % 60
+        if (minutes === 0) return qsTr("%1 s").arg(controller.formatNumber(remainder))
+        const wholeMinutes = qsTr("%1 min").arg(controller.formatNumber(minutes))
+        return remainder ? qsTr("%1 %2 s").arg(wholeMinutes).arg(controller.formatNumber(remainder)) : wholeMinutes
+    }
     Timer {
         id: wallClock
         property date now: new Date()
@@ -645,12 +653,17 @@ ViewPage {
             title: "Lock when idle"; glyph: "timer"; detail: "aerial-idle locks after this long"
             VF.Stepper {
                 objectName: "idleTimeout"
-                value: root.controller.formatNumber(root.minutes || root.savedMinutes) + " min"
-                canDecrement: root.minutes > 1
-                canIncrement: root.minutes > 0 && root.minutes < 60
-                onStepped: direction => root.controller.setIdleMinutes(root.minutes + direction)
+                value: root.idleDuration(root.idleSeconds || root.savedIdleSeconds)
+                canDecrement: root.idleTimeout.canDecrease ?? false
+                canIncrement: root.idleTimeout.canIncrease ?? false
+                onStepped: direction => root.controller.stepIdleTimeout(direction)
             }
-            VF.Switch { checked: root.minutes > 0; Accessible.name: "Lock when idle"; onToggled: root.controller.setIdleMinutes(checked ? root.savedMinutes : 0) }
+            VF.Switch {
+                objectName: "lockWhenIdle"
+                checked: root.idleSeconds > 0
+                Accessible.name: "Lock when idle"
+                onToggled: root.controller.edit("idle.timeoutSeconds", checked ? root.savedIdleSeconds : 0)
+            }
         }
         Repeater {
             model: [["idle.lockOnSuspend", "Lock before sleep", "moon"], ["idle.respectInhibitors", "Wait while video plays", "film"],

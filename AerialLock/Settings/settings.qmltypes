@@ -18,6 +18,7 @@ Module {
         prototype: "QObject"
         exports: ["AerialLock.Settings/SettingsController 1.0"]
         Property { name: "decoderWarning"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "decoderWarningError"; type: "QString"; isReadonly: true; notify: "changed" }
         Method { name: "dismissDecodeWarning" }
         isCreatable: false
         Enum { name: "Page"; values: ["OverviewPage", "SourcesPage", "DownloadsPage", "LockPage", "ActivityPage", "AboutPage"] }
@@ -67,7 +68,7 @@ Module {
         Method { name: "clockFontFile"; type: "QUrl"; Parameter { name: "relative"; type: "QString" } }
         Method { name: "clockFontSample"; type: "QString"; Parameter { name: "at"; type: "QDateTime" } }
         Method { name: "setClockFont"; Parameter { name: "theme"; type: "QString" } Parameter { name: "family"; type: "QString" } }
-        Method { name: "setIdleMinutes"; Parameter { name: "minutes"; type: "int" } }
+        Method { name: "stepIdleTimeout"; Parameter { name: "direction"; type: "int" } }
         Method { name: "setStorageLimitGb"; type: "bool"; Parameter { name: "gb"; type: "QString" } }
         Method { name: "formatNumber"; type: "QString"; Parameter { name: "value"; type: "double" } }
         Method { name: "regions"; type: "QVariantList"; Parameter { name: "filter"; type: "QString" } }

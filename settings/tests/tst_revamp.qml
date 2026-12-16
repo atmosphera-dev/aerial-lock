@@ -86,6 +86,30 @@ TestCase {
         verify(!status.truncated);
         verify(status.height >= status.contentHeight);
     }
+    function test_serviceRecoveryInstructionsCanWrap() {
+        Harness.publishOverviewFixture({SettingsDiagnostics: [{severity: "error", code: "MalformedJson", file: "config.json"}]}, [], [], true);
+        resize(640, 480);
+        const instructions = find(overview, "serviceRecoveryInstructions");
+        const serviceError = find(overview, "serviceRecoveryError");
+        verify(instructions.visible);
+        verify(!instructions.truncated && instructions.height >= instructions.contentHeight);
+        compare(serviceError.wrapMode, Text.Wrap);
+        compare(serviceError.elide, Text.ElideNone);
+    }
+    function test_stalledTransferRateExpiresWithoutNewFacts() {
+        const properties = { ReadyClips: 1 };
+        function sample(received) {
+            Harness.publishOverviewFixture(properties, [{
+                path: "/fixture/transfer", State: "downloading", Cancellable: true, TotalKnown: true,
+                TotalBytes: 100000000, ReceivedBytes: received
+            }], [], true);
+        }
+        sample(1000000);
+        wait(1); // Supply two samples in distinct monotonic clock ticks.
+        sample(2000000);
+        tryVerify(() => overview.view.rate.length > 0);
+        tryVerify(() => overview.view.rate.length === 0 && overview.view.timeLeft == null, 7000);
+    }
     function capture(page, name, fraction) {
         const viewport = page.contentItem;
         const end = Math.max(0, viewport.contentHeight - viewport.height);
@@ -180,6 +204,14 @@ TestCase {
         // The rail emits an intent; its current selection follows Main.
         compare(rail.currentPage, main.page);
         verify(nav("sources").current && !nav("overview").current);
+        Harness.dispatchAction("open-app");
+        tryCompare(main, "page", SettingsController.OverviewPage);
+        const trayControl = find(overview, "overview-tray");
+        const viewport = overview.contentItem as Flickable;
+        tryVerify(() => {
+            const y = trayControl.mapToItem(viewport, 0, trayControl.height / 2).y;
+            return y >= 0 && y < viewport.height;
+        });
     }
     function test_unknownAndKnownProjectionConsumers() {
         transferFixture(false);

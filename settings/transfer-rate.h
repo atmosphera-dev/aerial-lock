@@ -10,6 +10,7 @@ class TransferRate {
 public:
     explicit TransferRate(std::function<qint64()> clock = {});
     void sample(const QString &transferId, quint64 received);
+    int validForMilliseconds() const;
     double rate() const;
     std::optional<quint64> timeLeft(quint64 total) const;
 private:

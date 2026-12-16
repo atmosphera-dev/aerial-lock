@@ -90,9 +90,9 @@ QtObject {
     property alias clock: clockObj
     property QtObject _clockObj: QtObject {
         id: clockObj
-        property string time: ""
-        property string date: ""
-        property string timezone: ""
+        property string time: now.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+        property string date: now.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+        property string timezone: Qt.formatTime(now, "t")
         property bool use12Hour: false
         property string hours: Qt.formatTime(now, "HH")
         property string minutes: Qt.formatTime(now, "mm")
@@ -244,12 +244,7 @@ QtObject {
     }
 
     function updateClock() {
-        var now = new Date()
-        var loc = Qt.locale()
-        clock.now = now
-        clock.time = now.toLocaleTimeString(loc, Locale.ShortFormat)
-        clock.date = now.toLocaleDateString(loc, Locale.ShortFormat)
-        clock.timezone = Qt.formatTime(now, "t")
+        clock.now = new Date()
     }
 
     property Timer _clockTimer: Timer {
@@ -259,5 +254,5 @@ QtObject {
         onTriggered: root.updateClock()
     }
 
-    Component.onCompleted: updateClock()
+    Component.onCompleted: if (_clockTimer.running) updateClock()
 }

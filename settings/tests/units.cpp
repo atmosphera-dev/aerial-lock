@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QDBusConnectionInterface>
 #include <QDBusVirtualObject>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -34,7 +35,19 @@ static bool recentColorsUnit()
     const QStringList expected{"#223344", "#AABBCC", "#778899", "#667788", "#556677", "#445566", "#334455", "#112233"};
     const RecentColors reloaded(state);
     if (recent.colors() != expected || reloaded.colors() != expected || changed.size() != 10) return false;
-    puts("RECENT_COLORS_PASS cap, ordering, deduplication, uppercase and disk round trip");
+    const auto retryState = root.filePath("retry-state");
+    const auto blocked = retryState + "/settings-recent-colors.json";
+    if (!QDir().mkpath(blocked)) return false;
+    RecentColors retry(retryState);
+    retry.record("#123456");
+    if (!retry.colors().isEmpty()) {
+        fputs("Recent advertised a color whose write failed\n", stderr);
+        return false;
+    }
+    if (!QDir().rmdir(blocked)) return false;
+    retry.record("#123456");
+    if (RecentColors(retryState).colors() != QStringList{"#123456"}) return false;
+    puts("RECENT_COLORS_PASS cap, ordering, deduplication, uppercase, retry and disk round trip");
     return true;
 }
 

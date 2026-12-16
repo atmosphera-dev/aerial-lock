@@ -362,6 +362,31 @@ TestCase {
         click(lock, control); saved("ignoreLeadingSpaces", false);
         tryCompare(control, "checked", false);
     }
+
+    function test_customIdleTimeoutsKeepTheirSeconds() {
+        const key = "idle.timeoutSeconds";
+        page = SettingsController.LockPage;
+        const timeout = named(lock, "idleTimeout");
+        const decrease = descendant(timeout, c => c.glyph === "minus");
+        const enable = findChild(lock, "lockWhenIdle");
+        verify(enable);
+        edit(key, 30);
+        tryCompare(enable, "checked", true);
+        compare(timeout.value, "30 s");
+        click(lock, enable); saved(key, 0);
+        click(lock, enable); saved(key, 30);
+        edit(key, 5400);
+        compare(timeout.value, "90 min");
+        click(lock, decrease); saved(key, 5340);
+        compare(timeout.value, "89 min");
+        edit(key, 360);
+    }
+
+    function test_opaqueColorReplacesTranslucentMatch() {
+        edit("backgroundColor", "#80112233");
+        Harness.chooseSolidColor("#112233");
+        saved("backgroundColor", "#112233");
+    }
     function checkInlineDial(view, dial) {
         const p = dial.mapToItem(view, 0, 0), inset = VF.Viewfinder.inset;
         verify(p.x >= inset - 1 && p.x + dial.width <= view.width - inset + 1);

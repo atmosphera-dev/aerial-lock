@@ -831,6 +831,16 @@ private slots:
             QTRY_COMPARE(settings.tray().value("persistent").toBool(), QString(file) == "enabled");
             QVERIFY(settings.tray().value("on").toBool());
         }
+        peer.configure({{"trayFile", "masked"}}); settings.systemd()->refresh();
+        QTRY_COMPARE(settings.systemd()->units().value("aerial-tray.service").toMap().value("fileState").toString(), QString("masked"));
+        QSignalSpy open(&tray, &TrayController::openRequested);
+        QSignalSpy pageRequest(&settings, &SettingsController::pageRequested);
+        tray.setEnabled(true);
+        QTRY_COMPARE(open.size(), 1);
+        QCOMPARE(open.first().first().toInt(), int(SettingsController::OverviewPage));
+        QCOMPARE(pageRequest.size(), 1);
+        QCOMPARE(pageRequest.first().first().toString(), QString("app"));
+        QVERIFY(!settings.tray().value("error").toString().isEmpty());
     }
     void disconnectedInstalledServiceShowsStopped()
     {

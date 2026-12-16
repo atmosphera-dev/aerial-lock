@@ -30,6 +30,34 @@ struct SettingsPeer {
     int count(const QString &method) { return call("Stats").value(method).toInt(); }
 };
 const QString interval = "acquisition.checkIntervalSeconds";
+
+bool publishActivityFixture(Fixture &fixture, int count)
+{
+    const auto now = QDateTime::currentDateTime();
+    const auto at = now.toSecsSinceEpoch();
+    const auto path = fixture.paths.state + "/activity/" + now.date().toString("yyyy-MM") + ".json";
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    QJsonArray rows;
+    for (int i = 1; i <= count; ++i) {
+        const auto id = QString::number(i);
+        rows.append(QJsonObject{{"id", id}, {"kind", "check"}, {"outcome", "catalogue-checked"}, {"severity", "info"},
+            {"open", false}, {"firstAt", at}, {"lastAt", at}, {"count", 1}, {"scope", QJsonArray{"cache"}},
+            {"events", QJsonArray{"check-" + id}}, {"clips", QJsonArray{}}});
+    }
+    QSaveFile file(path);
+    const auto json = QJsonDocument(QJsonObject{{"schema", 1}, {"records", rows}}).toJson(QJsonDocument::Compact);
+    if (!file.open(QIODevice::WriteOnly) || file.write(json) != json.size() || !file.commit()) return false;
+    fixture.service->refresh();
+    return true;
+}
+
+qsizetype activityRowCount(const SettingsController &controller)
+{
+    qsizetype count = 0;
+    for (const auto &group : controller.activity().value("groups").toList())
+        count += group.toMap().value("rows").toList().size();
+    return count;
+}
 }
 class ModelTest : public QObject {
     Q_OBJECT
@@ -163,6 +191,82 @@ private slots:
         QVERIFY(ThemePreview::build(AERIAL_SETTINGS_TEST_SOURCE, {}, formats, now, "../evil.qml", {}, {}).isEmpty());
         QCOMPARE(readClockFontCatalogue(AERIAL_SETTINGS_TEST_SOURCE).size(), 16);
         QVERIFY(readClockFontCatalogue(QString()).isEmpty());
+    }
+
+    void activityDisplayUsesLatestTime()
+    {
+        const auto now = QDateTime(QDate(2026, 12, 7), QTime(20, 5));
+        const auto at = now.toSecsSinceEpoch();
+        const auto row = [](const QString &id, qint64 first, qint64 last) {
+            return QVariantMap{{"id", id}, {"kind", "check"}, {"outcome", "catalogue-checked"},
+                {"firstAt", first}, {"lastAt", last}, {"count", 1}};
+        };
+        const auto today = row("3", at - 120, at - 120);
+        const auto yesterday = row("2", at - 86400, at - 86400);
+        const auto repeated = row("1", at - 90000, at);
+        const auto result = ActivityModel::project({today, yesterday, repeated}, ClipsModel{}, FormatSettings{}, {}, now);
+        QCOMPARE(result.value("groups").toList().size(), 2);
+        const auto recent = result.value("recent").toList();
+        QCOMPARE(recent.first().toMap().value("id").toString(), QString("1"));
+        QCOMPARE(recent.last().toMap().value("id").toString(), QString("2"));
+    }
+
+    void activityLoadingNotifiesBeforeReply()
+    {
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        QVERIFY(publishActivityFixture(fixture, 201));
+        QTRY_VERIFY(fixture.controller->activityMore());
+        QSignalSpy changes(fixture.controller.get(), &SettingsController::changed);
+        fixture.controller->loadMoreActivity();
+        QVERIFY(!fixture.controller->activityMore());
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(activityRowCount(*fixture.controller), 200);
+        QTRY_COMPARE(activityRowCount(*fixture.controller), 201);
+    }
+
+    void activityRefreshRetainsLoadedPages()
+    {
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        QVERIFY(publishActivityFixture(fixture, 201));
+        QTRY_VERIFY(fixture.controller->activityMore());
+        fixture.controller->loadMoreActivity();
+        QTRY_COMPARE(activityRowCount(*fixture.controller), 201);
+        QVERIFY(!fixture.controller->activityMore());
+        QVERIFY(publishActivityFixture(fixture, 202));
+        QTRY_COMPARE(fixture.service->snapshot().activity.first().toMap().value("id").toString(), QString("202"));
+        QCOMPARE(activityRowCount(*fixture.controller), 202);
+        QVERIFY(!fixture.controller->activityMore());
+        QVERIFY(publishActivityFixture(fixture, 403));
+        QTRY_COMPARE(fixture.service->snapshot().activity.first().toMap().value("id").toString(), QString("403"));
+        QCOMPARE(activityRowCount(*fixture.controller), 402);
+        QVERIFY(fixture.controller->activityMore());
+        fixture.controller->loadMoreActivity();
+        QTRY_COMPARE(activityRowCount(*fixture.controller), 403);
+        fixture.controller->clearActivity();
+        QTRY_COMPARE(activityRowCount(*fixture.controller), 0);
+        QVERIFY(!fixture.controller->activityMore());
+    }
+
+    void storageLimitConflictKeepsAppliedValue()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", R"({"cache":{"maxBytes":10000000000}})"}, {"conflict", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(service.ready());
+        QVERIFY(settings.setStorageLimitGb("30"));
+        const auto control = [&] { return settings.controls().value("cache.maxBytes").toMap(); };
+        QTRY_VERIFY(control().value("error").toString().startsWith("Changed elsewhere."));
+        QCOMPARE(control().value("value").toLongLong(), qint64(30000000000)); // Retained attempted edit.
+        QCOMPARE(service.snapshot().effective.value("cache").toObject().value("maxBytes").toInteger(), qint64(10000000000));
     }
     void previewProjectsCaptionAndPlacementWithoutReResolvingMetadata()
     {

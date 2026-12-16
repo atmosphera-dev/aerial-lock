@@ -182,6 +182,7 @@ ViewPage {
             }
         }
         VF.Txt { objectName: "viewStorageCustom"; Layout.fillWidth: true; text: root.limit.customText ? qsTr("Custom: %1").arg(root.limit.customText) : ""; visible: text.length > 0; color: VF.Viewfinder.ink }
+        VF.SaveError { objectName: "storageLimitSaveError"; text: root.controls["cache.maxBytes"]?.error ?? "" }
         CleanupParagraph { objectName: "storageDriveWarning"; text: root.drive.driveWarning ?? ""; color: VF.Viewfinder.amber }
         OptionDial { Layout.fillWidth: true; title: "Swap in a new video"; setting: "cache.rotationDays"; names: ["Day", "Week", "Month", "Never"] }
         VF.Txt { Layout.fillWidth: true; text: "The least recently played video goes first."; color: VF.Viewfinder.ink2 }
@@ -204,6 +205,7 @@ ViewPage {
             limitField.text = root.limit.wholeGb ?? ""
             limitField.error = ""
         }
+        onClosed: storageRuler.finishSelection()
         function applyLimit(): void {
             if (root.controller.setStorageLimitGb(limitField.text)) close()
             else limitField.error = qsTr("Enter a whole number of GB, at least 1.")

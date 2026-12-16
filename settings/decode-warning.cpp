@@ -82,10 +82,13 @@ void DecodeWarning::refresh()
     }
     const auto freshSince = std::max({changedAt(m_paths.config, false), changedAt(m_paths.bundle + "/VERSION", true),
         changedAt(QCoreApplication::applicationFilePath(), true)});
+    const bool failedDismissal = !m_error.isEmpty() && !changedDecode(receipt, m_current);
     m_current = receipt;
     const bool next = receipt.value("hwdecCurrent").toString() == "no"
-        && receipt.value("observedAt").toInteger() >= freshSince && dismissal.isEmpty();
-    if (m_visible != next) {
+        && receipt.value("observedAt").toInteger() >= freshSince && (dismissal.isEmpty() || failedDismissal);
+    const bool clearError = !m_error.isEmpty() && (!next || !failedDismissal);
+    if (clearError) m_error.clear();
+    if (m_visible != next || clearError) {
         m_visible = next;
         emit changed();
     }
@@ -95,7 +98,15 @@ void DecodeWarning::dismiss()
 {
     if (!m_visible) return;
     const OwnedDirectory state(m_paths.state, true);
-    state.replace(dismissalName, QJsonDocument(m_current).toJson(QJsonDocument::Compact));
+    if (!state.replace(dismissalName, QJsonDocument(m_current).toJson(QJsonDocument::Compact))) {
+        const auto failure = tr("Couldn't dismiss the warning. Check that the state folder is writable, then try again.");
+        if (m_error != failure) {
+            m_error = failure;
+            emit changed();
+        }
+        return;
+    }
+    m_error.clear();
     refresh();
 }
 } // namespace Aerial::Settings

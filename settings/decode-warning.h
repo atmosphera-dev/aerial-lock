@@ -11,6 +11,7 @@ class DecodeWarning : public QObject {
 public:
     explicit DecodeWarning(ConfigPaths paths);
     bool visible() const { return m_visible; }
+    QString error() const { return m_error; }
     void dismiss();
 
 signals:
@@ -22,6 +23,7 @@ private:
     ConfigPaths m_paths;
     QFileSystemWatcher m_watch;
     QJsonObject m_current;
+    QString m_error;
     bool m_visible = false;
 };
 

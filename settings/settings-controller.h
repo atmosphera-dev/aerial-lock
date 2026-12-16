@@ -15,6 +15,7 @@
 #include "transfer-rate.h"
 #include <QObject>
 #include <QFutureWatcher>
+#include <QTimer>
 #include <QVariantMap>
 #include <optional>
 
@@ -48,6 +49,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool activityAvailable READ activityAvailable NOTIFY changed)
     Q_PROPERTY(bool activityMore READ activityMore NOTIFY changed)
     Q_PROPERTY(bool decoderWarning READ decoderWarning NOTIFY changed)
+    Q_PROPERTY(QString decoderWarningError READ decoderWarningError NOTIFY changed)
     Q_PROPERTY(Aerial::Settings::RecentColors *recentColors READ recentColors CONSTANT)
     Q_PROPERTY(Aerial::Settings::ColorSession *colorSession READ colorSession CONSTANT)
 public:
@@ -84,8 +86,9 @@ public:
     QVariantMap viewfinder() const;
     std::shared_ptr<PosterIndex> posterIndex() const { return posters; }
     bool activityAvailable() const { return service.snapshot().activityAvailable; }
-    bool activityMore() const { return moreActivity && !loadingActivity && !history.isEmpty(); }
+    bool activityMore() const { return nextActivityCursor && !loadingActivity; }
     bool decoderWarning() const { return decodeWarning.visible(); }
+    QString decoderWarningError() const { return decodeWarning.error(); }
     RecentColors *recentColors() { return &recentColorModel; }
     ColorSession *colorSession() { return &colorEditorSession; }
     Q_INVOKABLE void dismissDecodeWarning() { decodeWarning.dismiss(); }
@@ -100,7 +103,7 @@ public:
     Q_INVOKABLE void setClockFont(const QString &theme, const QString &family);
     Q_INVOKABLE QUrl clockFontFile(const QString &relative) const;
     Q_INVOKABLE QString clockFontSample(const QDateTime &at) const;
-    Q_INVOKABLE void setIdleMinutes(int minutes);
+    Q_INVOKABLE void stepIdleTimeout(int direction);
     Q_INVOKABLE bool setStorageLimitGb(const QString &gb);
     Q_INVOKABLE QString formatNumber(double value) const { return formatSettings().numberText(value); }
     Q_INVOKABLE QVariantList regions(const QString &filter) const;
@@ -157,6 +160,9 @@ private:
     void dispatchEdit();
     void observeIdleWrites();
     void sampleViewfinder();
+    void sampleActivity(const Client::ServiceConnection::Snapshot &snapshot);
+    void resetActivityPages();
+    void sampleTransferRate(const QVariantMap &transfer);
     bool videoInventoryInputsMatch() const;
     void finishVideoInventory();
     Client::ServiceConnection &service;
@@ -172,11 +178,13 @@ private:
     StillImageResolver wallpaper;
     ClipsModel clips;
     TransferRate rate;
+    QTimer rateExpiry;
     std::shared_ptr<PosterIndex> posters = std::make_shared<PosterIndex>();
     QString historyOwner;
     QVariantList newestHistory, history;
     quint64 activityEpoch = 0, clearingActivity = 0;
-    bool moreActivity = false, loadingActivity = false;
+    quint64 nextActivityCursor = 0;
+    bool loadingActivity = false, activityExtended = false;
     QString activityError;
     QString stillMode, stillPath;
     QFutureWatcher<QVariantMap> videoReader;

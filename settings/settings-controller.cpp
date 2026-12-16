@@ -21,6 +21,34 @@
 
 namespace Aerial::Settings {
 namespace {
+constexpr uint activityPageSize = 200;
+constexpr qlonglong idleStepSeconds = 60;
+constexpr qlonglong largestIdlePreset = 60 * idleStepSeconds;
+
+quint64 activityId(const QVariant &row)
+{
+    return row.toMap().value("id").toString().toULongLong();
+}
+
+QVariantList mergeActivityPages(const QVariantList &loaded, const QVariantList &refreshed)
+{
+    QMap<quint64, QVariant> byId;
+    for (const auto &row : loaded) byId.insert(activityId(row), row);
+    for (const auto &row : refreshed) byId.insert(activityId(row), row);
+    QVariantList result;
+    result.reserve(byId.size());
+    for (auto it = byId.cend(); it != byId.cbegin();) result.append(*--it);
+    return result;
+}
+
+std::optional<qlonglong> adjustedIdleTimeout(qlonglong seconds, int direction)
+{
+    if (direction < 0 && seconds > idleStepSeconds) return seconds - idleStepSeconds;
+    if (direction > 0 && seconds > 0 && seconds < largestIdlePreset)
+        return std::min(largestIdlePreset, seconds + idleStepSeconds);
+    return std::nullopt;
+}
+
 QJsonValue leaf(QJsonObject object, const QString &key)
 {
     const auto parts = key.startsWith("lockScreen.clockFonts.")
@@ -59,6 +87,25 @@ QString serviceTitle(bool connected, const QVariantMap &unit)
     return QStringLiteral("Service unavailable");
 }
 
+QString regionId(const QLocale &locale)
+{
+    const auto legacy = locale.name();
+    if (QLocale(legacy).script() == locale.script()) return legacy;
+    return QLocale::languageToCode(locale.language()) + '_' + QLocale::scriptToCode(locale.script())
+        + '_' + QLocale::territoryToCode(locale.territory());
+}
+
+QString regionTitle(const QLocale &locale)
+{
+    const auto variants = QLocale::matchingLocales(locale.language(), QLocale::AnyScript, locale.territory());
+    const bool ambiguous = std::any_of(variants.cbegin(), variants.cend(), [&](const QLocale &other) {
+        return other.script() != locale.script();
+    });
+    auto name = QLocale::languageToString(locale.language());
+    if (ambiguous) name += " (" + QLocale::scriptToString(locale.script()) + ')';
+    return name + " (" + QLocale::territoryToString(locale.territory()) + ')';
+}
+
 }
 SettingsController::SettingsController(Client::ServiceConnection &service, QObject *parent)
     : QObject(parent), service(service), portalClient(QDBusConnection::sessionBus()), sourceController(service, portalClient),
@@ -67,6 +114,9 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
       decodeWarning(service.profilePaths()), recentColorModel(service.profilePaths().state)
 {
     connect(&decodeWarning, &DecodeWarning::changed, this, &SettingsController::changed);
+    rateExpiry.setSingleShot(true);
+    rateExpiry.setTimerType(Qt::PreciseTimer);
+    connect(&rateExpiry, &QTimer::timeout, this, &SettingsController::changed);
     connect(&colorEditorSession, &ColorSession::changed, this, &SettingsController::unsavedEditsChanged);
     connect(&colorEditorSession, &ColorSession::chosen, this, &SettingsController::chooseSolidColor);
     sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
@@ -102,6 +152,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
         if (id != clearingActivity) return;
         clearingActivity = 0;
         if (!error.isEmpty()) activityError = "Couldn't clear activity: " + error.section('.', -1);
+        else resetActivityPages();
         emit changed();
     });
     connect(this, &SettingsController::changed, this, &SettingsController::unsavedEditsChanged);
@@ -163,10 +214,10 @@ QVariantMap SettingsController::formats() const
     const auto now = QDateTime::currentDateTime();
     const auto &region = applied.regionChoice();
     const auto locale = applied.effectiveLocale();
-    const auto name = QLocale::languageToString(locale.language()) + " (" + QLocale::territoryToString(locale.territory()) + ')';
+    const auto name = regionTitle(locale);
     const auto clock = applied.use12Hour() ? QString("12-hour") : QString("24-hour");
     return {{"region", region}, {"clock", applied.clockChoice()}, {"sizes", applied.sizeChoice()},
-        {"locale", locale.name()}, {"localeLabel", name}, {"summary", (region.isEmpty() ? QString("System: ") : QString()) + name + ", " + clock},
+        {"locale", regionId(locale)}, {"localeLabel", name}, {"summary", (region.isEmpty() ? QString("System: ") : QString()) + name + ", " + clock},
         {"time", applied.timeText(now.time())}, {"date", applied.longDateText(now.date())},
         {"number", applied.numberText(12345.67, 2)}, {"size", applied.bytesText(7200000000ULL)}};
 }
@@ -178,10 +229,10 @@ QVariantList SettingsController::regions(const QString &filter) const
         QSet<QString> seen;
         for (const auto &locale : QLocale::matchingLocales(QLocale::AnyLanguage, QLocale::AnyScript, QLocale::AnyTerritory)) {
             if (locale.language() == QLocale::C) continue;
-            const auto id = locale.name();
+            const auto id = regionId(locale);
             if (seen.contains(id)) continue;
             seen.insert(id);
-            const auto title = QLocale::languageToString(locale.language()) + " (" + QLocale::territoryToString(locale.territory()) + ')';
+            const auto title = regionTitle(locale);
             result.append(QVariantMap{{"id", id}, {"title", title}, {"native", locale.nativeLanguageName()}});
         }
         std::sort(result.begin(), result.end(), [](const QVariant &a, const QVariant &b) {
@@ -213,15 +264,48 @@ void SettingsController::sampleViewfinder()
     const auto paths = snapshot.properties.value("Paths").toMap();
     clips.sample(snapshot.clips);
     posters->update(paths.value("cache").toString(), snapshot.clips);
-    const auto transfer = StatusModel::transfer(snapshot);
+    sampleTransferRate(StatusModel::transfer(snapshot));
+    sampleActivity(snapshot);
+}
+
+void SettingsController::sampleTransferRate(const QVariantMap &transfer)
+{
     rate.sample(transfer.value("path").toString(), transfer.value("ReceivedBytes").toULongLong());
-    if (historyOwner == service.uniqueOwner() && newestHistory == snapshot.activity) return;
-    ++activityEpoch;
-    historyOwner = service.uniqueOwner();
+    const auto validFor = rate.validForMilliseconds();
+    if (validFor > 0) rateExpiry.start(validFor);
+    else rateExpiry.stop();
+}
+
+void SettingsController::sampleActivity(const Client::ServiceConnection::Snapshot &snapshot)
+{
+    const auto owner = service.uniqueOwner();
+    const bool sameOwner = historyOwner == owner;
+    if (sameOwner && (!snapshot.activityAvailable || newestHistory == snapshot.activity)) return;
+    const auto previousHead = newestHistory.isEmpty() ? 0 : activityId(newestHistory.first());
+    historyOwner = owner;
     newestHistory = snapshot.activity;
+    if (sameOwner && newestHistory.size() == activityPageSize && activityExtended) {
+        history = mergeActivityPages(history, newestHistory);
+        const auto newestTail = activityId(newestHistory.last());
+        if (newestTail > previousHead) {
+            // A burst of new rows moved the first page past everything we
+            // had fetched. Continue from the new page so no IDs are skipped.
+            ++activityEpoch;
+            loadingActivity = false;
+            nextActivityCursor = newestTail;
+        }
+        return;
+    }
+    resetActivityPages();
+}
+
+void SettingsController::resetActivityPages()
+{
+    ++activityEpoch;
     history = newestHistory;
-    moreActivity = history.size() == 200;
+    nextActivityCursor = history.size() == activityPageSize ? activityId(history.last()) : 0;
     loadingActivity = false;
+    activityExtended = false;
 }
 
 QVariantMap SettingsController::viewfinder() const
@@ -237,6 +321,7 @@ QVariantMap SettingsController::viewfinder() const
     const auto received = transfer.value("ReceivedBytes").toULongLong();
     const auto total = transfer.value("TotalBytes").toULongLong();
     const auto size = transfer.value("TotalKnown").toBool() ? format.bytesText(total) : QString("unknown size");
+    const auto bytesPerSecond = rate.rate();
     const auto limit = leaf(snapshot.effective, "acquisition.downloadSpeedLimit").toInt();
     QStringList enabledSources;
     for (const auto &item : snapshot.effective.value("sources").toArray()) {
@@ -248,7 +333,7 @@ QVariantMap SettingsController::viewfinder() const
     const auto chosenLimit = leaf(snapshot.effective, "cache.maxBytes").toVariant().toULongLong();
     return {{"newest", clips.newest()}, {"sourcePosters", clips.newestBySource()}, {"sourceCounts", clips.readyBySource()},
         {"ready", format.numberText(facts.value("ReadyClips").toUInt())}, {"nextCheck", time}, {"stored", used.first}, {"storedUnit", used.second},
-        {"limit", format.bytesText(facts.value("MaxBytes").toULongLong())}, {"rate", rate.rate() > 0 ? format.numberText(rate.rate() / (1024 * 1024), 1) : QString()},
+        {"limit", format.bytesText(facts.value("MaxBytes").toULongLong())}, {"rate", bytesPerSecond > 0 ? format.numberText(bytesPerSecond / (1024 * 1024), 1) : QString()},
         {"timeLeft", seconds ? QVariant::fromValue(*seconds) : QVariant()}, {"transferSize", format.bytesText(received) + " of " + size},
         {"transferTitle", transfer.value("Details").toMap().value("assetTitle", "Downloading video")},
         {"percent", format.numberText(percent) + "%"},
@@ -261,20 +346,25 @@ QVariantMap SettingsController::viewfinder() const
 }
 
 QVariantMap SettingsController::activity(const QString &filter) const
-{ return ActivityModel::project(history, clips, formatSettings(), filter, QDateTime::currentDateTime()); }
+{
+    return ActivityModel::project(activityAvailable() ? history : QVariantList{}, clips, formatSettings(), filter, QDateTime::currentDateTime());
+}
 
 void SettingsController::loadMoreActivity()
 {
     if (!activityMore() || !activityAvailable() || !service.ready()) return;
-    bool valid = false;
-    const auto before = history.last().toMap().value("id").toString().toULongLong(&valid);
-    if (!valid || !before) return;
+    const auto before = nextActivityCursor;
     const auto epoch = activityEpoch;
     loadingActivity = true;
-    service.listActivity(before, 200, this, [this, epoch](QVariantList rows, QString error) {
+    activityExtended = true;
+    emit changed();
+    service.listActivity(before, activityPageSize, this, [this, epoch](QVariantList rows, QString error) {
         if (epoch != activityEpoch) return;
         loadingActivity = false;
-        if (error.isEmpty()) { moreActivity = rows.size() == 200; history.append(rows); }
+        if (error.isEmpty()) {
+            nextActivityCursor = rows.size() == activityPageSize ? activityId(rows.last()) : 0;
+            history = mergeActivityPages(history, rows);
+        }
         activityError = error.isEmpty() ? QString() : "Couldn't load more activity: " + error.section('.', -1);
         emit changed();
     });
@@ -358,8 +448,11 @@ QUrl SettingsController::clockFontFile(const QString &relative) const
     return bundle.isEmpty() ? QUrl() : QUrl::fromLocalFile(bundle + "/Themes/fonts/" + relative);
 }
 
-void SettingsController::setIdleMinutes(int minutes)
-{ edit("idle.timeoutSeconds", std::clamp(minutes, 0, 60) * 60); }
+void SettingsController::stepIdleTimeout(int direction)
+{
+    const auto seconds = projectEdit("idle.timeoutSeconds").value("value").toLongLong();
+    if (const auto next = adjustedIdleTimeout(seconds, direction)) edit("idle.timeoutSeconds", *next);
+}
 
 QJsonObject SettingsController::projectedDetails() const
 {
@@ -522,7 +615,10 @@ QVariantMap SettingsController::controls() const
         if (key == "cache.rotationDays") choices = {choice("Every day", 1), choice("Every week", 7), choice("Every month", 30), choice("Never", 0)};
         if (key == "idle.timeoutSeconds") {
             choices << choice("Never", 0);
-            for (int minute = 1; minute <= 60; ++minute) choices << choice(QString::number(minute) + (minute == 1 ? " minute" : " minutes"), minute * 60);
+            for (qlonglong seconds = idleStepSeconds; seconds <= largestIdlePreset; seconds += idleStepSeconds) {
+                const auto minutes = seconds / idleStepSeconds;
+                choices << choice(QString::number(minutes) + (minutes == 1 ? " minute" : " minutes"), seconds);
+            }
         }
         int selected = -1;
         for (int i = 0; i < choices.size(); ++i) if (QJsonValue::fromVariant(choices[i].toMap().value("value")) == QJsonValue::fromVariant(value)) selected = i;
@@ -539,6 +635,11 @@ QVariantMap SettingsController::controls() const
         }
         QVariantMap descriptor{{"value", value}, {"on", on}, {"inherited", inherited}, {"pending", edit.value("pending")},
             {"error", problem}, {"choices", choices}, {"selected", selected}, {"custom", custom}};
+        if (key == "idle.timeoutSeconds") {
+            const auto seconds = value.toLongLong();
+            descriptor["canIncrease"] = adjustedIdleTimeout(seconds, 1).has_value();
+            descriptor["canDecrease"] = adjustedIdleTimeout(seconds, -1).has_value();
+        }
         if (key == "backgroundColor") {
             const QColor color(value.toString());
             descriptor["color"] = color.isValid() ? color : QColor(Qt::black);
@@ -648,8 +749,9 @@ void SettingsController::chooseSolidColor(const QString &hex)
     if (!rgb.match(hex).hasMatch()) return;
     const auto color = hex.toUpper();
     const auto colorBase = editBase("backgroundColor");
-    if (QColor(colorBase.effective.toString()).name(QColor::HexRgb).toUpper() == color
+    if (QColor(colorBase.effective.toString()) == QColor(color)
         && !projectEdit("backgroundColor").value("pending").toBool()) {
+        recentColorModel.retry();
         if (errors.remove("backgroundColor")) emit changed();
         return;
     }
@@ -814,7 +916,9 @@ void SettingsController::dispatchAction(const QString &id, const QString &source
     if (!id.isEmpty() && id == facts.value("outcomeAction")) {
         performOutcomeAction(id, facts.value("outcomeScope").toStringList()); return;
     }
-    if (id == "open-sources" || id == "open-about" || id == "open-downloads") { emit pageRequested(id.mid(5)); return; }
+    if (id == "open-sources" || id == "open-about" || id == "open-downloads" || id == "open-app") {
+        emit pageRequested(id.mid(5)); return;
+    }
     if (!id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
     if (!id.isEmpty() && id == facts.value("secondaryActionId")) { edit("automatic", id == "resume-downloads"); return; }
     if (id == "retry-service") { retry(); return; }

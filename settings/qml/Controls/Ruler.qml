@@ -25,6 +25,10 @@ T.Slider {
     function syncAppliedStop(): void {
         if (!pressed && appliedStop >= 0) value = appliedStop
     }
+    function finishSelection(): void {
+        pressed = false
+        syncAppliedStop()
+    }
     onAppliedStopChanged: syncAppliedStop()
     onToChanged: syncAppliedStop()
     onPressedChanged: syncAppliedStop()

@@ -1,8 +1,12 @@
 #include "transfer-rate.h"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
 namespace Aerial::Settings {
+namespace {
+constexpr int staleAfterMilliseconds = 5000;
+}
 TransferRate::TransferRate(std::function<qint64()> clock) : clock(std::move(clock)) { elapsed.start(); }
 qint64 TransferRate::now() const { return clock ? clock() : elapsed.elapsed(); }
 
@@ -22,7 +26,14 @@ void TransferRate::sample(const QString &transferId, quint64 received)
     }
 }
 
-double TransferRate::rate() const { return now() - lastAt > 5000 ? 0 : estimate; }
+int TransferRate::validForMilliseconds() const
+{
+    if (estimate <= 0) return 0;
+    const auto age = std::max<qint64>(0, now() - lastAt);
+    return int(std::max<qint64>(0, staleAfterMilliseconds + 1 - age));
+}
+
+double TransferRate::rate() const { return validForMilliseconds() ? estimate : 0; }
 
 std::optional<quint64> TransferRate::timeLeft(quint64 total) const
 {

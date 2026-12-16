@@ -193,7 +193,10 @@ TrayController::TrayController(SettingsController &settings, QDBusConnection bus
         persistencePending = false;
         if (pendingDesired != desired) { persist(); return; }
         // Failed persistence must not disappear with a tray-only process.
-        if (!success) emit openRequested(SettingsController::AboutPage, {});
+        if (!success) {
+            emit openRequested(SettingsController::OverviewPage, {});
+            this->settings.dispatchAction("open-app");
+        }
         publish(); emit changed();
     });
     auto *watcher = new QDBusServiceWatcher(Watcher, this->bus, QDBusServiceWatcher::WatchForOwnerChange, this);

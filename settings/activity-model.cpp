@@ -143,6 +143,11 @@ QVariantMap activityRow(QVariantMap row, const ClipsModel &inventory, const Form
     return row;
 }
 
+bool activityLater(const QVariant &left, const QVariant &right)
+{
+    return left.toMap().value("lastAt").toLongLong() > right.toMap().value("lastAt").toLongLong();
+}
+
 }
 
 QVariantList ActivityModel::projectJobs(QVariantList jobs)
@@ -186,7 +191,11 @@ QVariantMap ActivityModel::project(const QVariantList &records, const ClipsModel
         if (!rows.isEmpty()) groups.append(QVariantMap{{"day", day.toString(Qt::ISODate)}, {"label", formats.dayLabel(day, today)}, {"rows", rows}});
         rows.clear();
     };
-    for (const auto &value : records) {
+    // Cursor order is by insertion ID. A repeated incident can have an
+    // older ID but the latest timestamp, so sort only the display copy.
+    auto ordered = records;
+    std::stable_sort(ordered.begin(), ordered.end(), activityLater);
+    for (const auto &value : ordered) {
         const auto record = value.toMap();
         const auto date = QDateTime::fromSecsSinceEpoch(record.value("lastAt").toLongLong()).date();
         const auto outcome = outcomeFromId(record.value("outcome").toString());

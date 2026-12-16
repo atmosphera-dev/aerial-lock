@@ -55,6 +55,13 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(drawer, "visible", false)
             compare(ruler.value, 8)
+            ruler.forceActiveFocus(Qt.TabFocusReason)
+            keyPress(Qt.Key_Right)
+            tryCompare(drawer, "opened", true)
+            keyRelease(Qt.Key_Right)
+            keyClick(Qt.Key_Escape)
+            tryCompare(drawer, "visible", false)
+            compare(ruler.value, 8)
             Harness.externalEdit(key, "300000000000")
             compare(Harness.saved(key), 300000000000)
             tryCompare(ruler, "value", 9)
@@ -62,6 +69,21 @@ Item {
             Harness.externalEdit(key, "1000000000000")
             tryCompare(ruler, "value", 8)
             tryCompare(findChild(downloads, "viewStorageCustom"), "visible", false)
+        }
+
+        function test_storageSaveErrorStaysVisibleOnPage() {
+            const key = "cache.maxBytes"
+            root.showingDownloads = true
+            Harness.externalEdit(key, "10000000000")
+            tryVerify(() => Harness.controls[key].value === 10000000000)
+            Harness.edit(key, -1)
+            tryVerify(() => Harness.controls[key].error.length > 0)
+            const feedback = findChild(downloads, "storageLimitSaveError")
+            verify(feedback && feedback.visible)
+            compare(feedback.text, Harness.controls[key].error)
+            compare(Harness.saved(key), 10000000000)
+            Harness.edit(key, 10000000000)
+            tryVerify(() => Harness.controls[key].error.length === 0)
         }
 
         function test_storage_labels_fit_data() {

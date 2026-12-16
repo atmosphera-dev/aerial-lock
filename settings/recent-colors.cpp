@@ -32,14 +32,23 @@ void RecentColors::record(const QString &hex)
 {
     const auto color = canonical(hex);
     if (color.isEmpty()) return;
-    auto next = m_colors;
+    auto next = m_pending.isEmpty() ? m_colors : m_pending;
     next.removeAll(color);
     next.prepend(color);
     if (next.size() > limit) next.removeLast();
-    if (next == m_colors) return;
+    if (m_pending.isEmpty() && next == m_colors) return;
+    m_pending = std::move(next);
+    retry();
+}
+
+void RecentColors::retry()
+{
+    if (m_pending.isEmpty()) return;
     const OwnedDirectory state(m_statePath, true);
-    state.replace(fileName, QJsonDocument(QJsonArray::fromStringList(next)).toJson(QJsonDocument::Compact));
-    m_colors = std::move(next);
-    emit changed();
+    if (!state.replace(fileName, QJsonDocument(QJsonArray::fromStringList(m_pending)).toJson(QJsonDocument::Compact))) return;
+    m_colors.swap(m_pending);
+    const bool changedVisibleColors = m_colors != m_pending;
+    m_pending.clear();
+    if (changedVisibleColors) emit changed();
 }
 }

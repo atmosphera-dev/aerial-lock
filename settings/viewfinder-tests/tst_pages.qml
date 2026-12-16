@@ -97,6 +97,28 @@ Item {
             tryVerify(() => !Harness.viewfinder.clearingActivity && activity.feed.groups.length === 0)
             verify(Harness.historyEmpty())
         }
+
+        function test_decode_dismissal_error_keeps_retry_available() {
+            const banner = findChild(overview, "decoderWarningBanner")
+            const action = findChild(banner, "dismissDecoderWarning")
+            verify(Harness.setDecodeFixture("h264", "no", 1))
+            tryCompare(banner, "visible", true)
+            verify(Harness.blockDecodeDismissal(true))
+            try {
+                Harness.dismissDecodeWarning()
+                verify(banner.visible && action.enabled)
+                const error = findChild(banner, "decoderDismissalError")
+                tryVerify(() => error?.visible && error.text.length > 0)
+            } finally {
+                verify(Harness.blockDecodeDismissal(false))
+            }
+            const viewport = overview.contentItem as Flickable
+            verify(viewport)
+            viewport.contentY = 0
+            verify(waitForPolish(root.Window.window))
+            mouseClick(action)
+            tryCompare(banner, "visible", false)
+        }
         function test_compact_outcome_content_and_actions() {
             root.width = 550 // Page area once the 640 px window's rail is excluded.
             const at = Math.floor(Date.now() / 1000)

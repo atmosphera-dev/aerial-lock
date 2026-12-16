@@ -59,7 +59,7 @@ VF.Drawer {
             width: regionList.width
             small: true; kind: "quiet"
             text: modelData.title
-            glyph: modelData.id === root.formats.region ? "check" : "globe"
+            glyph: root.formats.region && modelData.id === root.formats.locale ? "check" : "globe"
             onClicked: root.controller.edit("formats.region", modelData.id)
         }
     }

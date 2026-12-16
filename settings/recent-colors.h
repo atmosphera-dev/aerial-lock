@@ -10,10 +10,11 @@ public:
     explicit RecentColors(QString statePath, QObject *parent = nullptr);
     QStringList colors() const { return m_colors; }
     void record(const QString &hex);
+    void retry();
 signals:
     void changed();
 private:
     const QString m_statePath;
-    QStringList m_colors;
+    QStringList m_colors, m_pending;
 };
 }

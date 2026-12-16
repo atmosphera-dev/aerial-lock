@@ -67,6 +67,7 @@ ViewPage {
                     elide: Text.ElideNone
                     maximumLineCount: 2147483647
                 }
+                VF.SaveError { objectName: "decoderDismissalError"; text: root.controller.decoderWarningError }
                 VF.Button {
                     objectName: "dismissDecoderWarning"
                     Layout.alignment: Qt.AlignRight
