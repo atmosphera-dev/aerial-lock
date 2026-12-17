@@ -139,6 +139,22 @@ and a suspend/resume cycle separately. Confirm the aerial-lock screen appears
 and accepts your password on every output; do not infer suspend protection from
 a working keybind alone.
 
+## Use Aerial as Atmosphera's locker
+
+From your graphical session, enable the optional class-3 locker service:
+
+```sh
+systemctl --user enable --now aerial-locker.service
+```
+
+The user manager needs the session's `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`.
+Atmosphera detects Aerial's `app.atmosphera.Locker1` v2 service on the session
+bus. It can wait for compositor-confirmed protection before suspend and
+observe authenticated unlock on Hyprland. See the
+[Atmosphera locker service](../README.md#atmosphera-locker-service) section.
+Plain `aerial-lock` commands and `aerial-idle.service` work as before;
+`aerial-locker.service` does not configure idle or suspend policy.
+
 ## Content companion startup
 
 The headless `aerial` owns settings transactions and remote content

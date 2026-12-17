@@ -292,6 +292,22 @@ stopping aerial-idle leaves a running lock intact. Locks started by keybinds or
 other callers are discovered through the same session-scoped supervisor;
 aerial-idle does not need to have started them.
 
+### Atmosphera locker service
+
+Enable the optional `aerial-locker.service` to use Aerial as Atmosphera's
+persistent class-3 locker:
+
+```sh
+systemctl --user enable --now aerial-locker.service
+```
+
+It implements `app.atmosphera.Locker1` v2 on the session bus. Atmosphera can
+confirm that Aerial's lock covers the session before suspend and observe a
+successful authentication and unlock on Hyprland, where the compositor does
+not update logind's `LockedHint`. The service runs for the graphical session
+and owns no idle or suspend timers. Plain `aerial-lock` invocations and
+`aerial-idle.service` keep their existing behavior.
+
 ### Alternatives without aerial-idle
 
 Use one idle/session policy owner. With swayidle or hypridle handling these
