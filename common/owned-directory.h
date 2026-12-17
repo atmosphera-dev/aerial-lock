@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 
 namespace Aerial {
+struct SpaceInfo { quint64 available = 0; quint64 unit = 0; bool valid = false; };
+
 // Directory-FD relative access. Never follow symlinks, including in parent
 // components, and never adopt multiply-linked or foreign-owned files.
 class OwnedDirectory {
@@ -47,6 +49,7 @@ public:
     bool ensureDirectory(const QString &relative) const;
     bool attached() const;
     std::unique_ptr<Scan> scan(Scan::Watch watch = {}) const;
+    SpaceInfo spaceInfo() const;
     quint64 available() const;
     static bool same(const struct stat &a, const struct stat &b);
 private:

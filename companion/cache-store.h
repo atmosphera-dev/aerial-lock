@@ -17,6 +17,8 @@ struct CacheUsage { quint64 bytes = 0, partial = 0, reserved = 0; bool safe = fa
 enum class WriteFit { Fits, ManagedCap, DiskPressure, StorageError };
 struct EvictionBlock { QString error; quint64 diskNeeded = 0; };
 
+quint64 allocatedBytes(quint64 bytes, quint64 unit);
+
 class CacheStore : public QObject {
     Q_OBJECT
 public:

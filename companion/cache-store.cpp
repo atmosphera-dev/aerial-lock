@@ -22,6 +22,17 @@
 #include <utility>
 
 namespace Aerial {
+
+quint64 allocatedBytes(quint64 bytes, quint64 unit)
+{
+    if (!bytes) return 0;
+    const auto maximum = std::numeric_limits<quint64>::max();
+    if (!unit) return maximum;
+    const auto remainder = bytes % unit;
+    const auto padding = remainder ? unit - remainder : 0;
+    return padding > maximum - bytes ? maximum : bytes + padding;
+}
+
 namespace {
 bool matches(const struct stat &st, const QJsonObject &entry)
 {
@@ -52,6 +63,16 @@ WriteFit reserveAdmission(quint64 bytes, quint64 available, quint64 reserve, qui
     const bool fits = available >= reserve && bytes <= available - reserve;
     if (diskNeeded) *diskNeeded = fits ? 0 : reserve + std::min(bytes, std::numeric_limits<quint64>::max() - reserve);
     return fits ? WriteFit::Fits : WriteFit::DiskPressure;
+}
+
+WriteFit reserveAdmission(quint64 demand, const SpaceInfo &space, quint64 reserve, quint64 *diskNeeded = nullptr)
+{
+    if (!space.valid) return WriteFit::StorageError;
+    if (demand == std::numeric_limits<quint64>::max()) {
+        if (diskNeeded) *diskNeeded = demand;
+        return WriteFit::DiskPressure;
+    }
+    return reserveAdmission(demand, space.available, reserve, diskNeeded);
 }
 
 void recordPruneFailure(QJsonObject &result, WriteFit failure, quint64 diskNeeded)
@@ -426,9 +447,11 @@ bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, b
     if (diskNeeded) *diskNeeded = 0;
     if (!checkFile(relative)) return false;
     if (!recovering) {
-        const auto available = directory.available();
+        const auto space = directory.spaceInfo();
         const auto managed = bypassCap ? WriteFit::Fits : managedWriteFit(bytes.size(), false, usage());
-        const auto fit = managed == WriteFit::Fits ? reserveAdmission(bytes.size(), available, freeReserve, diskNeeded) : managed;
+        // The old file still occupies space while the complete temp file is written.
+        const auto fit = managed == WriteFit::Fits
+            ? reserveAdmission(allocatedBytes(bytes.size(), space.unit), space, freeReserve, diskNeeded) : managed;
         if (fit != WriteFit::Fits) {
             if (failure) *failure = fit;
             return false;
@@ -445,7 +468,8 @@ bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, b
 
 bool CacheStore::replaceSidecar(const OwnedDirectory &destination, const QString &relative, const QByteArray &bytes) const
 {
-    return reserveAdmission(bytes.size(), destination.available(), freeReserve) == WriteFit::Fits
+    const auto space = destination.spaceInfo();
+    return reserveAdmission(allocatedBytes(bytes.size(), space.unit), space, freeReserve) == WriteFit::Fits
         && destination.replace(relative, bytes);
 }
 
@@ -1209,10 +1233,13 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
     if (!shrinking && commitBytes.size() > SourceResolver::maximumManifest) return false;
     if (!existing) {
         if (shrinking && !canWrite(bytes.size())) {
-            const auto available = directory.available();
-            const auto staged = quint64(bytes.size() + pointer.size());
-            if (reserveAdmission(staged, available, freeReserve, diskNeeded) != WriteFit::Fits) {
-                if (failure) *failure = WriteFit::DiskPressure;
+            const auto space = directory.spaceInfo();
+            const auto generationBytes = allocatedBytes(bytes.size(), space.unit);
+            const auto pointerBytes = allocatedBytes(pointer.size(), space.unit);
+            const auto staged = generationBytes + std::min(pointerBytes, std::numeric_limits<quint64>::max() - generationBytes);
+            const auto fit = reserveAdmission(staged, space, freeReserve, diskNeeded);
+            if (fit != WriteFit::Fits) {
+                if (failure) *failure = fit;
                 return false;
             }
         }

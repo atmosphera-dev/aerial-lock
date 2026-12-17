@@ -52,6 +52,7 @@ extern "C" DIR *__wrap_fdopendir(int fd)
 
 static QString diskFixtureRoot;
 static quint64 diskFixtureBytes;
+static unsigned long diskFixtureAllocationUnit = 1;
 static int diskFixtureChecks = 0;
 extern "C" int __real_fstatvfs(int fd, struct statvfs *stats);
 extern "C" int __wrap_fstatvfs(int fd, struct statvfs *stats)
@@ -59,8 +60,8 @@ extern "C" int __wrap_fstatvfs(int fd, struct statvfs *stats)
     const auto rc = __real_fstatvfs(fd, stats);
     if (!rc && !diskFixtureRoot.isEmpty() && QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == diskFixtureRoot) {
         ++diskFixtureChecks;
-        stats->f_frsize = 1;
-        stats->f_bavail = diskFixtureBytes;
+        stats->f_frsize = diskFixtureAllocationUnit;
+        stats->f_bavail = diskFixtureBytes / diskFixtureAllocationUnit;
     }
     return rc;
 }
@@ -3394,24 +3395,34 @@ private slots:
     void finalCheckpointKeepsItsFailure_data()
     {
         QTest::addColumn<QString>("kind");
-        QTest::newRow("disk") << QString("DiskPressure");
-        QTest::newRow("cap") << QString("CacheFull");
-        QTest::newRow("fsync") << QString("StorageError");
+        QTest::addColumn<bool>("oneBlock");
+        QTest::newRow("disk") << QString("DiskPressure") << false;
+        QTest::newRow("allocation-unit") << QString("DiskPressure") << true;
+        QTest::newRow("cap") << QString("CacheFull") << false;
+        QTest::newRow("fsync") << QString("StorageError") << false;
     }
 
     void finalCheckpointKeepsItsFailure()
     {
         QFETCH(QString, kind);
-        QTemporaryDir directory; HttpFixture server; server.media = "fixture";
+        QFETCH(bool, oneBlock);
+        QTemporaryDir directory; HttpFixture server;
+        server.media = oneBlock ? media : QByteArray("fixture");
         CacheStore cache(directory.path() + "/cache"); cache.configure(1000000, 0);
         HttpTransport network;
         Representation candidate; candidate.key = contentDigest("checkpoint"); candidate.url = server.url("/clip.mp4");
         Transfer transfer(cache, network, candidate, probe, {}, [] { return 1000; }, nullptr, [] { return 0; });
         bool received = false;
-        const auto reserve = cache.diskAvailable() + 1024 * 1024;
+        const auto reserve = oneBlock ? quint64(1) : cache.diskAvailable() + 1024 * 1024;
+        const auto reset = qScopeGuard([] { diskFixtureRoot.clear(); diskFixtureAllocationUnit = 1; });
         connect(&transfer, &Transfer::progress, this, [&] {
             if (transfer.received() != server.media.size()) return;
             received = true;
+            if (oneBlock) {
+                diskFixtureRoot = cache.path();
+                diskFixtureBytes = 4096;
+                diskFixtureAllocationUnit = 4096;
+            }
             if (kind == "DiskPressure") cache.configure(1000000, reserve);
             else if (kind == "CacheFull") cache.configure(cache.usage().bytes, 0);
         });
@@ -3421,7 +3432,8 @@ private slots:
         });
         QSignalSpy done(&transfer, &Transfer::finished); transfer.start(); QTRY_COMPARE(done.size(), 1);
         QVERIFY(received); QCOMPARE(transfer.error(), kind);
-        if (kind == "DiskPressure") QVERIFY(transfer.requiredDiskBytes() > reserve);
+        if (oneBlock) QCOMPARE(transfer.requiredDiskBytes(), reserve + 4096);
+        else if (kind == "DiskPressure") QVERIFY(transfer.requiredDiskBytes() > reserve);
         else QCOMPARE(transfer.requiredDiskBytes(), quint64(0));
         QVERIFY(cache.entries().isEmpty());
     }

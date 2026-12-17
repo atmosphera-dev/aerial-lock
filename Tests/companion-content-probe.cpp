@@ -351,6 +351,82 @@ private slots:
         QCOMPARE(cache.metadata("manifests/replace.json"), after);
     }
 
+    void reserveAdmissionRoundsMetadata_data()
+    {
+        QTest::addColumn<quint64>("fragment");
+        QTest::addColumn<quint64>("block");
+        QTest::newRow("fragment") << quint64(4096) << quint64(8192);
+        QTest::newRow("block-fallback") << quint64(0) << quint64(4096);
+        QTest::newRow("non-power-of-two") << quint64(3000) << quint64(4096);
+    }
+
+    void reserveAdmissionRoundsMetadata()
+    {
+        QFETCH(quint64, fragment);
+        QFETCH(quint64, block);
+        QTemporaryDir root;
+        CacheStore cache(root.path() + "/cache");
+        const QString path = "manifests/replace.json";
+        const QJsonObject before{{"value", "old"}}, after{{"value", "new"}};
+        cache.configure(1000000, 0);
+        QVERIFY(cache.writeMetadata(path, before));
+        int checks = 0;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) != cache.path()) return;
+            ++checks;
+            stats.f_frsize = fragment;
+            stats.f_bsize = block;
+            stats.f_bavail = 1;
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        cache.configure(1000000, 1);
+        WriteFit failure = WriteFit::Fits;
+        quint64 needed = 0;
+        QVERIFY(!cache.writeMetadata(path, after, &failure, &needed));
+        QCOMPARE(failure, WriteFit::DiskPressure);
+        QCOMPARE(needed, 1 + (fragment ? fragment : block));
+        QCOMPARE(cache.metadata(path), before);
+        cache.configure(1000000, 0);
+        QVERIFY(cache.writeMetadata(path, after, &failure, &needed));
+        QCOMPARE(failure, WriteFit::Fits);
+        QCOMPARE(needed, quint64(0));
+        QCOMPARE(cache.metadata(path), after);
+        QCOMPARE(checks, 2);
+    }
+
+    void allocationByteBoundaries()
+    {
+        const auto maximum = std::numeric_limits<quint64>::max();
+        QCOMPARE(allocatedBytes(0, 4096), quint64(0));
+        QCOMPARE(allocatedBytes(0, 0), quint64(0));
+        QCOMPARE(allocatedBytes(1, 0), maximum);
+        QCOMPARE(allocatedBytes(6000, 3000), quint64(6000));
+        QCOMPARE(allocatedBytes(6001, 3000), quint64(9000));
+        QCOMPARE(allocatedBytes(maximum - 4095, 4096), maximum - 4095);
+        QCOMPARE(allocatedBytes(maximum - 4094, 4096), maximum);
+
+        QTemporaryDir root;
+        const OwnedDirectory directory(root.path());
+        int checks = 0;
+        bool knownUnit = true;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) != directory.path()) return;
+            ++checks;
+            stats.f_frsize = knownUnit ? 4096 : 0;
+            stats.f_bsize = 0;
+            stats.f_bavail = std::numeric_limits<decltype(stats.f_bavail)>::max();
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        const auto saturated = directory.spaceInfo();
+        QVERIFY(saturated.valid);
+        QCOMPARE(saturated.unit, quint64(4096));
+        QCOMPARE(saturated.available, maximum);
+        knownUnit = false;
+        QVERIFY(!directory.spaceInfo().valid);
+        QCOMPARE(directory.available(), quint64(0));
+        QCOMPARE(checks, 3);
+    }
+
     void pruneProtectionAndFailures_data()
     {
         QTest::addColumn<QString>("stage");
@@ -934,6 +1010,36 @@ private slots:
         availableOverride = {};
         cache.storeBackfill(clip.key, probe, jpeg, jpeg);
         QVERIFY(!cache.stillRecord(clip.key).path.isEmpty()); QCOMPARE(cache.usage().bytes, before);
+    }
+
+    void reserveAdmissionRoundsPoster()
+    {
+        QTemporaryDir root;
+        CacheStore cache(root.path() + "/cache");
+        cache.configure(1000000, 0);
+        const auto clip = representation("poster");
+        QVERIFY(publish(cache, clip, 1));
+        QImage image(posterExtent, 270, QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        QVERIFY(image.save(&buffer, "jpeg", 80));
+        QVERIFY(jpeg.size() < 4095);
+        const auto posters = root.path() + "/posters";
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == posters) {
+                stats.f_frsize = 4096;
+                stats.f_bavail = 1;
+            }
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        cache.configure(1000000, 1);
+        QTest::ignoreMessage(QtWarningMsg, qPrintable("Could not save a poster for clip " + clip.key));
+        QVERIFY(!cache.storePoster(clip.key, jpeg));
+        QVERIFY(cache.posterFile(clip.key).isEmpty());
+        cache.configure(1000000, 0);
+        QVERIFY(cache.storePoster(clip.key, jpeg));
+        QVERIFY(!cache.posterFile(clip.key).isEmpty());
     }
 
     void localizedGenerationDetails()

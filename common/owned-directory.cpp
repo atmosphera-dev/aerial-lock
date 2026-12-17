@@ -5,6 +5,7 @@
 #include <QUuid>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
@@ -282,10 +283,15 @@ std::unique_ptr<OwnedDirectory::Scan> OwnedDirectory::scan(Scan::Watch watch) co
     return std::unique_ptr<Scan>(new Scan(fd, std::move(watch)));
 }
 
-quint64 OwnedDirectory::available() const
+SpaceInfo OwnedDirectory::spaceInfo() const
 {
     struct statvfs st{};
-    if (fd < 0 || fstatvfs(fd, &st)) return 0;
-    return quint64(st.f_bavail) * st.f_frsize;
+    if (fd < 0 || fstatvfs(fd, &st)) return {};
+    const quint64 unit = st.f_frsize ? st.f_frsize : st.f_bsize;
+    if (!unit) return {};
+    const auto maximum = std::numeric_limits<quint64>::max();
+    return {st.f_bavail > maximum / unit ? maximum : quint64(st.f_bavail) * unit, unit, true};
 }
+
+quint64 OwnedDirectory::available() const { return spaceInfo().available; }
 }
