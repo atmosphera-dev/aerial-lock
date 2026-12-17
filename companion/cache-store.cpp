@@ -466,11 +466,30 @@ bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, b
     return false;
 }
 
-bool CacheStore::replaceSidecar(const OwnedDirectory &destination, const QString &relative, const QByteArray &bytes) const
+const OwnedDirectory *CacheStore::sidecarDirectory(Sidecar destination) const
 {
-    const auto space = destination.spaceInfo();
-    return reserveAdmission(allocatedBytes(bytes.size(), space.unit), space, freeReserve) == WriteFit::Fits
-        && destination.replace(relative, bytes);
+    switch (destination) {
+    case Sidecar::Thumbnails: return thumbnails.get();
+    case Sidecar::Stills: return stills.get();
+    case Sidecar::Daylight: return daylight.get();
+    }
+    return nullptr;
+}
+
+WriteFit CacheStore::replaceSidecar(Sidecar destination, const QString &relative, const QByteArray &bytes,
+                                    SidecarAttempt &attempt) const
+{
+    const auto *directory = sidecarDirectory(destination);
+    const auto space = directory ? directory->spaceInfo() : SpaceInfo{};
+    const auto demand = allocatedBytes(bytes.size(), space.unit);
+    const auto fit = reserveAdmission(demand, space, freeReserve);
+    if (fit == WriteFit::DiskPressure) {
+        attempt.blocked.append({destination, demand});
+        return fit;
+    }
+    if (fit == WriteFit::Fits && directory->replace(relative, bytes)) return WriteFit::Fits;
+    attempt.failed = true;
+    return WriteFit::StorageError;
 }
 
 bool CacheStore::renameFile(const QString &from, const QString &to)
@@ -947,6 +966,7 @@ void CacheStore::removeSidecars(const QString &key)
 {
     if (!contentKey(key)) return;
     attemptedBackfill.remove(key);
+    reserveBlockedBackfill.remove(key);
     if (thumbnails) {
         removeSidecar(*thumbnails, posterName(key));
         removeSidecar(*thumbnails, posterTimeName(key));
@@ -982,6 +1002,10 @@ void CacheStore::reconcileSidecars()
             kept.insert(entry.value("key").toString());
     }
     attemptedBackfill.intersect(kept);
+    for (auto it = reserveBlockedBackfill.begin(); it != reserveBlockedBackfill.end();) {
+        if (kept.contains(it.key())) ++it;
+        else it = reserveBlockedBackfill.erase(it);
+    }
     const auto reconcile = [&kept](const std::unique_ptr<OwnedDirectory> &sidecars, bool posters) {
         if (!sidecars || !sidecars->valid()) return;
         const auto scan = sidecars->scan();
@@ -1022,17 +1046,30 @@ QString CacheStore::nextProbeBackfill() const
         const auto entry = value.toObject();
         if (!allowsBackfill(entry)) continue;
         const auto key = entry.value("key").toString();
-        if (attemptedBackfill.contains(key)) continue;
-        if (posterFile(key).isEmpty() || (stills && stills->valid() && stillRecord(key).path.isEmpty())
+        if (attemptedBackfill.contains(key) || !canRetryReserveBackfill(key)) continue;
+        if (posterTime(entry) < 0. || (stills && stills->valid() && stillRecord(key).path.isEmpty())
             || (daylight && daylight->valid() && readDaylight(*daylight, key).isEmpty())) return key;
     }
     return {};
 }
 
+bool CacheStore::canRetryReserveBackfill(const QString &key) const
+{
+    const auto blocked = reserveBlockedBackfill.constFind(key);
+    if (blocked == reserveBlockedBackfill.cend()) return true;
+    return std::all_of(blocked->cbegin(), blocked->cend(), [this](const BlockedSidecar &sidecar) {
+        const auto *destination = sidecarDirectory(sidecar.destination);
+        return destination && reserveAdmission(sidecar.demand, destination->spaceInfo(), freeReserve) == WriteFit::Fits;
+    });
+}
+
 void CacheStore::recordProbeBackfillAttempt(const QString &key)
 {
     const auto index = entryOffset(verified, key);
-    if (index >= 0 && allowsBackfill(verified.at(index).toObject())) attemptedBackfill.insert(key);
+    if (index >= 0 && allowsBackfill(verified.at(index).toObject())) {
+        reserveBlockedBackfill.remove(key);
+        attemptedBackfill.insert(key);
+    }
 }
 
 int CacheStore::openCommittedForProbe(const QString &key) const
@@ -1049,9 +1086,16 @@ int CacheStore::openCommittedForProbe(const QString &key) const
 
 bool CacheStore::storePoster(const QString &key, const QByteArray &bytes)
 {
+    SidecarAttempt attempt;
+    return storePoster(key, bytes, attempt);
+}
+
+bool CacheStore::storePoster(const QString &key, const QByteArray &bytes, SidecarAttempt &attempt)
+{
     if (!contentKey(key) || !contains(key)) return false;
     if (!posterFile(key).isEmpty()) return true;
-    if (thumbnails && validJpeg(bytes, maximumPosterBytes, posterExtent, true) && replaceSidecar(*thumbnails, posterName(key), bytes)) {
+    if (!validJpeg(bytes, maximumPosterBytes, posterExtent, true)) attempt.failed = true;
+    else if (replaceSidecar(Sidecar::Thumbnails, posterName(key), bytes, attempt) == WriteFit::Fits) {
         QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
         return true;
     }
@@ -1071,42 +1115,69 @@ double CacheStore::posterTime(const QJsonObject &entry) const
     return entry.value("probe").toObject().value("posterTime").toDouble(-1.);
 }
 
-bool CacheStore::storeBackfilledPosterTime(const QString &key, double time, const QByteArray &poster)
+bool CacheStore::storeBackfilledPosterTime(const QJsonObject &entry, double time, const QByteArray &poster,
+                                          SidecarAttempt &attempt)
 {
-    if (time < 0. || poster.isEmpty() || !thumbnails) return false;
-    const auto index = entryOffset(verified, key);
-    if (index < 0 || posterTime(verified.at(index).toObject()) == time) return false;
+    if (!std::isfinite(time) || time < 0. || poster.isEmpty() || !thumbnails || posterTime(entry) == time) return false;
+    const auto key = entry.value("key").toString();
     // Do not attach a timestamp to an older JPEG unless this pass reproduced
     // it. In particular, never borrow a time from a different frame.
     if (thumbnails->read(posterName(key), maximumPosterBytes) != poster) return false;
-    return replaceSidecar(*thumbnails, posterTimeName(key), encoded({{"version", 1}, {"posterTime", time}, {"digest", contentDigest(poster)}}));
+    const auto bytes = encoded({{"version", 1}, {"posterTime", time}, {"digest", contentDigest(poster)}});
+    return replaceSidecar(Sidecar::Thumbnails, posterTimeName(key), bytes, attempt) == WriteFit::Fits;
 }
 
-bool CacheStore::storeDaylight(const QString &key, const QString &value)
+bool CacheStore::storeDaylight(const QString &key, const QString &value, SidecarAttempt &attempt)
 {
-    return daylight && classifiedDaylight(value) && contains(key) && readDaylight(*daylight, key).isEmpty()
-        && replaceSidecar(*daylight, daylightFileName(key), encoded({{"version", daylightVersion}, {"class", value}}));
+    // Unknown is a valid decoder result, with no daylight file to write.
+    if (!classifiedDaylight(value)) return false;
+    if (daylight && !readDaylight(*daylight, key).isEmpty()) return false;
+    const auto bytes = encoded({{"version", daylightVersion}, {"class", value}});
+    return replaceSidecar(Sidecar::Daylight, daylightFileName(key), bytes, attempt) == WriteFit::Fits;
 }
 
-bool CacheStore::storeStill(const QString &key, const QByteArray &bytes, double time)
+bool CacheStore::storeStill(const QString &key, const QByteArray &bytes, double time, SidecarAttempt &attempt)
 {
-    if (!stills || !contentKey(key) || !contains(key) || !std::isfinite(time) || time < 0.
-        || !stillRecord(key).path.isEmpty() || !validJpeg(bytes, maximumStillBytes, stillExtent, false)) return false;
+    if (!stillRecord(key).path.isEmpty()) return false;
+    if (!stills || !std::isfinite(time) || time < 0. || !validJpeg(bytes, maximumStillBytes, stillExtent, false)) {
+        attempt.failed = true;
+        return false;
+    }
     const auto jpg = key + ".jpg";
-    struct stat st{};
-    return replaceSidecar(*stills, jpg, bytes) && stills->identity(jpg, st)
-        && replaceSidecar(*stills, key + ".json", encoded({{"version", 1}, {"time", time}, {"identity", stillIdentity(st)}}));
+    struct stat before{}, after{};
+    // A previous pass may already have published these exact JPEG bytes.
+    const bool sameJpeg = stills->identity(jpg, before) && stills->read(jpg, maximumStillBytes) == bytes
+        && stills->identity(jpg, after) && OwnedDirectory::same(before, after);
+    if (!sameJpeg) {
+        if (replaceSidecar(Sidecar::Stills, jpg, bytes, attempt) != WriteFit::Fits) return false;
+        if (!stills->identity(jpg, after)) { attempt.failed = true; return false; }
+    }
+    const auto receipt = encoded({{"version", 1}, {"time", time}, {"identity", stillIdentity(after)}});
+    return replaceSidecar(Sidecar::Stills, key + ".json", receipt, attempt) == WriteFit::Fits;
 }
 
 void CacheStore::storeBackfill(const QString &key, const QJsonObject &probe, const QByteArray &poster, const QByteArray &still)
 {
     const auto index = entryOffset(verified, key);
-    if (index < 0 || !allowsBackfill(verified.at(index).toObject())) return;
-    attemptedBackfill.insert(key);
-    if (posterFile(key).isEmpty()) storePoster(key, poster);
-    const bool timeAdded = storeBackfilledPosterTime(key, probe.value("posterTime").toDouble(-1.), poster);
-    const bool classAdded = storeDaylight(key, probe.value("daylight").toString());
-    const bool stillAdded = storeStill(key, still, probe.value("stillTime").toDouble(-1.));
+    if (index < 0) return;
+    const auto entry = verified.at(index).toObject();
+    if (allowsBackfill(entry)) storeProbeSidecars(entry, probe, poster, still, true);
+}
+
+void CacheStore::storeProbeSidecars(const QJsonObject &entry, const QJsonObject &probe, const QByteArray &poster,
+                                    const QByteArray &still, bool backfill)
+{
+    SidecarAttempt attempt;
+    const auto key = entry.value("key").toString();
+    if (backfill || probe.contains("poster")) storePoster(key, poster, attempt);
+    const bool timeAdded = storeBackfilledPosterTime(entry, probe.value("posterTime").toDouble(-1.), poster, attempt);
+    const bool classAdded = probe.contains("daylight") && storeDaylight(key, probe.value("daylight").toString(), attempt);
+    const bool stillAdded = (probe.contains("stillTime") || !still.isEmpty())
+        && storeStill(key, still, probe.value("stillTime").toDouble(-1.), attempt);
+    if (!attempt.blocked.isEmpty()) {
+        attemptedBackfill.remove(key);
+        reserveBlockedBackfill.insert(key, std::move(attempt.blocked));
+    } else if (backfill || attempt.failed) recordProbeBackfillAttempt(key);
     if (timeAdded || classAdded || stillAdded) QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
 }
 
@@ -1201,12 +1272,7 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     verified.append(entry);
     removeFile("partials/" + rep.key + ".json");
     if (!removeFile("pending.json")) owned = false;
-    if (owned) {
-        if (probe.contains("poster")) storePoster(rep.key, poster);
-        const bool stillAdded = storeStill(rep.key, still, probe.value("stillTime").toDouble(-1.));
-        if (storeDaylight(rep.key, probe.value("daylight").toString()) || stillAdded)
-            QMetaObject::invokeMethod(this, &CacheStore::verifiedEntriesChanged, Qt::QueuedConnection);
-    }
+    if (owned) storeProbeSidecars(entry, probe, poster, still, false);
     return true;
 }
 

@@ -105,16 +105,25 @@ private:
     QString checkPartial(int fd);
     bool replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap = false,
         WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
-    bool replaceSidecar(const OwnedDirectory &destination, const QString &relative, const QByteArray &bytes) const;
+    enum class Sidecar { Thumbnails, Stills, Daylight };
+    struct BlockedSidecar { Sidecar destination; quint64 demand; };
+    struct SidecarAttempt { QList<BlockedSidecar> blocked; bool failed = false; };
+    const OwnedDirectory *sidecarDirectory(Sidecar destination) const;
+    WriteFit replaceSidecar(Sidecar destination, const QString &relative, const QByteArray &bytes,
+                            SidecarAttempt &attempt) const;
     bool renameFile(const QString &from, const QString &to);
     bool removeFile(const QString &relative, bool *unlinked = nullptr);
     void removeSidecars(const QString &key);
     void reconcileSidecars();
     bool allowsBackfill(const QJsonObject &entry) const;
+    bool canRetryReserveBackfill(const QString &key) const;
     void reportPosterFailure(const QString &key);
-    bool storeDaylight(const QString &key, const QString &value);
-    bool storeBackfilledPosterTime(const QString &key, double time, const QByteArray &poster);
-    bool storeStill(const QString &key, const QByteArray &bytes, double time);
+    bool storePoster(const QString &key, const QByteArray &bytes, SidecarAttempt &attempt);
+    bool storeDaylight(const QString &key, const QString &value, SidecarAttempt &attempt);
+    bool storeBackfilledPosterTime(const QJsonObject &entry, double time, const QByteArray &poster, SidecarAttempt &attempt);
+    bool storeStill(const QString &key, const QByteArray &bytes, double time, SidecarAttempt &attempt);
+    void storeProbeSidecars(const QJsonObject &entry, const QJsonObject &probe, const QByteArray &poster,
+                            const QByteArray &still, bool backfill);
     bool recoverTransaction(QJsonObject *pruneResult = nullptr);
     bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
@@ -132,6 +141,7 @@ private:
     std::unique_ptr<OwnedDirectory> daylight;
     QSet<QString> reportedPosterFailures;
     QSet<QString> attemptedBackfill; // Retired with the corresponding sidecars.
+    QHash<QString, QList<BlockedSidecar>> reserveBlockedBackfill;
     Bootstrap bootstrap;
     Ledger ledger, rebuilding;
     int changes = -1;

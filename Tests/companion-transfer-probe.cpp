@@ -54,6 +54,7 @@ static QString diskFixtureRoot;
 static quint64 diskFixtureBytes;
 static unsigned long diskFixtureAllocationUnit = 1;
 static int diskFixtureChecks = 0;
+static std::function<quint64()> diskFixtureAvailable;
 extern "C" int __real_fstatvfs(int fd, struct statvfs *stats);
 extern "C" int __wrap_fstatvfs(int fd, struct statvfs *stats)
 {
@@ -61,7 +62,7 @@ extern "C" int __wrap_fstatvfs(int fd, struct statvfs *stats)
     if (!rc && !diskFixtureRoot.isEmpty() && QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == diskFixtureRoot) {
         ++diskFixtureChecks;
         stats->f_frsize = diskFixtureAllocationUnit;
-        stats->f_bavail = diskFixtureBytes / diskFixtureAllocationUnit;
+        stats->f_bavail = (diskFixtureAvailable ? diskFixtureAvailable() : diskFixtureBytes) / diskFixtureAllocationUnit;
     }
     return rc;
 }
@@ -749,6 +750,118 @@ private slots:
         QCOMPARE(cache.entries().size(), 2);
         for (const auto &value : cache.entries())
             QVERIFY(QImageReader(cache.posterFile(value.toObject().value("key").toString())).canRead());
+    }
+
+    void reserveBackfillThroughIdlePump_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        for (const auto *scenario : {"still-receipt", "timestamp-only", "lower-reserve", "source-readded", "permanent"})
+            QTest::newRow(scenario) << QString(scenario);
+    }
+
+    void reserveBackfillThroughIdlePump()
+    {
+        QFETCH(QString, scenario);
+        QTemporaryDir directory;
+        HttpFixture server;
+        const auto configuredSource = source(server);
+        const auto paths = queueConfig(directory.path(), {configuredSource});
+        ConfigRepository config(paths);
+        CacheStore cache(paths.cache);
+        cache.configure(1000000, 0);
+        const auto clip = rep(server.url());
+        const auto partial = cache.openPartial(clip.key);
+        QVERIFY(partial >= 0);
+        QVERIFY(cache.append(partial, media));
+        cache.closePartial(partial);
+
+        LocalProbe original(probe);
+        QSignalSpy decoded(&original, &LocalProbe::finished);
+        original.start(cache.openForProbe(clip.key));
+        QTRY_COMPARE(decoded.size(), 1);
+        auto receipt = original.result();
+        QVERIFY(!original.poster().isEmpty());
+        QVERIFY(!original.still().isEmpty());
+        QVERIFY(receipt.value("posterTime").toDouble(-1) >= 0);
+        const bool timestampOnly = scenario == "timestamp-only";
+        if (timestampOnly) {
+            receipt.remove("posterTime");
+            receipt["daylight"] = "day";
+        }
+        else receipt.remove("stillTime");
+        QVERIFY(cache.complete(clip, receipt, 1, {}, original.poster(),
+                               timestampOnly ? original.still() : QByteArray()));
+
+        const auto sidecars = directory.filePath(timestampOnly ? "posters" : "stills");
+        const auto destination = sidecars + '/' + clip.key + ".json";
+        const auto invocations = directory.filePath("decoder-calls");
+        const auto scriptPath = directory.filePath("counted-decoder");
+        QFile script(scriptPath);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        QVERIFY(script.write(QString("#!/bin/sh\nprintf 'start\\n' >> '%1'\nexec '%2'\n")
+            .arg(invocations, probe).toUtf8()) > 0);
+        QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        script.close();
+        const auto calls = [&] {
+            QFile file(invocations);
+            return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+        };
+        bool pressure = scenario != "permanent";
+        if (!pressure) QVERIFY(QDir().mkdir(destination));
+        if (scenario == "lower-reserve")
+            QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"minFreeBytes", 4096}}}}).ok());
+        diskFixtureRoot = sidecars;
+        diskFixtureChecks = 0;
+        diskFixtureAllocationUnit = 4096;
+        diskFixtureAvailable = [&]() -> quint64 {
+            if (!pressure || (!timestampOnly && diskFixtureChecks == 1)) return 64 * 1024;
+            return scenario == "lower-reserve" ? 4096 : 0;
+        };
+        const auto reset = qScopeGuard([] {
+            diskFixtureRoot.clear(); diskFixtureAvailable = {}; diskFixtureAllocationUnit = 1;
+        });
+        PlannerState state(paths.state, [] { return 123; }, [] { return 0; });
+        HttpTransport network;
+        TransferQueue queue(config, cache, state, network, scriptPath, {}, [] { return 123; });
+        queue.start();
+        QTRY_COMPARE_WITH_TIMEOUT(calls(), 1, 3000);
+        QTRY_VERIFY(queue.findChildren<LocalProbe *>().isEmpty());
+        QCOMPARE(calls(), 1);
+        QVERIFY(cache.nextProbeBackfill().isEmpty());
+        if (timestampOnly) QCOMPARE(cache.posterTime(cache.entries().first().toObject()), -1.);
+        else QVERIFY(cache.stillRecord(clip.key).path.isEmpty());
+        if (pressure) QVERIFY(!QFileInfo::exists(destination));
+        queue.evaluate();
+        QCoreApplication::processEvents();
+        QCOMPARE(calls(), 1);
+
+        if (scenario == "permanent") {
+            QVERIFY(QDir().rmdir(destination));
+            queue.evaluate();
+            QCoreApplication::processEvents();
+            QVERIFY(cache.nextProbeBackfill().isEmpty());
+            QCOMPARE(calls(), 1);
+            return;
+        }
+        if (scenario == "source-readded") {
+            QVERIFY(config.update(config.document().revision, {{"sources", QJsonArray{}}}).ok());
+            QTRY_VERIFY(cache.posterFile(clip.key).isEmpty());
+            QVERIFY(config.update(config.document().revision, {{"sources", QJsonArray{configuredSource}}}).ok());
+            // A fresh attempt after re-addition must start even under the old reserve.
+            QTRY_COMPARE_WITH_TIMEOUT(calls(), 2, 3000);
+            QTRY_VERIFY(queue.findChildren<LocalProbe *>().isEmpty());
+            QVERIFY(!QFileInfo::exists(destination));
+        }
+        if (scenario == "lower-reserve") {
+            QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"minFreeBytes", 0}}}}).ok());
+        } else {
+            pressure = false;
+            queue.evaluate();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(destination).isFile(), 3000);
+        QCOMPARE(calls(), scenario == "source-readded" ? 3 : 2);
+        if (timestampOnly) QCOMPARE(cache.posterTime(cache.entries().first().toObject()), original.result().value("posterTime").toDouble());
+        else QVERIFY(!cache.stillRecord(clip.key).path.isEmpty());
     }
 
     void daylightBackfillAtFullCache()

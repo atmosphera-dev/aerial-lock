@@ -697,6 +697,7 @@ void TransferQueue::startProbeBackfill()
             probeBackfill = nullptr;
             worker->deleteLater();
             cache.storeBackfill(key, worker->result(), worker->poster(), worker->still());
+            // The idle pump skips reserve-blocked outputs until space fits again.
             schedule();
         });
         worker->start(input);

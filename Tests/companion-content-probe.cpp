@@ -970,8 +970,10 @@ private slots:
         QVERIFY(cache.stillRecord(clip.key).path.isEmpty()); QCOMPARE(cache.daylightClass(clip.key), QString("unknown"));
         const QSet<QString> expected{root.path() + "/posters", root.path() + "/stills", root.path() + "/daylight"};
         QCOMPARE(checked, expected);
+        QVERIFY(cache.nextProbeBackfill().isEmpty());
         const auto before = cache.usage().bytes;
         refuse = false; cache.configure(before, 0);
+        QCOMPARE(cache.nextProbeBackfill(), clip.key);
         cache.storeBackfill(clip.key, probe, jpeg, jpeg);
         QVERIFY(!cache.posterFile(clip.key).isEmpty()); QVERIFY(!cache.stillRecord(clip.key).path.isEmpty());
         QCOMPARE(cache.daylightClass(clip.key), QString("night")); QCOMPARE(cache.usage().bytes, before);
@@ -999,7 +1001,7 @@ private slots:
         int checks = 0;
         availableOverride = [&](int fd, struct statvfs &stats) {
             if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) != stills.path()) return;
-            if (++checks == 2) stats.f_bavail = 0;
+            if (++checks >= 2) stats.f_bavail = 0;
         };
         const auto reset = qScopeGuard([] { availableOverride = {}; });
         const auto before = cache.usage().bytes; cache.configure(before, 0);
@@ -1007,9 +1009,15 @@ private slots:
         QCOMPARE(checks, 2); QCOMPARE(stills.read(clip.key + ".jpg", maximumStillBytes), jpeg);
         QCOMPARE(stills.read(clip.key + ".json", 4096), oldReceipt);
         QVERIFY(cache.stillRecord(clip.key).path.isEmpty());
+        QVERIFY(cache.nextProbeBackfill().isEmpty());
+        struct stat beforeRetry{}, afterRetry{};
+        QVERIFY(stills.identity(clip.key + ".jpg", beforeRetry));
         availableOverride = {};
+        QCOMPARE(cache.nextProbeBackfill(), clip.key);
         cache.storeBackfill(clip.key, probe, jpeg, jpeg);
         QVERIFY(!cache.stillRecord(clip.key).path.isEmpty()); QCOMPARE(cache.usage().bytes, before);
+        QVERIFY(stills.identity(clip.key + ".jpg", afterRetry));
+        QVERIFY(OwnedDirectory::same(beforeRetry, afterRetry));
     }
 
     void reserveAdmissionRoundsPoster()
