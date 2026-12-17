@@ -260,25 +260,37 @@ void ServiceConnection::sample()
         staged.sources = unpack(QVariant::fromValue(reply.value())).toList(); settled(Sources);
     });
     if (needed & Jobs) sampleJobs();
-    if (needed & Clips) sampleOptional(client->ListClips(), Clips);
-    if (needed & Activity) sampleOptional(client->ListActivity(0, 200), Activity);
+    if (needed & Clips) sampleClips();
+    if (needed & Activity) sampleActivity();
 }
 
-void ServiceConnection::sampleOptional(const QDBusPendingCall &call, Section section)
+void ServiceConnection::sampleClips()
 {
     const auto epoch = generation;
-    watch(call, [this, epoch, section](const QDBusMessage &message) {
+    watch(client->ListClips(), [this, epoch](const QDBusMessage &message) {
         if (epoch != generation) return;
         const QDBusPendingReply<SourceList> reply(message);
-        auto &rows = section == Clips ? staged.clips : staged.activity;
-        auto &supported = section == Clips ? staged.clipsAvailable : staged.activityAvailable;
-        supported = !reply.isError();
-        rows = supported ? unpack(QVariant::fromValue(reply.value())).toList() : QVariantList{};
+        staged.clipsAvailable = !reply.isError();
+        staged.clips = staged.clipsAvailable ? unpack(QVariant::fromValue(reply.value())).toList() : QVariantList{};
         if (reply.isError() && reply.error().type() != QDBusError::UnknownMethod) {
-            fail(reply.error().name(), section);
+            fail(reply.error().name(), Clips);
             return;
         }
-        settled(section);
+        settled(Clips);
+    });
+}
+
+void ServiceConnection::sampleActivity()
+{
+    const auto epoch = generation;
+    requestActivity(0, 200, [this, epoch](ActivityPage page) {
+        if (epoch != generation) return;
+        staged.activityAvailable = page.error.isEmpty() || page.error == "org.aeriallock.Aerial1.Error.StorageError";
+        staged.activity = std::move(page.rows);
+        staged.activityHistoryId = std::move(page.historyId);
+        staged.activityGeneration = page.generation;
+        staged.activityError = staged.activityAvailable ? std::move(page.error) : QString();
+        settled(Activity);
     });
 }
 void ServiceConnection::sampleJobs()
@@ -422,17 +434,33 @@ quint64 ServiceConnection::acquire(const QStringList &sources, const QVariantMap
 quint64 ServiceConnection::refreshSources(const QStringList &sources) { return mutate("Refresh", {sources}); }
 quint64 ServiceConnection::clearActivity() { return mutate("ClearActivity", {}); }
 void ServiceConnection::listActivity(qulonglong before, uint limit, QObject *lifetime,
-                                      std::function<void(QVariantList, QString)> complete)
+                                      std::function<void(ActivityPage)> complete)
 {
-    if (!ready() || !published.activityAvailable) { complete({}, localError("Unavailable")); return; }
+    if (!ready() || !published.activityAvailable) { complete({{}, {}, localError("Unavailable")}); return; }
     const QPointer<QObject> live(lifetime);
+    requestActivity(before, limit, [live, complete = std::move(complete)](ActivityPage page) {
+        if (live) complete(std::move(page));
+    });
+}
+
+void ServiceConnection::requestActivity(qulonglong before, uint limit, std::function<void(ActivityPage)> complete)
+{
     const auto epoch = generation;
-    watch(client->ListActivity(before, limit), [this, epoch, live, complete = std::move(complete)](const QDBusMessage &message) {
-        if (!live) return;
-        if (epoch != generation) { complete({}, localError("OwnerChanged")); return; }
-        const QDBusPendingReply<SourceList> reply(message);
-        if (reply.isError()) complete({}, reply.error().name());
-        else complete(unpack(QVariant::fromValue(reply.value())).toList(), {});
+    watch(client->ListActivityPage(before, limit), [this, epoch, before, limit, complete = std::move(complete)](const QDBusMessage &message) {
+        if (epoch != generation) { complete({{}, {}, localError("OwnerChanged")}); return; }
+        const QDBusPendingReply<QString, qulonglong, SourceList> reply(message);
+        if (reply.error().type() == QDBusError::UnknownMethod) {
+            watch(client->ListActivity(before, limit), [this, epoch, complete](const QDBusMessage &legacyMessage) {
+                if (epoch != generation) { complete({{}, {}, localError("OwnerChanged")}); return; }
+                const QDBusPendingReply<SourceList> legacy(legacyMessage);
+                if (legacy.isError()) complete({{}, {}, legacy.error().name()});
+                else complete({unpack(QVariant::fromValue(legacy.value())).toList(), {}, {}});
+            });
+        } else if (reply.isError()) complete({{}, {}, reply.error().name()});
+        else if (reply.argumentAt<0>().isEmpty() || !reply.argumentAt<1>())
+            complete({{}, {}, localError("InvalidReply")});
+        else complete({unpack(QVariant::fromValue(reply.argumentAt<2>())).toList(),
+                       reply.argumentAt<0>(), {}, reply.argumentAt<1>()});
     });
 }
 quint64 ServiceConnection::prune(bool dryRun) { return mutate("Prune", {dryRun}); }

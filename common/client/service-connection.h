@@ -15,6 +15,11 @@ namespace Aerial::Client {
 class ServiceConnection : public QObject {
     Q_OBJECT
 public:
+    struct ActivityPage {
+        QVariantList rows;
+        QString historyId, error;
+        quint64 generation = 0;
+    };
     struct Snapshot {
         QJsonObject user, effective;
         FormatSettings formats{};
@@ -23,6 +28,8 @@ public:
         QVariantList sources, jobs, clips, activity;
         bool sourcesCurrent = false;
         bool clipsAvailable = false, activityAvailable = false;
+        QString activityHistoryId, activityError;
+        quint64 activityGeneration = 0;
     };
     ServiceConnection(QDBusConnection bus, ConfigPaths paths, QString installedBundle, QObject *parent = nullptr);
     ~ServiceConnection() override;
@@ -46,7 +53,7 @@ public:
     quint64 cancel(const QDBusObjectPath &job);
     quint64 clearActivity();
     void listActivity(qulonglong before, uint limit, QObject *lifetime,
-                      std::function<void(QVariantList, QString)> complete);
+                      std::function<void(ActivityPage)> complete);
 signals:
     void changed();
     void mutationFinished(quint64 intent, const QVariant &result, const QString &errorName);
@@ -73,7 +80,9 @@ private:
     void sample();
     void settled(int section);
     void sampleJobs();
-    void sampleOptional(const QDBusPendingCall &call, Section section);
+    void sampleClips();
+    void sampleActivity();
+    void requestActivity(qulonglong before, uint limit, std::function<void(ActivityPage)> complete);
     void publish();
     quint64 mutate(const QString &method, const QVariantList &arguments);
     void finish(quint64 id, const QVariant &result, const QString &error);

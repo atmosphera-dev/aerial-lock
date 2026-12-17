@@ -9,6 +9,7 @@ ViewPage {
     required property SettingsController controller
     property string filter: ""
     property var feed: ({})
+    readonly property string activityError: controller.viewfinder.activityError ?? ""
     readonly property var filters: compact ? ["", "download", "problem"] : ["", "download", "check", "cleanup", "problem"]
     readonly property var labels: compact ? ["All", "Downloads", "Problems"] : ["All", "Downloads", "Checks", "Clean-ups", "Problems"]
 
@@ -49,7 +50,7 @@ ViewPage {
         divider: false
         VF.Button { objectName: "activityRestartAction"; text: "Restart"; enabled: root.controller.about.canRestart ?? false; glyph: "rotate-ccw"; onClicked: root.controller.dispatchAction("restart-service") }
     }
-    VF.Txt { Layout.fillWidth: true; visible: root.controller.activityAvailable && (root.feed.groups?.length ?? 0) === 0; text: "No activity to show."; color: VF.Viewfinder.ink2 }
+    VF.Txt { Layout.fillWidth: true; visible: root.controller.activityAvailable && !root.activityError && (root.feed.groups?.length ?? 0) === 0; text: "No activity to show."; color: VF.Viewfinder.ink2 }
     Repeater {
         model: root.feed.groups ?? []
         ColumnLayout {
@@ -89,7 +90,7 @@ ViewPage {
     RowLayout {
         Layout.fillWidth: true
         visible: root.controller.activityAvailable
-        VF.Txt { Layout.fillWidth: true; text: root.controller.viewfinder.activityError ?? ""; color: VF.Viewfinder.rec }
+        VF.Txt { Layout.fillWidth: true; text: root.activityError; color: VF.Viewfinder.rec }
         VF.Button { visible: root.controller.activityMore; text: "Load more"; small: true; onClicked: root.controller.loadMoreActivity() }
         VF.Button { objectName: "clearViewActivity"; text: "Clear activity"; glyph: "trash-2"; small: true; enabled: !root.controller.viewfinder.clearingActivity; onClicked: confirm.open() }
     }

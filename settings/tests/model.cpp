@@ -15,17 +15,17 @@ using namespace Aerial::Settings::Test;
 namespace {
 const QString interval = "acquisition.checkIntervalSeconds";
 
-bool publishActivityFixture(Fixture &fixture, int count)
+bool publishActivityFixture(Fixture &fixture, int count, int oldestCount = 1)
 {
     const auto now = QDateTime::currentDateTime();
-    const auto at = now.toSecsSinceEpoch();
+    const auto at = now.date().startOfDay().toSecsSinceEpoch();
     const auto path = fixture.paths.state + "/activity/" + now.date().toString("yyyy-MM") + ".json";
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
     QJsonArray rows;
     for (int i = 1; i <= count; ++i) {
         const auto id = QString::number(i);
         rows.append(QJsonObject{{"id", id}, {"kind", "check"}, {"outcome", "catalogue-checked"}, {"severity", "info"},
-            {"open", false}, {"firstAt", at}, {"lastAt", at}, {"count", 1}, {"scope", QJsonArray{"cache"}},
+            {"open", false}, {"firstAt", at}, {"lastAt", at}, {"count", i == 1 ? oldestCount : 1}, {"scope", QJsonArray{"cache"}},
             {"events", QJsonArray{"check-" + id}}, {"clips", QJsonArray{}}});
     }
     QSaveFile file(path);
@@ -33,6 +33,24 @@ bool publishActivityFixture(Fixture &fixture, int count)
     if (!file.open(QIODevice::WriteOnly) || file.write(json) != json.size() || !file.commit()) return false;
     fixture.service->refresh();
     return true;
+}
+
+bool setActivityFixtureIdentity(const Fixture &fixture, int generation)
+{
+    const auto directory = fixture.paths.state + "/activity";
+    if (!QDir().mkpath(directory)) return false;
+    QSaveFile state(directory + "/state.json");
+    const auto json = QJsonDocument(QJsonObject{{"schema", 1}, {"historyId", "f04ec167-cc44-4b7d-b200-5be411be38db"},
+        {"generation", generation}, {"nextCursor", 202}}).toJson(QJsonDocument::Compact);
+    return state.open(QIODevice::WriteOnly) && state.write(json) == json.size() && state.commit();
+}
+
+uint activityIncidentCount(const SettingsController &controller, const QString &id)
+{
+    for (const auto &group : controller.activity().value("groups").toList())
+        for (const auto &entry : group.toMap().value("rows").toList())
+            if (entry.toMap().value("id") == id) return entry.toMap().value("count").toUInt();
+    return 0;
 }
 
 qsizetype activityRowCount(const SettingsController &controller)
@@ -280,6 +298,116 @@ private slots:
         fixture.controller->clearActivity();
         QTRY_COMPARE(activityRowCount(*fixture.controller), 0);
         QVERIFY(!fixture.controller->activityMore());
+    }
+
+    void activityRevalidatesUnchangedHeadAfterRewrite()
+    {
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        QVERIFY(setActivityFixtureIdentity(fixture, 1));
+        QVERIFY(publishActivityFixture(fixture, 201));
+        QTRY_VERIFY(fixture.controller->activityMore());
+        fixture.controller->loadMoreActivity();
+        QTRY_COMPARE(activityIncidentCount(*fixture.controller, "1"), 1u);
+        const auto head = fixture.service->snapshot().activity;
+        QList<qsizetype> counts;
+        connect(fixture.controller.get(), &SettingsController::changed, this,
+            [&] { counts.append(activityRowCount(*fixture.controller)); });
+        QVERIFY(setActivityFixtureIdentity(fixture, 2));
+        QVERIFY(publishActivityFixture(fixture, 201, 9));
+        QTRY_COMPARE(activityIncidentCount(*fixture.controller, "1"), 9u);
+        QCOMPARE(fixture.service->snapshot().activity, head);
+        QVERIFY(std::all_of(counts.cbegin(), counts.cend(), [](qsizetype count) { return count == 201; }));
+        QVERIFY(!fixture.controller->activityMore());
+    }
+
+    void activityReportsUnreadableStorage()
+    {
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        QVERIFY(publishActivityFixture(fixture, 1));
+        QTRY_COMPARE(activityRowCount(*fixture.controller), 1);
+        const auto segment = fixture.paths.state + "/activity/" + QDate::currentDate().toString("yyyy-MM") + ".json";
+        QSaveFile corrupt(segment);
+        QVERIFY(corrupt.open(QIODevice::WriteOnly));
+        QCOMPARE(corrupt.write("{broken"), 7);
+        QVERIFY(corrupt.commit());
+        fixture.service->refresh();
+        QTRY_VERIFY(fixture.controller->viewfinder().value("activityError").toString().contains("StorageError"));
+        QVERIFY(fixture.controller->activityAvailable());
+        QCOMPARE(activityRowCount(*fixture.controller), 1);
+    }
+
+    void activityFencesLateReloadReplies_data()
+    {
+        QTest::addColumn<bool>("replaceOwner");
+        QTest::newRow("clear") << false;
+        QTest::newRow("new-owner") << true;
+    }
+
+    void activityFencesLateReloadReplies()
+    {
+        QFETCH(bool, replaceOwner);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer original;
+        QVERIFY(original.start(paths));
+        original.call("Configure", {{"activityCount", 201}, {"activityHistoryId", "original"}, {"activityGeneration", 1}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(settings.activityMore());
+        settings.loadMoreActivity();
+        QTRY_COMPARE(activityRowCount(settings), 201);
+        original.call("Configure", {{"holdOlderActivity", true}, {"activityGeneration", 2}});
+        service.refresh();
+        QTRY_COMPARE(original.count("olderActivityHeld"), 1);
+        QCOMPARE(activityRowCount(settings), 201);
+
+        SettingsPeer replacement;
+        const auto owner = service.uniqueOwner();
+        if (replaceOwner) {
+            original.call("Relinquish");
+            QVERIFY(replacement.start(paths));
+            replacement.call("Configure", {{"activityCount", 1}, {"activityHistoryId", "new-owner"}, {"activityGeneration", 1}});
+            service.refresh();
+            QTRY_VERIFY(service.ready() && service.uniqueOwner() != owner);
+            QTRY_COMPARE(activityRowCount(settings), 1);
+        } else {
+            original.call("Configure", {{"activityCount", 0}, {"activityHistoryId", "cleared"}, {"activityGeneration", 3}});
+            service.refresh();
+            QTRY_COMPARE(service.snapshot().activityHistoryId, QString("cleared"));
+            QTRY_COMPARE(activityRowCount(settings), 0);
+        }
+        original.call("Release");
+        QSignalSpy refreshed(&service, &Client::ServiceConnection::changed);
+        service.refresh();
+        QTRY_VERIFY(!refreshed.isEmpty());
+        QCOMPARE(activityRowCount(settings), replaceOwner ? 1 : 0);
+        QVERIFY(!settings.activityMore());
+    }
+
+    void activityFallsBackOnlyWhenUnsupported()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer legacy;
+        QVERIFY(legacy.start(paths));
+        legacy.call("Configure", {{"legacyActivity", true}, {"activityCount", 201}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(settings.activityAvailable() && settings.activityMore());
+        settings.loadMoreActivity();
+        QTRY_COMPARE(activityRowCount(settings), 201);
+        QVERIFY(legacy.count("ListActivityPage") >= 2);
+        QVERIFY(legacy.count("ListActivity") >= 2);
+        QVERIFY(service.snapshot().activityHistoryId.isEmpty());
+        QVERIFY(settings.viewfinder().value("activityError").toString().isEmpty());
     }
 
     void storageLimitConflictKeepsAppliedValue()

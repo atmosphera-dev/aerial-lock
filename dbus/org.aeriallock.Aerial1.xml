@@ -71,6 +71,14 @@
       <arg name="records" type="aa{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="Aerial::SourceList"/>
     </method>
+    <method name="ListActivityPage">
+      <arg name="before" type="t" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="historyId" type="s" direction="out"/>
+      <arg name="generation" type="t" direction="out"/>
+      <arg name="records" type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out2" value="Aerial::SourceList"/>
+    </method>
     <method name="ClearActivity"/>
     <method name="ListJobs"><arg name="jobs" type="ao" direction="out"/></method>
     <method name="Cancel"><arg name="job" type="o" direction="in"/></method>

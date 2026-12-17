@@ -295,7 +295,45 @@ void SettingsController::sampleActivity(const Client::ServiceConnection::Snapsho
 {
     const auto owner = service.uniqueOwner();
     const bool sameOwner = historyOwner == owner;
-    if (sameOwner && (!snapshot.activityAvailable || newestHistory == snapshot.activity)) return;
+    if (!sameOwner) {
+        historyOwner = owner;
+        historyId.clear();
+        historyGeneration = 0;
+        activityReadError.clear();
+        newestHistory.clear();
+        resetActivityPages();
+    }
+    if (!service.ready()) return;
+    if (!snapshot.activityAvailable) {
+        newestHistory.clear();
+        resetActivityPages();
+        return;
+    }
+    if (!snapshot.activityError.isEmpty()) {
+        if (activityReadError != snapshot.activityError) ++activityEpoch;
+        activityReadError = snapshot.activityError;
+        loadingActivity = false;
+        activityReload.reset();
+        revalidateActivity = true;
+        return;
+    }
+    activityReadError.clear();
+    const bool identityChanged = historyId != snapshot.activityHistoryId || historyGeneration != snapshot.activityGeneration;
+    const bool headChanged = newestHistory != snapshot.activity;
+    if (identityChanged || revalidateActivity) {
+        if (activityReload && !identityChanged && !headChanged) return;
+        historyId = snapshot.activityHistoryId;
+        historyGeneration = snapshot.activityGeneration;
+        newestHistory = snapshot.activity;
+        if (activityPages > 1 && newestHistory.size() == activityPageSize) {
+            ++activityEpoch;
+            revalidateActivity = loadingActivity = true;
+            activityReload = ActivityReload{newestHistory};
+            reloadActivityPages();
+        } else resetActivityPages();
+        return;
+    }
+    if (sameOwner && !headChanged) return;
     const auto previousHead = newestHistory.isEmpty() ? 0 : activityId(newestHistory.first());
     historyOwner = owner;
     newestHistory = snapshot.activity;
@@ -321,6 +359,54 @@ void SettingsController::resetActivityPages()
     nextActivityCursor = history.size() == activityPageSize ? activityId(history.last()) : 0;
     loadingActivity = false;
     activityExtended = false;
+    activityPages = 1;
+    activityReload.reset();
+    revalidateActivity = false;
+}
+
+bool SettingsController::acceptsActivityPage(const Client::ServiceConnection::ActivityPage &page)
+{
+    if (!page.error.isEmpty()) {
+        if (page.error == "org.aeriallock.Aerial1.Error.StorageError") activityReadError = page.error;
+        else activityError = "Couldn't load activity: " + page.error.section('.', -1);
+        return false;
+    }
+    if (page.historyId == historyId && page.generation == historyGeneration) {
+        activityError.clear();
+        return true;
+    }
+    revalidateActivity = true;
+    service.refresh();
+    return false;
+}
+
+void SettingsController::reloadActivityPages()
+{
+    const auto epoch = activityEpoch;
+    const auto before = activityId(activityReload->rows.last());
+    service.listActivity(before, activityPageSize, this, [this, epoch](Client::ServiceConnection::ActivityPage page) {
+        if (epoch != activityEpoch) return;
+        if (!acceptsActivityPage(page)) {
+            loadingActivity = false;
+            activityReload.reset();
+            emit changed();
+            return;
+        }
+        auto &reload = *activityReload;
+        if (!page.rows.isEmpty()) ++reload.pages;
+        reload.rows = mergeActivityPages(reload.rows, page.rows);
+        const auto next = page.rows.size() == activityPageSize ? activityId(page.rows.last()) : 0;
+        if (next && reload.pages < activityPages) {
+            reloadActivityPages();
+            return;
+        }
+        history = std::move(reload.rows);
+        activityPages = reload.pages;
+        nextActivityCursor = next;
+        activityReload.reset();
+        loadingActivity = revalidateActivity = false;
+        emit changed();
+    });
 }
 
 QVariantMap SettingsController::viewfinder() const
@@ -357,7 +443,9 @@ QVariantMap SettingsController::viewfinder() const
         {"storage", CacheController::storageFacts(facts, format)}, {"storageLimit", CacheController::limitFacts(chosenLimit, format)},
         {"compactStorageLimit", CacheController::limitFacts(chosenLimit, format, true)},
         {"storageDrive", cacheController.driveFacts(chosenLimit)},
-        {"recent", activity().value("recent")}, {"activityError", activityError}, {"clearingActivity", clearingActivity != 0}};
+        {"recent", activity().value("recent")}, {"activityError", activityError.isEmpty() && !activityReadError.isEmpty()
+            ? "Couldn't read activity: " + activityReadError.section('.', -1) : activityError},
+        {"clearingActivity", clearingActivity != 0}};
 }
 
 QVariantMap SettingsController::activity(const QString &filter) const
@@ -373,14 +461,14 @@ void SettingsController::loadMoreActivity()
     loadingActivity = true;
     activityExtended = true;
     emit changed();
-    service.listActivity(before, activityPageSize, this, [this, epoch](QVariantList rows, QString error) {
+    service.listActivity(before, activityPageSize, this, [this, epoch](Client::ServiceConnection::ActivityPage page) {
         if (epoch != activityEpoch) return;
         loadingActivity = false;
-        if (error.isEmpty()) {
-            nextActivityCursor = rows.size() == activityPageSize ? activityId(rows.last()) : 0;
-            history = mergeActivityPages(history, rows);
+        if (acceptsActivityPage(page)) {
+            nextActivityCursor = page.rows.size() == activityPageSize ? activityId(page.rows.last()) : 0;
+            history = mergeActivityPages(history, page.rows);
+            if (!page.rows.isEmpty()) ++activityPages;
         }
-        activityError = error.isEmpty() ? QString() : "Couldn't load more activity: " + error.section('.', -1);
         emit changed();
     });
 }

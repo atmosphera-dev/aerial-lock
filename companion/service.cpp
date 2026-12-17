@@ -28,6 +28,8 @@ CompanionService::CompanionService(ConfigRepository &repository, QDBusConnection
     : QObject(parent), config(repository), bus(std::move(connection))
 {
     registerBusTypes();
+    // Qt resolves named adaptor output references by their spelling in moc.
+    qRegisterMetaType<SourceList>("Aerial::SourceList");
     new Aerial1Adaptor(this);
     progressClock.start();
     progressTimer.setSingleShot(true);
@@ -312,11 +314,36 @@ SourceList CompanionService::ListClips()
 
 SourceList CompanionService::ListActivity(qulonglong before, uint limit)
 {
-    if (limit < 1 || limit > 500) {
-        if (calledFromDBus()) sendErrorReply(QDBusError::InvalidArgs, "limit must be between 1 and 500");
+    if (!validActivityLimit(limit)) return {};
+    ActivityLog log(config.document().paths.state);
+    return activityRows(log.page(before, limit).rows);
+}
+
+QString CompanionService::ListActivityPage(qulonglong before, uint limit, qulonglong &generation, SourceList &records)
+{
+    generation = 0;
+    records.clear();
+    if (!validActivityLimit(limit)) return {};
+    ActivityLog log(config.document().paths.state);
+    const auto page = log.page(before, limit);
+    if (!page.ok) {
+        if (calledFromDBus()) sendErrorReply("org.aeriallock.Aerial1.Error." + page.error, "Could not read activity");
         return {};
     }
-    ActivityLog log(config.document().paths.state);
+    generation = page.generation;
+    records = activityRows(page.rows);
+    return page.historyId;
+}
+
+bool CompanionService::validActivityLimit(uint limit)
+{
+    if (limit >= 1 && limit <= 500) return true;
+    if (calledFromDBus()) sendErrorReply(QDBusError::InvalidArgs, "limit must be between 1 and 500");
+    return false;
+}
+
+SourceList CompanionService::activityRows(const QJsonArray &rows) const
+{
     QMap<QString, QString> names;
     for (const auto &sources : {config.document().defaultSources, config.document().effective.value("sources").toArray()})
         for (const auto &value : sources) {
@@ -324,7 +351,7 @@ SourceList CompanionService::ListActivity(qulonglong before, uint limit)
             names[source.value("id").toString()] = source.value("name").toString();
         }
     SourceList result;
-    for (const auto &value : log.page(before, limit)) {
+    for (const auto &value : rows) {
         const auto row = value.toObject();
         auto map = row.toVariantMap();
         map.remove("events"); map.remove("open"); map.remove("targets"); // Local replay state is not part of the D-Bus row.

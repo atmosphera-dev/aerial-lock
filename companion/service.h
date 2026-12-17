@@ -75,6 +75,7 @@ public slots:
     SourceList ListSources();
     SourceList ListClips();
     SourceList ListActivity(qulonglong before, uint limit);
+    QString ListActivityPage(qulonglong before, uint limit, qulonglong &generation, SourceList &records);
     void ClearActivity();
     QList<QDBusObjectPath> ListJobs();
     void Cancel(const QDBusObjectPath &job);
@@ -86,6 +87,8 @@ signals:
     void ActivityChanged();
     void JobAdded(const QDBusObjectPath &job);
 private:
+    bool validActivityLimit(uint limit);
+    SourceList activityRows(const QJsonArray &rows) const;
     void error(const ConfigTransaction &result);
     void notify();
     void queueNotification();

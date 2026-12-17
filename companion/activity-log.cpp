@@ -5,14 +5,32 @@
 #include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
+#include <QUuid>
 #include <algorithm>
+#include <fcntl.h>
 #include <limits>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace Aerial {
 namespace {
 constexpr auto marker = ".seeded";
 constexpr auto pending = ".pending";
+constexpr auto stateFile = "state.json";
+
+quint64 stateCounter(const QJsonObject &object, const QString &json, const QString &name)
+{
+    // QJsonValue can round integers outside the signed range through double.
+    // Decode the exact decimal token after validating the surrounding JSON.
+    if (!object.value(name).isDouble()) return 0;
+    const QRegularExpression member("\"" + name + "\"\\s*:\\s*([1-9][0-9]*)\\s*(?=[,}])");
+    auto matches = member.globalMatch(json);
+    if (!matches.hasNext()) return 0;
+    const auto value = matches.next().captured(1).toULongLong();
+    return matches.hasNext() ? 0 : value;
+}
 
 quint64 cursor(const QJsonObject &record)
 {
@@ -66,11 +84,78 @@ bool validRow(const QJsonObject &row)
 
 ActivityLog::ActivityLog(const QString &stateRoot) : activity(stateRoot + "/activity", true) {}
 
+int ActivityLog::lock() const
+{
+    if (!activity.attached()) return -1;
+    const int fd = activity.open(".lock", O_RDWR | O_CREAT);
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+std::optional<ActivityLog::State> ActivityLog::loadState() const
+{
+    struct stat identity{};
+    switch (activity.inspect(stateFile, identity)) {
+    case OwnedDirectory::Entry::Unsafe: return {};
+    case OwnedDirectory::Entry::File: {
+        bool ok = false;
+        const auto bytes = activity.read(stateFile, 4096, &ok);
+        if (!ok) return {};
+        const auto object = QJsonDocument::fromJson(bytes).object();
+        const auto id = object.value("historyId").toString();
+        if (object.size() != 4 || object.value("schema") != 1 || QUuid(id).isNull()) return {};
+        const auto json = QString::fromUtf8(bytes);
+        const auto generation = stateCounter(object, json, "generation");
+        const auto nextCursor = stateCounter(object, json, "nextCursor");
+        if (!generation || !nextCursor) return {};
+        return State{QUuid(id).toString(QUuid::WithoutBraces), generation, nextCursor};
+    }
+    case OwnedDirectory::Entry::Absent: break;
+    }
+    State state{QUuid::createUuid().toString(QUuid::WithoutBraces)};
+    QSet<quint64> seen;
+    for (const auto &name : segments()) {
+        bool ok = false;
+        const auto rows = readSegment(name, ok);
+        if (!ok) continue;
+        QJsonArray retained;
+        for (const auto &row : rows) {
+            const auto id = cursor(row.toObject());
+            if (id == std::numeric_limits<quint64>::max()) return {};
+            state.nextCursor = std::max(state.nextCursor, id + 1);
+            if (!seen.contains(id)) retained.append(row);
+        }
+        for (const auto &row : retained) seen.insert(cursor(row.toObject()));
+        // Legacy coalescing left stale copies in older months. Keep the
+        // newest readable copy, as legacy paging did, before sealing state.
+        if (retained.size() != rows.size() && !writeSegment(name, retained)) return {};
+    }
+    if (!writeState(state)) return {};
+    return state;
+}
+
+bool ActivityLog::writeState(const State &state) const
+{
+    const auto json = QStringLiteral(R"({"schema":1,"historyId":"%1","generation":%2,"nextCursor":%3})")
+        .arg(QUuid(state.historyId).toString(QUuid::WithoutBraces)).arg(state.generation).arg(state.nextCursor);
+    return activity.replace(stateFile, json.toUtf8());
+}
+
+bool ActivityLog::advanceGeneration(State &state) const
+{
+    if (state.generation == std::numeric_limits<quint64>::max()) return false;
+    ++state.generation;
+    // Fence older pages before changing a segment, including on interrupted writes.
+    return writeState(state);
+}
+
 QStringList ActivityLog::segments() const
 {
     static const QRegularExpression segment(R"(\A[0-9]{4}-(?:0[1-9]|1[0-2])\.json\z)");
     QStringList names;
-    for (const auto &name : QDir(activity.path()).entryList({"*.json"}, QDir::Files | QDir::NoSymLinks, QDir::Name))
+    for (const auto &name : QDir(activity.path()).entryList({"*.json"}, QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name))
         if (segment.match(name).hasMatch()) names.prepend(name);
     return names;
 }
@@ -96,12 +181,17 @@ QJsonArray ActivityLog::readSegment(const QString &name, bool &ok) const
     return ok ? rows.toArray() : QJsonArray{};
 }
 
-bool ActivityLog::preserveUnreadable(const QString &name) const
+bool ActivityLog::writeSegment(const QString &name, const QJsonArray &rows) const
+{
+    return activity.replace(name, QJsonDocument(QJsonObject{{"schema", 1}, {"records", rows}}).toJson(QJsonDocument::Compact));
+}
+
+bool ActivityLog::preserveUnreadable(const QString &name, State &state) const
 {
     struct stat identity{};
     if (!activity.identity(name, identity)) return false;
     const auto retained = name + ".unreadable-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz");
-    if (!activity.rename(name, retained, &identity)) return false;
+    if (!advanceGeneration(state) || !activity.rename(name, retained, &identity)) return false;
     qWarning("Unreadable Activity segment preserved as %s", qPrintable(retained));
     return true;
 }
@@ -130,14 +220,23 @@ QJsonObject ActivityLog::coalesceIncident(const QJsonObject &open, const QJsonOb
     return combined;
 }
 
-QJsonArray ActivityLog::page(quint64 before, uint limit) const
+ActivityLog::Page ActivityLog::page(quint64 before, uint limit) const
 {
-    if (!activity.attached() || limit == 0) return {};
+    const int fd = lock();
+    if (fd < 0) return {{}, {}, 0, false, "StorageError"};
+    const auto release = qScopeGuard([fd] { close(fd); });
+    const auto state = loadState();
+    Page result;
+    result.ok = state.has_value();
+    if (state) {
+        result.historyId = state->historyId;
+        result.generation = state->generation;
+    }
     QMap<quint64, QJsonObject> selected;
     for (const auto &name : segments()) {
         bool ok = false;
         const auto month = readSegment(name, ok);
-        if (!ok) continue;
+        if (!ok) { result.ok = false; continue; }
         for (qsizetype i = month.size(); i > 0; --i) {
             const auto record = month.at(i - 1).toObject();
             const auto id = cursor(record);
@@ -146,19 +245,26 @@ QJsonArray ActivityLog::page(quint64 before, uint limit) const
             if (selected.size() > limit) selected.erase(selected.begin());
         }
     }
-    QJsonArray result;
-    for (auto i = selected.cend(); i != selected.cbegin();) result.append(*--i);
+    for (auto i = selected.cend(); i != selected.cbegin();) result.rows.append(*--i);
+    if (!result.ok) result.error = "StorageError";
     return result;
 }
 
 bool ActivityLog::append(const QJsonObject &record, bool *changed)
 {
-    if (record.isEmpty() || !activity.attached()) return false;
+    const int fd = lock();
+    if (fd < 0) return false;
+    const auto release = qScopeGuard([fd] { close(fd); });
+    auto state = loadState();
+    return state && appendRecord(record, *state, changed);
+}
+
+bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *changed)
+{
     if (record.value("outcome").isUndefined()) return false;
     const auto at = record.value("lastAt").toInteger();
     const auto name = month(at);
     QSet<quint64> visited;
-    quint64 maximum = 0;
     QList<QPair<QString, QJsonObject>> matching;
     const auto events = record.value("events").toArray();
     for (const auto &segment : segments()) {
@@ -168,7 +274,6 @@ bool ActivityLog::append(const QJsonObject &record, bool *changed)
         for (auto it = rows.constEnd(); it != rows.constBegin();) {
             const auto row = (*--it).toObject();
             const auto id = cursor(row);
-            maximum = std::max(maximum, id);
             if (visited.contains(id)) continue;
             visited.insert(id);
             const auto prior = row.value("events").toArray();
@@ -192,7 +297,7 @@ bool ActivityLog::append(const QJsonObject &record, bool *changed)
                 row["targets"] = QJsonArray::fromStringList(remaining);
             }
             row["open"] = !remaining.isEmpty();
-            if (!writeRecord(segment, row)) return false;
+            if (!writeRecord(segment, row, state, true)) return false;
             if (changed) *changed = true;
         }
         return true;
@@ -201,34 +306,44 @@ bool ActivityLog::append(const QJsonObject &record, bool *changed)
         const auto &row = match.second;
         const auto merged = coalesceIncident(row, record);
         if (!merged.isEmpty()) {
-            if (!writeRecord(month(merged.value("lastAt").toInteger()), merged)) return false;
+            if (!writeRecord(match.first, merged, state, true)) return false;
             if (changed) *changed = true;
             return true;
         }
     }
-    if (maximum == std::numeric_limits<quint64>::max()) return false;
+    if (state.nextCursor == std::numeric_limits<quint64>::max()) return false;
     auto next = record;
-    next["id"] = QString::number(maximum + 1);
-    if (!writeRecord(name, next)) return false;
+    next["id"] = QString::number(state.nextCursor);
+    if (!validRow(next)) return false;
+    ++state.nextCursor;
+    // Reserve the cursor durably before it can appear in any segment.
+    if (!writeState(state) || !writeRecord(name, next, state, false)) return false;
     if (changed) *changed = true;
     return true;
 }
 
-bool ActivityLog::writeRecord(const QString &name, const QJsonObject &record)
+bool ActivityLog::writeRecord(const QString &name, const QJsonObject &record, State &state, bool rewrite)
 {
     if (!validRow(record)) return false;
     bool ok = false;
     auto records = readSegment(name, ok);
-    if (!ok && !preserveUnreadable(name)) return false;
+    if (!ok && !preserveUnreadable(name, state)) return false;
+    if (rewrite && ok && !advanceGeneration(state)) return false;
     for (qsizetype i = records.size(); i > 0; --i)
         if (cursor(records[i - 1].toObject()) == cursor(record)) records.removeAt(i - 1);
     records.append(record);
-    return activity.replace(name, QJsonDocument(QJsonObject{{"schema", 1}, {"records", records}}).toJson(QJsonDocument::Compact));
+    return writeSegment(name, records);
 }
 
 bool ActivityLog::clear()
 {
-    if (!activity.attached() || !activity.replace(marker, "1\n") || !removeStaged()) return false;
+    const int fd = lock();
+    if (fd < 0) return false;
+    const auto release = qScopeGuard([fd] { close(fd); });
+    auto state = loadState();
+    if (!state) return false;
+    state->historyId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!advanceGeneration(*state) || !activity.replace(marker, "1\n") || !removeStaged()) return false;
     bool cleared = true;
     for (const auto &name : segments()) {
         struct stat identity{};
@@ -239,6 +354,9 @@ bool ActivityLog::clear()
 
 bool ActivityLog::stage(const QString &jobId, const QJsonArray &records)
 {
+    const int fd = lock();
+    if (fd < 0) return false;
+    const auto release = qScopeGuard([fd] { close(fd); });
     struct stat identity{};
     const auto status = activity.inspect(pending, identity);
     if (status == OwnedDirectory::Entry::Unsafe) return false;
@@ -260,6 +378,9 @@ bool ActivityLog::removeStaged()
 
 bool ActivityLog::recoverStaged(const QJsonObject &jobs)
 {
+    const int fd = lock();
+    if (fd < 0) return false;
+    const auto release = qScopeGuard([fd] { close(fd); });
     struct stat identity{};
     switch (activity.inspect(pending, identity)) {
     case OwnedDirectory::Entry::Absent: return true;
@@ -268,9 +389,12 @@ bool ActivityLog::recoverStaged(const QJsonObject &jobs)
     }
     const auto staged = QJsonDocument::fromJson(activity.read(pending, identity.st_size)).object();
     const auto jobId = staged.value("job").toString();
-    if (jobId.isEmpty() || staged.value("schema") != 1 || !staged.value("records").isArray()) return preserveUnreadable(pending);
+    auto state = loadState();
+    if (!state) return false;
+    if (jobId.isEmpty() || staged.value("schema") != 1 || !staged.value("records").isArray())
+        return preserveUnreadable(pending, *state);
     if (jobs.value(jobId).toObject().contains("finishedAt"))
-        for (const auto &row : staged.value("records").toArray()) if (!append(row.toObject())) return false;
+        for (const auto &row : staged.value("records").toArray()) if (!appendRecord(row.toObject(), *state)) return false;
     return removeStaged();
 }
 
@@ -398,13 +522,17 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
 bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
 {
     struct stat identity{};
-    if (!activity.attached()) return false;
+    const int fd = lock();
+    if (fd < 0) return false;
+    const auto release = qScopeGuard([fd] { close(fd); });
+    auto state = loadState();
+    if (!state) return false;
     const auto namesOnDisk = segments();
     bool readable = false;
     for (const auto &name : namesOnDisk) {
         bool ok = false;
         readSegment(name, ok);
-        if (!ok) { if (!preserveUnreadable(name)) return false; }
+        if (!ok) { if (!preserveUnreadable(name, *state)) return false; }
         else readable = true;
     }
     if (activity.identity(marker, identity)) {
@@ -412,13 +540,14 @@ bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
         // All segments were quarantined. A failed reseed must be resumable too.
         if (!activity.remove(marker, identity)) return false;
     }
+    if (!jobs.isEmpty() && !advanceGeneration(*state)) return false;
     auto ordered = jobs.keys();
     std::stable_sort(ordered.begin(), ordered.end(), [&](const QString &a, const QString &b) {
         return jobs.value(a).toObject().value("finishedAt").toInteger() < jobs.value(b).toObject().value("finishedAt").toInteger();
     });
     for (const auto &id : ordered) {
         for (const auto &row : fromJob(id, jobs.value(id).toObject(), names, true))
-            if (!append(row.toObject())) return false;
+            if (!appendRecord(row.toObject(), *state)) return false;
     }
     return activity.replace(marker, "1\n");
 }

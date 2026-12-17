@@ -1,6 +1,8 @@
 #include "common/client/service-connection.h"
 #include <QDBusVirtualObject>
 #include <QDBusReply>
+#include <QDate>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -118,6 +120,14 @@ public:
                 signal << revision << QStringList{"marker"}; bus.send(signal); return true;
             }
             if (flags.value("holdRead").toBool()) { held.append(reply); return true; }
+        } else if (method == "ListActivityPage" || method == "ListActivity") {
+            reply = activityReply(message);
+            if (flags.value("holdOlderActivity").toBool() && message.arguments().first().toULongLong()) {
+                ++olderActivityHeld;
+                counts["olderActivityHeld"] = olderActivityHeld;
+                held.append(reply);
+                return true;
+            }
         } else if (method == "ListSources") {
             if (flags.value("invalidateBeforeFailedSources").toBool()) {
                 flags["invalidateBeforeFailedSources"] = false;
@@ -154,11 +164,32 @@ public:
         } else reply = message.createReply();
         bus.send(reply); return true;
     }
+    QDBusMessage activityReply(const QDBusMessage &message) const
+    {
+        const bool paged = message.member() == "ListActivityPage";
+        if (!flags.contains("activityCount") || (paged && flags.value("legacyActivity").toBool()))
+            return message.createErrorReply(QDBusError::UnknownMethod, "No activity method");
+        const auto args = message.arguments();
+        const auto before = args.first().toULongLong();
+        const auto limit = args.at(1).toUInt();
+        const auto at = QDate::currentDate().startOfDay().toSecsSinceEpoch();
+        SourceList rows;
+        for (int i = flags.value("activityCount").toInt(); i > 0 && rows.size() < limit; --i) {
+            if (before && quint64(i) >= before) continue;
+            rows.append({{"id", QString::number(i)}, {"kind", "check"}, {"outcome", "catalogue-checked"},
+                {"firstAt", at}, {"lastAt", at}, {"count", 1}});
+        }
+        QVariantList reply;
+        if (paged) reply << flags.value("activityHistoryId") << QVariant::fromValue(flags.value("activityGeneration").toULongLong());
+        reply << QVariant::fromValue(rows);
+        return message.createReply(reply);
+    }
     QDBusConnection bus;
     QString profile, revision = "r1";
     QVariantMap flags, counts;
     QList<QDBusMessage> held;
     bool sentFinished = false;
+    int olderActivityHeld = 0;
 };
 
 struct Process {

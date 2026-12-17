@@ -86,7 +86,7 @@ public:
     QVariantMap viewfinder() const;
     std::shared_ptr<PosterIndex> posterIndex() const { return posters; }
     bool activityAvailable() const { return service.snapshot().activityAvailable; }
-    bool activityMore() const { return nextActivityCursor && !loadingActivity; }
+    bool activityMore() const { return nextActivityCursor && !loadingActivity && activityReadError.isEmpty(); }
     bool decoderWarning() const { return decodeWarning.visible(); }
     QString decoderWarningError() const { return decodeWarning.error(); }
     RecentColors *recentColors() { return &recentColorModel; }
@@ -162,6 +162,8 @@ private:
     void sampleViewfinder();
     void sampleActivity(const Client::ServiceConnection::Snapshot &snapshot);
     void resetActivityPages();
+    void reloadActivityPages();
+    bool acceptsActivityPage(const Client::ServiceConnection::ActivityPage &page);
     void sampleTransferRate(const QVariantMap &transfer);
     bool videoInventoryInputsMatch() const;
     void finishVideoInventory();
@@ -180,12 +182,15 @@ private:
     TransferRate rate;
     QTimer rateExpiry;
     std::shared_ptr<PosterIndex> posters = std::make_shared<PosterIndex>();
-    QString historyOwner;
+    QString historyOwner, historyId;
     QVariantList newestHistory, history;
     quint64 activityEpoch = 0, clearingActivity = 0;
-    quint64 nextActivityCursor = 0;
-    bool loadingActivity = false, activityExtended = false;
-    QString activityError;
+    quint64 nextActivityCursor = 0, historyGeneration = 0;
+    qsizetype activityPages = 1;
+    struct ActivityReload { QVariantList rows; qsizetype pages = 1; };
+    std::optional<ActivityReload> activityReload;
+    bool loadingActivity = false, activityExtended = false, revalidateActivity = false;
+    QString activityError, activityReadError;
     QString stillMode, stillPath;
     QFutureWatcher<QVariantMap> videoReader;
     QVariantMap backgroundVideos;
