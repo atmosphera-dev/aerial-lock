@@ -590,6 +590,10 @@ target_include_directories(virtual-pointer-probe PRIVATE "${CMAKE_CURRENT_BINARY
 target_link_libraries(virtual-pointer-probe PRIVATE PkgConfig::WAYLAND)
 
 # Fake services run only on caller-created private buses.
+add_executable(lock-launcher-probe lock-launcher-probe.cpp "${AERIAL_LOCK_SOURCE}/common/lock-launcher.cpp")
+set_target_properties(lock-launcher-probe PROPERTIES AUTOMOC ON)
+target_link_libraries(lock-launcher-probe PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
+add_test(NAME lock-launcher COMMAND dbus-run-session -- "$<TARGET_FILE:lock-launcher-probe>")
 add_executable(idle-bus-fixture idle-bus-fixture.cpp "${AERIAL_LOCK_SOURCE}/common/config-document.cpp")
 target_link_libraries(idle-bus-fixture PRIVATE Qt6::Core Qt6::DBus)
 add_test(NAME idle-config

@@ -1,0 +1,216 @@
+#include "lock-launcher.h"
+#include "async-dbus.h"
+
+#include <QDBusMetaType>
+#include <QDBusVariant>
+#include <QDebug>
+#include <QProcessEnvironment>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+// systemd's a(sv), a(sasb), a(sa(sv)) signatures, not variant maps.
+using UnitProperty = std::tuple<QString, QDBusVariant>;
+using UnitProperties = QList<UnitProperty>;
+using UnitExec = std::tuple<QString, QStringList, bool>;
+using UnitExecs = QList<UnitExec>;
+using AuxiliaryUnit = std::tuple<QString, UnitProperties>;
+using AuxiliaryUnits = QList<AuxiliaryUnit>;
+Q_DECLARE_METATYPE(UnitProperty)
+Q_DECLARE_METATYPE(UnitProperties)
+Q_DECLARE_METATYPE(UnitExec)
+Q_DECLARE_METATYPE(UnitExecs)
+Q_DECLARE_METATYPE(AuxiliaryUnit)
+Q_DECLARE_METATYPE(AuxiliaryUnits)
+
+namespace Aerial {
+namespace {
+
+constexpr int BusTimeoutMs = 1000;
+
+struct LaunchContext {
+    QProcessEnvironment environment;
+    QStringList unset;
+};
+
+LaunchContext projectLaunchContext(const QProcessEnvironment &inherited,
+                                   const QString &shell, bool shellOverride)
+{
+    LaunchContext result;
+    for (const auto *name : {"HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
+                            "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
+                            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
+                            "AERIAL_LOCK_PAM_SERVICE", "AERIAL_LOCK_SHELL"}) {
+        const QString key = QString::fromLatin1(name);
+        if (key == QLatin1String("AERIAL_LOCK_SHELL")) {
+            if (shellOverride) result.environment.insert(key, shell);
+            else result.unset.append(key);
+        } else if (inherited.contains(key)) {
+            result.environment.insert(key, inherited.value(key));
+        } else result.unset.append(key);
+    }
+    return result;
+}
+
+void startUnit(QObject *context, const QDBusConnection &bus, const QByteArray &commandPath,
+               const LaunchContext &launch, const QString &prefix,
+               std::function<void(bool)> finished)
+{
+    qDBusRegisterMetaType<UnitProperty>();
+    qDBusRegisterMetaType<UnitProperties>();
+    qDBusRegisterMetaType<UnitExec>();
+    qDBusRegisterMetaType<UnitExecs>();
+    qDBusRegisterMetaType<AuxiliaryUnit>();
+    qDBusRegisterMetaType<AuxiliaryUnits>();
+    const QString path = QString::fromLocal8Bit(commandPath);
+    UnitProperties properties {
+        {QStringLiteral("ExecStart"), QDBusVariant(QVariant::fromValue(UnitExecs{{path, {path}, false}}))},
+        {QStringLiteral("Environment"), QDBusVariant(launch.environment.toStringList())},
+        {QStringLiteral("UnsetEnvironment"), QDBusVariant(launch.unset)},
+        {QStringLiteral("CollectMode"), QDBusVariant(QStringLiteral("inactive-or-failed"))},
+        {QStringLiteral("Description"), QDBusVariant(QStringLiteral("aerial-lock session lock"))}
+    };
+    static unsigned episode = 0;
+    const QString unit = QStringLiteral("aerial-lock-%1-%2.service").arg(getpid()).arg(++episode);
+    auto request = QDBusMessage::createMethodCall("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager", "StartTransientUnit");
+    request << unit << QStringLiteral("fail") << QVariant::fromValue(properties)
+            << QVariant::fromValue(AuxiliaryUnits{});
+    AsyncDBus::watch(context, bus.asyncCall(request, BusTimeoutMs),
+        [unit, prefix, finished = std::move(finished)](const QDBusMessage &reply) {
+            const bool started = reply.type() == QDBusMessage::ReplyMessage;
+            if (started) qInfo().noquote() << prefix << "started" << unit;
+            else qWarning().noquote() << prefix << "cannot start" << unit << reply.errorMessage();
+            finished(started);
+        });
+}
+
+ssize_t readLaunchPipe(int fd, void *data, size_t size)
+{
+    ssize_t count;
+    do { count = read(fd, data, size); } while (count < 0 && errno == EINTR);
+    close(fd);
+    return count;
+}
+
+[[noreturn]] void failExec(int fd, int error)
+{
+    ssize_t count;
+    do { count = write(fd, &error, sizeof(error)); } while (count < 0 && errno == EINTR);
+    _exit(127);
+}
+
+[[noreturn]] void detachedChild(int pidPipe, int errorPipe, char *const argv[],
+                                char *const environment[])
+{
+    if (setsid() < 0) failExec(errorPipe, errno);
+    const pid_t second = fork();
+    if (second < 0) failExec(errorPipe, errno);
+    if (second > 0) {
+        ssize_t count;
+        do { count = write(pidPipe, &second, sizeof(second)); } while (count < 0 && errno == EINTR);
+        _exit(count == sizeof(second) ? 0 : 1);
+    }
+
+    sigset_t empty;
+    sigemptyset(&empty);
+    if (sigprocmask(SIG_SETMASK, &empty, nullptr) < 0) failExec(errorPipe, errno);
+    const int input = open("/dev/null", O_RDONLY);
+    if (input < 0 || dup2(input, STDIN_FILENO) < 0) failExec(errorPipe, errno);
+    constexpr int execStatus = 3;
+    if (errorPipe != execStatus && dup2(errorPipe, execStatus) < 0) failExec(errorPipe, errno);
+    if (fcntl(execStatus, F_SETFD, FD_CLOEXEC) < 0) failExec(execStatus, errno);
+    if (close_range(4, ~0U, 0) < 0) failExec(execStatus, errno);
+    execve(argv[0], argv, environment);
+    failExec(execStatus, errno);
+}
+
+bool startDetached(const QByteArray &path, const LaunchContext &context, const QString &prefix)
+{
+    // Prepare byte storage before fork; the child must not call Qt or allocate.
+    std::vector<QByteArray> storage;
+    for (char **entry = environ; *entry; ++entry) {
+        const QByteArray bytes(*entry);
+        const auto key = QString::fromLocal8Bit(bytes.left(bytes.indexOf('=')));
+        // Keep unrelated values byte-for-byte, including non-text values.
+        if (!context.environment.contains(key) && !context.unset.contains(key)) storage.push_back(bytes);
+    }
+    for (const auto &entry : context.environment.toStringList()) storage.push_back(entry.toLocal8Bit());
+    std::vector<char *> environment;
+    for (auto &entry : storage) environment.push_back(entry.data());
+    environment.push_back(nullptr);
+    char **const childEnvironment = environment.data();
+    char *const argv[] = {const_cast<char *>(path.constData()), nullptr};
+    int pidPipe[2];
+    if (pipe2(pidPipe, O_CLOEXEC) != 0) {
+        qWarning().noquote() << prefix << "launch pipe failed:" << strerror(errno);
+        return false;
+    }
+    int errPipe[2];
+    if (pipe2(errPipe, O_CLOEXEC) != 0) {
+        const int error = errno;
+        close(pidPipe[0]);
+        close(pidPipe[1]);
+        qWarning().noquote() << prefix << "exec status pipe failed:" << strerror(error);
+        return false;
+    }
+    const pid_t first = fork();
+    if (first == 0) {
+        close(pidPipe[0]);
+        close(errPipe[0]);
+        detachedChild(pidPipe[1], errPipe[1], argv, childEnvironment);
+    }
+    const int forkError = errno;
+    close(pidPipe[1]);
+    close(errPipe[1]);
+    if (first < 0) {
+        close(pidPipe[0]);
+        close(errPipe[0]);
+        qWarning().noquote() << prefix << "fork failed:" << strerror(forkError);
+        return false;
+    }
+    // Reap only the intermediate child. CLOEXEC closes the separate status
+    // pipe on success; otherwise the detached child sends the failing errno.
+    while (waitpid(first, nullptr, 0) < 0 && errno == EINTR) {}
+    pid_t detached = -1;
+    const auto pidBytes = readLaunchPipe(pidPipe[0], &detached, sizeof(detached));
+    int error = 0;
+    const auto errorBytes = readLaunchPipe(errPipe[0], &error, sizeof(error));
+    if (errorBytes == sizeof(error)) {
+        qWarning().noquote() << prefix << "detached launch failed:" << strerror(error);
+        return false;
+    }
+    if (pidBytes != sizeof(detached) || errorBytes != 0) {
+        qWarning().noquote() << prefix << "detached launch failed";
+        return false;
+    }
+    qInfo().noquote() << prefix << "started detached PID" << detached;
+    return true;
+}
+
+}
+
+void launchLock(QObject *context, const QDBusConnection &bus, QByteArray commandPath,
+                const QString &shellDir, bool shellOverride, QString logPrefix,
+                std::function<void(bool)> finished)
+{
+    // An unowned systemd name must not be activated on a systemd-less bus.
+    auto request = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "NameHasOwner");
+    request << QStringLiteral("org.freedesktop.systemd1");
+    AsyncDBus::watch(context, bus.asyncCall(request, BusTimeoutMs),
+        [context, bus, path = std::move(commandPath), shellDir, shellOverride,
+         prefix = logPrefix + QLatin1Char(':'), finished = std::move(finished)](const QDBusMessage &reply) {
+            const auto launch = projectLaunchContext(QProcessEnvironment::systemEnvironment(), shellDir, shellOverride);
+            if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toBool())
+                startUnit(context, bus, path, launch, prefix, finished);
+            else
+                finished(startDetached(path, launch, prefix));
+        });
+}
+
+}

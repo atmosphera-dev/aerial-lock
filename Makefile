@@ -63,7 +63,8 @@ GUARD_OBJS := $(OBJDIR)/connection-guard.o
 CONFIG_OBJS := $(OBJDIR)/config-document.o
 CONTENT_OBJS := $(SNAPSHOT_OBJS) $(OBJDIR)/source-resolver.o $(OBJDIR)/catalogue-strings.o $(OBJDIR)/cache-store.o
 PROBE_OBJS := $(OBJDIR)/media-probe.o
-IDLE_OBJS := $(OBJDIR)/aerial-idle-main.o $(OBJDIR)/aerial-idle-proto.o $(CONFIG_OBJS)
+LOCK_LAUNCHER_OBJS := $(OBJDIR)/lock-launcher.o
+IDLE_OBJS := $(OBJDIR)/aerial-idle-main.o $(OBJDIR)/aerial-idle-proto.o $(LOCK_LAUNCHER_OBJS) $(CONFIG_OBJS)
 COMPANION_CONTENT_OBJS := $(CONTENT_OBJS) $(OBJDIR)/http-operation.o $(OBJDIR)/manifest-store.o $(OBJDIR)/local-probe.o $(OBJDIR)/transfer.o $(OBJDIR)/planner-state.o $(OBJDIR)/acquisition-planner.o $(OBJDIR)/transfer-queue.o $(OBJDIR)/activity-log.o
 COMPANION_OBJS := $(OBJDIR)/aerial-main.o $(OBJDIR)/config-repository.o $(OBJDIR)/aerial-service.o $(OBJDIR)/companion_adaptor.o $(OBJDIR)/job-object.o $(OBJDIR)/job_adaptor.o $(OBJDIR)/policy-monitor.o $(OBJDIR)/acquisition-outcome.o $(CONFIG_OBJS) $(COMPANION_CONTENT_OBJS)
 CLIENT_BUILD := $(OBJDIR)/client
@@ -310,7 +311,10 @@ idle/aerial-idle.moc: idle/aerial-idle.cpp
 $(OBJDIR)/aerial-idle-proto.o: idle/ext-idle-notify-v1-protocol.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags wayland-client) -o $@
 
-$(OBJDIR)/aerial-idle-main.o: idle/aerial-idle.cpp idle/aerial-idle.moc idle/ext-idle-notify-v1-client.h native/session-identity.h native/shell-dir.h common/config-document.h
+$(OBJDIR)/lock-launcher.o: common/lock-launcher.cpp common/lock-launcher.h common/async-dbus.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core Qt6DBus) -o $@
+
+$(OBJDIR)/aerial-idle-main.o: idle/aerial-idle.cpp idle/aerial-idle.moc idle/ext-idle-notify-v1-client.h native/session-identity.h native/shell-dir.h common/config-document.h common/lock-launcher.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< -Iidle \
 		-DAERIAL_IDLE_DATADIR='"$(DATADIR)"' -DAERIAL_IDLE_LOCK_COMMAND='"$(BINDIR)/aerial-lock"' \
 		$$(pkg-config --cflags Qt6Core Qt6DBus wayland-client) -o $@

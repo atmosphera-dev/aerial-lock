@@ -16,6 +16,10 @@ static const char *SUPERVISOR_DBUS_NAME = "org.aeriallock.Supervisor";
 static QString sessionSocketPath()
 {
     QByteArray display = qgetenv("WAYLAND_DISPLAY");
+    // An inherited descriptor has no display path to identify or pass to a
+    // detached locker. Do not mistake it for the default named socket.
+    if (display.isEmpty() && !qgetenv("WAYLAND_SOCKET").isEmpty())
+        return QString();
     if (display.isEmpty())
         display = "wayland-0";
     QString path = QString::fromLocal8Bit(display);

@@ -225,7 +225,7 @@ def paths(fixture, runtime):
     assert {p.name for p in objects} == {
         "aerial-unlock-main.o", "aerial-unlock-proto.o",
         "aerial-supervisor-main.o", "aerial-supervisor-proto.o",
-        "aerial-idle-main.o", "aerial-idle-proto.o", "connection-guard.o", "surface-input.o",
+        "aerial-idle-main.o", "aerial-idle-proto.o", "lock-launcher.o", "connection-guard.o", "surface-input.o",
         "auth-context.o", "auth-client.o", "aerial-lock-auth.o", "power-actions.o",
         "local-config.o", "config-document.o", "config-repository.o",
         "local-content.o", "companion-hint.o", "owned-directory.o", "content-snapshot.o", "clip-details.o",

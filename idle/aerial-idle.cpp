@@ -2,7 +2,6 @@
 #include <QCoreApplication>
 #include <QDBusArgument>
 #include <QDBusConnection>
-#include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
@@ -14,7 +13,6 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcessEnvironment>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <algorithm>
@@ -25,15 +23,13 @@
 #include <limits>
 #include <signal.h>
 #include <sys/signalfd.h>
-#include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
-#include <fcntl.h>
 #include <wayland-client.h>
 #include "ext-idle-notify-v1-client.h"
 #include "../native/session-identity.h"
 #include "../native/shell-dir.h"
 #include "../common/config-document.h"
+#include "../common/lock-launcher.h"
 
 #ifndef AERIAL_IDLE_DATADIR
 #define AERIAL_IDLE_DATADIR "/usr/share/aerial-lock"
@@ -52,50 +48,12 @@ static const QString Login = QStringLiteral("org.freedesktop.login1");
 static const QString ManagerPath = QStringLiteral("/org/freedesktop/login1");
 static const QString Manager = QStringLiteral("org.freedesktop.login1.Manager");
 
-// systemd's a(sv), a(sasb), a(sa(sv)) signatures, not variant maps.
-using UnitProperty = std::tuple<QString, QDBusVariant>;
-using UnitProperties = QList<UnitProperty>;
-using UnitExec = std::tuple<QString, QStringList, bool>;
-using UnitExecs = QList<UnitExec>;
-using AuxiliaryUnit = std::tuple<QString, UnitProperties>;
-using AuxiliaryUnits = QList<AuxiliaryUnit>;
-Q_DECLARE_METATYPE(UnitProperty)
-Q_DECLARE_METATYPE(UnitProperties)
-Q_DECLARE_METATYPE(UnitExec)
-Q_DECLARE_METATYPE(UnitExecs)
-Q_DECLARE_METATYPE(AuxiliaryUnit)
-Q_DECLARE_METATYPE(AuxiliaryUnits)
-
 static bool loadConfig(const QString &shell, QJsonObject &idle)
 {
     const auto document = Aerial::readConfig(Aerial::ConfigPaths::environment(shell));
     for (const auto &warning : document.diagnostics) qWarning().noquote() << "aerial-idle:" << warning;
     idle = document.effective.value("idle").toObject();
     return document.idleBundleValid;
-}
-
-struct LaunchContext {
-    QProcessEnvironment environment;
-    QStringList unset;
-};
-
-static LaunchContext projectLaunchContext(const QProcessEnvironment &inherited,
-                                         const QString &shell, bool shellOverride)
-{
-    LaunchContext result;
-    for (const auto *name : {"HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
-                            "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
-                            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
-                            "AERIAL_LOCK_PAM_SERVICE", "AERIAL_LOCK_SHELL"}) {
-        const QString key = QString::fromLatin1(name);
-        if (key == QLatin1String("AERIAL_LOCK_SHELL")) {
-            if (shellOverride) result.environment.insert(key, shell);
-            else result.unset.append(key);
-        } else if (inherited.contains(key)) {
-            result.environment.insert(key, inherited.value(key));
-        } else result.unset.append(key);
-    }
-    return result;
 }
 
 class Idle : public QObject {
@@ -188,14 +146,10 @@ private:
             m_lockQuery = false;
             if (value == "locked" || value == "engaging") return;
             m_startGrace.start();
-            // NameHasOwner avoids activating systemd on a systemd-less bus.
-            call(m_bus, QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
-                QStringLiteral("org.freedesktop.DBus"), QStringLiteral("NameHasOwner"),
-                {QStringLiteral("org.freedesktop.systemd1")}, [this](const QDBusMessage &reply) {
-                    if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toBool())
-                        startUnit();
-                    else startDetached();
-                });
+            Aerial::launchLock(this, m_bus, command(), m_shellDir, m_shellOverride,
+                               QStringLiteral("aerial-idle"), [this](bool started) {
+                if (!started) m_startGrace.stop();
+            });
         });
     }
 
@@ -203,92 +157,6 @@ private:
     {
         auto path = qgetenv("AERIAL_IDLE_LOCK_COMMAND"); // test-only; never parsed as a command line
         return path.isEmpty() ? QByteArray(AERIAL_IDLE_LOCK_COMMAND) : path;
-    }
-
-    void startUnit()
-    {
-        qDBusRegisterMetaType<UnitProperty>();
-        qDBusRegisterMetaType<UnitProperties>();
-        qDBusRegisterMetaType<UnitExec>();
-        qDBusRegisterMetaType<UnitExecs>();
-        qDBusRegisterMetaType<AuxiliaryUnit>();
-        qDBusRegisterMetaType<AuxiliaryUnits>();
-        const QString path = QString::fromLocal8Bit(command());
-        const auto context = projectLaunchContext(QProcessEnvironment::systemEnvironment(), m_shellDir, m_shellOverride);
-        UnitProperties properties {
-            {QStringLiteral("ExecStart"), QDBusVariant(QVariant::fromValue(UnitExecs{{path, {path}, false}}))},
-            {QStringLiteral("Environment"), QDBusVariant(context.environment.toStringList())},
-            {QStringLiteral("UnsetEnvironment"), QDBusVariant(context.unset)},
-            {QStringLiteral("CollectMode"), QDBusVariant(QStringLiteral("inactive-or-failed"))},
-            {QStringLiteral("Description"), QDBusVariant(QStringLiteral("aerial-lock session lock"))}
-        };
-        const QString unit = QStringLiteral("aerial-lock-%1-%2.service").arg(getpid()).arg(++m_episode);
-        call(m_bus, QStringLiteral("org.freedesktop.systemd1"), QStringLiteral("/org/freedesktop/systemd1"),
-            QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("StartTransientUnit"),
-            {unit, QStringLiteral("fail"), QVariant::fromValue(properties), QVariant::fromValue(AuxiliaryUnits{})},
-            [this, unit](const QDBusMessage &reply) {
-                if (reply.type() == QDBusMessage::ErrorMessage) {
-                    qWarning().noquote() << "aerial-idle: cannot start" << unit << reply.errorMessage();
-                    m_startGrace.stop();
-                } else qInfo().noquote() << "aerial-idle: started" << unit;
-            });
-    }
-
-    void startDetached()
-    {
-        const QByteArray path = command();
-        // Both launch routes apply the same identity projection. Detached
-        // launch also retains unrelated inherited variables. Prepare all byte
-        // storage and envp here: no Qt/allocation is safe in the forked child.
-        const auto context = projectLaunchContext(QProcessEnvironment::systemEnvironment(), m_shellDir, m_shellOverride);
-        std::vector<QByteArray> storage;
-        for (char **entry = environ; *entry; ++entry) {
-            const QByteArray bytes(*entry);
-            const auto key = QString::fromLocal8Bit(bytes.left(bytes.indexOf('=')));
-            // Keep unrelated values byte-for-byte, including non-text values
-            // which cannot round-trip through QString/toStringList on Unix.
-            if (!context.environment.contains(key) && !context.unset.contains(key)) storage.push_back(bytes);
-        }
-        for (const auto &entry : context.environment.toStringList()) storage.push_back(entry.toLocal8Bit());
-        std::vector<char *> environment;
-        for (auto &entry : storage) environment.push_back(entry.data());
-        environment.push_back(nullptr);
-        char **const childEnvironment = environment.data();
-        char *const argv[] = {const_cast<char *>(path.constData()), nullptr};
-        int channel[2];
-        if (pipe2(channel, O_CLOEXEC) != 0) { qWarning("aerial-idle: launch pipe failed"); return; }
-        const pid_t first = fork();
-        if (first == 0) {
-            close(channel[0]);
-            if (setsid() < 0) _exit(1);
-            const pid_t second = fork();
-            if (second < 0) _exit(1);
-            if (second > 0) {
-                const auto ignored = write(channel[1], &second, sizeof(second));
-                (void)ignored;
-                _exit(0);
-            }
-            // No Qt or allocation after fork. Lock and daemon never share a
-            // process group/session or a parent-child lifetime relationship.
-            sigset_t empty;
-            sigemptyset(&empty);
-            sigprocmask(SIG_SETMASK, &empty, nullptr);
-            const int input = open("/dev/null", O_RDONLY);
-            if (input < 0 || dup2(input, STDIN_FILENO) < 0) _exit(1);
-            close_range(3, ~0U, 0);
-            execve(argv[0], argv, childEnvironment);
-            _exit(127);
-        }
-        close(channel[1]);
-        if (first < 0) { close(channel[0]); qWarning("aerial-idle: fork failed"); return; }
-        // Only the intermediate fork is our child; it does no external work.
-        int status;
-        while (waitpid(first, &status, 0) < 0 && errno == EINTR) {}
-        pid_t detached = -1;
-        const auto count = read(channel[0], &detached, sizeof(detached));
-        close(channel[0]);
-        if (count == sizeof(detached)) qInfo() << "aerial-idle: started detached PID" << detached;
-        else { qWarning("aerial-idle: detached launch failed"); m_startGrace.stop(); }
     }
 
     void setupLogind()
@@ -515,7 +383,6 @@ private:
     QTimer m_poll, m_guard, m_startGrace;
     bool m_sleeping = false, m_lockQuery = false, m_stateQuery = false, m_inhibitPending = false;
     int m_logindGeneration = 0, m_sleepCycle = 0;
-    unsigned m_episode = 0;
     qulonglong m_delayUSec = DefaultDelayUSec;
     wl_display *m_display = nullptr;
     wl_registry *m_registry = nullptr;
