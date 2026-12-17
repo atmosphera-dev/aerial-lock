@@ -457,6 +457,21 @@ def auth_invalid_overrides(tree, output):
         assert not marker.exists(), "CMake evaluated a malformed override"
 
 
+def auth_cmake_consumers(tree, build, bound, expected):
+    option = f"-DPAM_MAX_RESP_SIZE={bound}" if bound is not None else "-DPAM_MAX_RESP_SIZE="
+    subprocess.run(["cmake", "-S", str(tree / "Tests"), "-B", str(build), "-G", "Ninja",
+                    "-DAERIAL_BUILD_SETTINGS=OFF", option], check=True, timeout=90)
+    subprocess.run(["cmake", "--build", str(build), "--target", "auth-limits-metadata",
+                    "auth-pam-fixture", "auth-helper-test", "auth-client-probe", "auth-context-probe",
+                    "emergency-unit"], check=True, timeout=120)
+    generator = build / "auth-limits-metadata"
+    assert json.loads(subprocess.check_output([str(generator)], text=True)) == expected
+    subprocess.run(["ctest", "--test-dir", str(build), "--output-on-failure", "-R",
+                    "^(auth-client|auth-context|auth-helper|emergency-unit)$"], check=True, timeout=120)
+    print("BUILD_CONFIG_PAM_PASS " + json.dumps(expected), flush=True)
+    return generator
+
+
 def auth(fixture, runtime):
     root, tree, a, b = fixture.locations()
     output = root / "auth-bound"
@@ -484,15 +499,7 @@ def auth(fixture, runtime):
         for name in ("gen-pam-limits", "aerial-lock-auth", "auth-client", "auth-context", "emergency-input"):
             assert "security/_pam_types.h" in (tree / "build" / (name + ".d")).read_text(), "PAM system header missing from dependencies"
         auth_make_consumers(tree, output, bound)
-        subprocess.run(["cmake", "-S", str(tree / "Tests"), "-B", str(build), "-G", "Ninja",
-                        "-DAERIAL_BUILD_SETTINGS=OFF", f"-DPAM_MAX_RESP_SIZE={bound}"], check=True, timeout=90)
-        subprocess.run(["cmake", "--build", str(build), "--target", "auth-limits-metadata",
-                        "auth-pam-fixture", "auth-helper-test", "auth-client-probe", "auth-context-probe",
-                        "emergency-unit"], check=True, timeout=120)
-        generator = build / "auth-limits-metadata"
-        assert json.loads(subprocess.check_output([str(generator)], text=True)) == expected
-        subprocess.run(["ctest", "--test-dir", str(build), "--output-on-failure", "-R",
-                        "^(auth-client|auth-context|auth-helper|emergency-unit)$"], check=True, timeout=120)
+        generator = auth_cmake_consumers(tree, build, bound, expected)
         # Exercise the actual Make helper, not only the CMake copy.
         subprocess.run([sys.executable, str(tree / "Tests/test-auth-helper.py"),
                         str(tree / "native/aerial-lock-auth"), str(build / "libauth-pam-fixture.so"),
@@ -505,8 +512,11 @@ def auth(fixture, runtime):
         assert json.loads((b / "share/aerial-lock/Config/pam-limits.json").read_text()) == expected
         assert (b / "share/aerial-lock/Modules/Lock/AuthResponseBytes.js").read_bytes() == (tree / "Modules/Lock/AuthResponseBytes.js").read_bytes()
         subprocess.run([sys.executable, str(tree / "Tests/test-auth-helper.py"),
-                        str(b / "libexec/aerial-lock/aerial-lock-auth"), str(build / "libauth-pam-fixture.so"),
-                        str(generator)], check=True, timeout=60)
+                         str(b / "libexec/aerial-lock/aerial-lock-auth"), str(build / "libauth-pam-fixture.so"),
+                         str(generator)], check=True, timeout=60)
+    for bound in (1, 2, 4, 8, 14):
+        auth_cmake_consumers(tree, build, bound, {"maxResponseSize": bound, "source": "build-override"})
+    auth_cmake_consumers(tree, build, None, default)
     auth_invalid_overrides(tree, output)
     fixture.make(b, "PAM_MAX_RESP_SIZE=")
     assert json.loads(metadata.read_text()) == default, "removing override did not restore header metadata"

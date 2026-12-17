@@ -11,6 +11,9 @@ import unittest
 
 HELPER, MODULE = map(lambda p: str(Path(p).resolve()), sys.argv[1:3])
 LIMIT = json.loads(subprocess.check_output([sys.argv[3]], text=True))["maxResponseSize"]
+PASSWORD = "fixture-answer"[:LIMIT - 1]
+VISIBLE_ANSWER = "visible\nanswer"[:LIMIT - 1]
+WRONG_ANSWER = "wrong"[:LIMIT - 1]
 sys.argv[1:] = []
 
 
@@ -61,9 +64,9 @@ class Helper(unittest.TestCase):
     def test_multi_prompt(self):
         p = self.start()
         self.prompt(p)
-        self.response(p, "fixture-answer")
+        self.response(p, PASSWORD)
         self.assertEqual(self.line(p), "P1 " + b"Visible challenge:".hex())
-        self.response(p, "visible\nanswer")
+        self.response(p, VISIBLE_ANSWER)
         self.assertEqual(self.line(p), "P0 " + b"Last challenge:".hex())
         self.response(p, "")
         self.assertEqual(self.line(p), "D success")
@@ -71,11 +74,13 @@ class Helper(unittest.TestCase):
         self.assertEqual(p.stderr.read(), b"")
 
     def test_rejected_response(self):
-        p = self.start()
+        # A one-byte buffer can carry only NUL, so exercise PAM's rejection
+        # result with another module mode and the same accepted empty response.
+        p = self.start("reject" if LIMIT == 1 else "success")
         self.prompt(p)
-        self.response(p, "wrong")
+        self.response(p, WRONG_ANSWER)
         self.line(p)
-        self.response(p, "visible\nanswer")
+        self.response(p, VISIBLE_ANSWER)
         self.line(p)
         self.response(p, "")
         self.assertEqual(self.line(p), "D failed")
@@ -102,7 +107,7 @@ class Helper(unittest.TestCase):
                 count, tail = divmod(LIMIT - 1, width)
                 self.response(p, scalar * count + "a" * tail)
                 self.assertEqual(self.line(p), "P1 " + b"Visible challenge:".hex())
-                self.response(p, "visible\nanswer")
+                self.response(p, VISIBLE_ANSWER)
                 self.assertEqual(self.line(p), "P0 " + b"Last challenge:".hex())
                 self.response(p, "")
                 # The PAM consumer checks the delivered length, not just that

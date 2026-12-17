@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -63,6 +64,9 @@ static enum auth_event run(struct auth_client *client, const char *answer, size_
 }
 int main(int argc, char **argv) {
     require(argc == 2, "fixture path");
+    const char answer[] = "fixture-answer";
+    const size_t limit = AERIAL_AUTH_MAX_RESP_SIZE - 1;
+    const size_t answer_size = sizeof(answer) - 1 < limit ? sizeof(answer) - 1 : limit;
     const char *modes[] = {"success", "failed", "max-tries", "error", "crash", "truncated",
                           "success-crash", "extra", "malformed", "oversize", "nul-prefix",
                           "pending-success", "terminal-prompt", "duplicate-prompt", "eof-no-terminal"};
@@ -75,7 +79,7 @@ int main(int argc, char **argv) {
             do { event = auth_client_step(client); } while (event == AUTH_WAIT && now_ms() < deadline);
             require(event == AUTH_MESSAGE && auth_client_response_required(client), "pending prompt");
             do { event = auth_client_step(client); } while (event == AUTH_WAIT && now_ms() < deadline);
-        } else event = run(client, "fixture-answer", 14, &messages);
+        } else event = run(client, answer, answer_size, &messages);
         if (i < 4) {
             require(event == AUTH_COMPLETE, "valid terminal protocol");
             const enum auth_result expected[] = {AUTH_SUCCESS, AUTH_FAILED, AUTH_MAX_TRIES, AUTH_ERROR};

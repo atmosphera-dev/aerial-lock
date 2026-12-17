@@ -1,4 +1,5 @@
 /* Test-only PAM module: exercises the real exec helper without account edits. */
+#include "../native/auth-limits.h"
 #include <security/pam_modules.h>
 #include <security/pam_appl.h>
 #include <stdlib.h>
@@ -11,7 +12,8 @@ static int response_matches(int index, const char *response, int argc, const cha
     if (!response) return 0;
     if (index == 2 && argc == 2 && !strcmp(argv[0], "boundary"))
         return strlen(response) == strtoul(argv[1], NULL, 10);
-    return !strcmp(response, expected[index]);
+    const size_t length = strnlen(expected[index], AERIAL_AUTH_MAX_RESP_SIZE - 1);
+    return strlen(response) == length && !memcmp(response, expected[index], length);
 }
 
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *handle, int flags, int argc, const char **argv) {
@@ -44,7 +46,7 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *handle, int flags, int argc, co
         }
     }
     free(responses);
-    return ok ? PAM_SUCCESS : PAM_AUTH_ERR;
+    return ok && strcmp(mode, "reject") != 0 ? PAM_SUCCESS : PAM_AUTH_ERR;
 }
 
 PAM_EXTERN int pam_sm_setcred(pam_handle_t *handle, int flags, int argc, const char **argv) {

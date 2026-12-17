@@ -21,6 +21,7 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     require(argc == 2, "fixture path required");
     const QString fixture = QString::fromLocal8Bit(argv[1]);
+    const auto answer = QStringLiteral("fixture-answer").left(AERIAL_AUTH_MAX_RESP_SIZE - 1);
     for (const QString &mode : {"success", "failed", "max-tries", "error", "crash", "truncated",
                                 "success-crash", "extra", "malformed", "oversize", "nul-prefix",
                                 "terminal-prompt", "eof-no-terminal"}) {
@@ -36,7 +37,7 @@ int main(int argc, char **argv) {
             if (messages == 2) require(context.messageIsError(), "error message");
             if (context.responseRequired()) {
                 require(context.responseVisible() == (messages == 4), "echo mode");
-                context.respond(messages == 3 ? "fixture-answer" : "");
+                context.respond(messages == 3 ? answer : QString());
             }
         });
         require(context.start(), "start");
@@ -76,8 +77,9 @@ int main(int argc, char **argv) {
         context.respond(response);
         require(errors.size() == 1 && completed.isEmpty() && !context.active(), "response cap includes UTF-8 bytes and rejects NUL");
     }
-    for (const QString &response : {QString(AERIAL_AUTH_MAX_RESP_SIZE - 1, 'a'),
-                                   QString((AERIAL_AUTH_MAX_RESP_SIZE - 1) / 2, QChar(0x044f))}) {
+    const auto responseBytes = AERIAL_AUTH_MAX_RESP_SIZE - 1;
+    for (const QString &response : {QString(responseBytes, 'a'),
+                                    QString(responseBytes / 2, QChar(0x044f)) + QString(responseBytes % 2, 'a')}) {
         AuthContext context(fixture, nullptr);
         context.service = "success";
         context.username = "unused-fixture-user";
