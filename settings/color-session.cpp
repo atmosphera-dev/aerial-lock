@@ -1,11 +1,13 @@
 #include "color-session.h"
 #include <QStringList>
+#include <utility>
 
 namespace Aerial::Settings {
 namespace {
 const QStringList channels{"hex", "rgbRed", "rgbGreen", "rgbBlue"};
 }
-ColorSession::ColorSession(QObject *parent) : QObject(parent)
+ColorSession::ColorSession(QObject *parent, std::function<bool(const QString &)> acceptor)
+    : QObject(parent), acceptor(std::move(acceptor))
 {
     editor.setOpaque(true);
     editor.setPlaneModel(InterActive::ColorEditState::Hsv);
@@ -62,7 +64,9 @@ bool ColorSession::apply()
     // validation of later channels when an earlier one is invalid.
     for (const auto &channel : channels) if (!editor.commit(channel)) valid = false;
     if (!valid) return false;
-    emit chosen(draft().name(QColor::HexRgb).toUpper());
+    const auto hex = draft().name(QColor::HexRgb).toUpper();
+    if (acceptor && !acceptor(hex)) return false;
+    emit chosen(hex);
     editing = false;
     emit changed();
     return true;

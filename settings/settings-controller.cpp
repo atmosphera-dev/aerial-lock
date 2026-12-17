@@ -111,14 +111,14 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     : QObject(parent), service(service), portalClient(QDBusConnection::sessionBus()), sourceController(service, portalClient),
       cacheController(service), themeCatalog(service), systemdController(QDBusConnection::sessionBus()),
       noticesModel(service, sourceController, systemdController, *cacheController.statusModel()),
-      decodeWarning(service.profilePaths()), recentColorModel(service.profilePaths().state)
+      decodeWarning(service.profilePaths()), recentColorModel(service.profilePaths().state),
+      colorEditorSession(this, [this](const QString &hex) { return chooseSolidColor(hex); })
 {
     connect(&decodeWarning, &DecodeWarning::changed, this, &SettingsController::changed);
     rateExpiry.setSingleShot(true);
     rateExpiry.setTimerType(Qt::PreciseTimer);
     connect(&rateExpiry, &QTimer::timeout, this, &SettingsController::changed);
     connect(&colorEditorSession, &ColorSession::changed, this, &SettingsController::unsavedEditsChanged);
-    connect(&colorEditorSession, &ColorSession::chosen, this, &SettingsController::chooseSolidColor);
     sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
         if (panel() != "settings") return QString("Repair the settings file before saving sources.");
         return enqueueEdit("sources", array.toVariantList(), std::move(base));
@@ -742,20 +742,20 @@ void SettingsController::startImageRequest(bool setStart)
     emit changed();
 }
 
-void SettingsController::chooseSolidColor(const QString &hex)
+bool SettingsController::chooseSolidColor(const QString &hex)
 {
-    if (panel() != "settings") return;
-    static const QRegularExpression rgb("^#[0-9a-fA-F]{6}$");
-    if (!rgb.match(hex).hasMatch()) return;
+    if (panel() != "settings") return false;
+    static const QRegularExpression rgb("\\A#[0-9a-fA-F]{6}\\z");
+    if (!rgb.match(hex).hasMatch()) return false;
     const auto color = hex.toUpper();
     const auto colorBase = editBase("backgroundColor");
     if (QColor(colorBase.effective.toString()) == QColor(color)
         && !projectEdit("backgroundColor").value("pending").toBool()) {
         recentColorModel.retry();
         if (errors.remove("backgroundColor")) emit changed();
-        return;
+        return true;
     }
-    enqueueEdit("backgroundColor", color, colorBase, SolidColorEdit{color});
+    return enqueueEdit("backgroundColor", color, colorBase, SolidColorEdit{color}).isEmpty();
 }
 
 void SettingsController::imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error)

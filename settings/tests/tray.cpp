@@ -299,9 +299,12 @@ private slots:
         QVERIFY(done);
         QSignalSpy mutations(fixture.service.get(), &Client::ServiceConnection::mutationFinished);
         QSignalSpy recent(fixture.controller->recentColors(), &RecentColors::changed);
+        clickSettingsItem(reopened, done);
         QVERIFY(session->active() && session->dirty());
         QCOMPARE(session->draft(), QColor("#223B4D"));
         QVERIFY(drawer->property("opened").toBool());
+        QCOMPARE(mutations.size(), 0);
+        QCOMPARE(recent.size(), 0);
 
         QSaveFile repaired(fixture.paths.config);
         QVERIFY(repaired.open(QIODevice::WriteOnly));

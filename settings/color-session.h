@@ -1,5 +1,6 @@
 #pragma once
 #include "../third_party/interactive/src/components/ColorEditState.h"
+#include <functional>
 
 namespace Aerial::Settings {
 class ColorSession : public QObject {
@@ -13,7 +14,7 @@ class ColorSession : public QObject {
     Q_PROPERTY(QVariantMap previewFixture READ previewFixture NOTIFY changed)
     Q_PROPERTY(int openingFocusReason READ openingFocusReason NOTIFY changed)
 public:
-    explicit ColorSession(QObject *parent = nullptr);
+    explicit ColorSession(QObject *parent = nullptr, std::function<bool(const QString &)> acceptor = {});
     InterActive::ColorEditState *model() { return &editor; }
     QColor saved() const { return baseline; }
     QColor draft() const { return editor.currentColor(); }
@@ -35,6 +36,7 @@ private:
     void acceptColorEdit(const QColor &color);
     void clearFields();
     InterActive::ColorEditState editor{this};
+    std::function<bool(const QString &)> acceptor;
     QColor baseline = Qt::black;
     QVariantMap fixture;
     int focusReason = Qt::OtherFocusReason;

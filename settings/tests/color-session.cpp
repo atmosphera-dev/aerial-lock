@@ -151,6 +151,30 @@ private slots:
         QVERIFY(!session.apply());
         QCOMPARE(chosen.size(), 1);
     }
+    void rejectedDraftSurvivesUntilAccepted()
+    {
+        bool accept = false;
+        QStringList attempts;
+        ColorSession session(nullptr, [&](const QString &hex) {
+            attempts.append(hex);
+            return accept;
+        });
+        QSignalSpy chosen(&session, &ColorSession::chosen);
+        session.begin(Qt::black, {}, Qt::OtherFocusReason);
+        session.model()->setDraft("hex", "#abc");
+        QVERIFY(!session.apply());
+        QVERIFY(session.active() && session.dirty());
+        QCOMPARE(session.draft(), QColor("#AABBCC"));
+        QCOMPARE(session.saved(), QColor(Qt::black));
+        QCOMPARE(chosen.size(), 0);
+
+        accept = true;
+        QVERIFY(session.apply());
+        QVERIFY(!session.active() && !session.dirty());
+        QCOMPARE(attempts, (QStringList{"#AABBCC", "#AABBCC"}));
+        QCOMPARE(chosen.size(), 1);
+        QCOMPARE(chosen.first().first().toString(), QString("#AABBCC"));
+    }
 };
 QTEST_GUILESS_MAIN(ColorSessionTest)
 #include "color-session.moc"

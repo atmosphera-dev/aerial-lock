@@ -977,6 +977,52 @@ private slots:
         const RecentColors reopened(paths.state);
         QCOMPARE(reopened.colors(), QStringList{"#223B4D"});
     }
+    void colorDoneRequiresSettings()
+    {
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        auto &settings = *fixture.controller;
+        auto *session = settings.colorSession();
+        QFile config(fixture.paths.config);
+        QVERIFY(config.open(QIODevice::ReadOnly));
+        const auto original = config.readAll();
+        config.close();
+        session->begin(QColor("#101A33"), {}, Qt::OtherFocusReason);
+        session->model()->setDraft("hex", "#abc");
+        QSignalSpy mutations(fixture.service.get(), &Client::ServiceConnection::mutationFinished);
+        QSignalSpy chosen(session, &ColorSession::chosen);
+        QSignalSpy recent(settings.recentColors(), &RecentColors::changed);
+        QSaveFile broken(fixture.paths.config);
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        QCOMPARE(broken.write("{broken"), 7);
+        QVERIFY(broken.commit());
+        QTRY_COMPARE(settings.panel(), QString("diagnostic"));
+        QVERIFY(!session->apply());
+        QVERIFY(session->active() && session->dirty());
+        QCOMPARE(session->draft(), QColor("#AABBCC"));
+        QCOMPARE(chosen.size(), 0);
+        QCOMPARE(mutations.size(), 0);
+        QCOMPARE(recent.size(), 0);
+
+        QSaveFile repaired(fixture.paths.config);
+        QVERIFY(repaired.open(QIODevice::WriteOnly));
+        QCOMPARE(repaired.write(original), original.size());
+        QVERIFY(repaired.commit());
+        QTRY_COMPARE(settings.panel(), QString("settings"));
+        QVERIFY(session->apply());
+        QVERIFY(!session->active() && !session->dirty());
+        QCOMPARE(chosen.size(), 1);
+        QTRY_COMPARE(mutations.size(), 1);
+        QTRY_COMPARE(recent.size(), 1);
+        QCOMPARE(fixture.service->snapshot().user.value("backgroundColor"), QJsonValue("#AABBCC"));
+        QCOMPARE(settings.recentColors()->colors(), QStringList{"#AABBCC"});
+        QVERIFY(settings.chooseSolidColor("#aabbcc"));
+        QVERIFY(!settings.chooseSolidColor("#123456\n"));
+        QVERIFY(!settings.chooseSolidColor("#12345"));
+        QVERIFY(!settings.hasUnsavedEdits());
+        QCOMPARE(mutations.size(), 1);
+        QCOMPARE(recent.size(), 1);
+    }
     void unknownColorReadbackDoesNotRecordRecent()
     {
         QTemporaryDir root; QVERIFY(root.isValid());

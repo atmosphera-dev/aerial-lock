@@ -112,7 +112,7 @@ public:
     Q_INVOKABLE void showTray(bool on) { emit trayChangeRequested(on); }
     Q_INVOKABLE void setColor(const QString &color);
     Q_INVOKABLE QString canonicalColor(const QString &color) const;
-    Q_INVOKABLE void chooseSolidColor(const QString &hex);
+    Q_INVOKABLE bool chooseSolidColor(const QString &hex);
     Q_INVOKABLE void chooseFallbackBackground(const QString &mode);
     Q_INVOKABLE void chooseImage();
     Q_INVOKABLE void refreshVideoInventory();
@@ -174,7 +174,7 @@ private:
     NoticesModel noticesModel;
     DecodeWarning decodeWarning;
     RecentColors recentColorModel;
-    ColorSession colorEditorSession{this};
+    ColorSession colorEditorSession;
     StillImageResolver wallpaper;
     ClipsModel clips;
     TransferRate rate;
