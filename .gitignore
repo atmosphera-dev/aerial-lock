@@ -41,6 +41,9 @@ idle/aerial-idle
 idle/aerial-idle.moc
 idle/ext-idle-notify-v1-client.h
 idle/ext-idle-notify-v1-protocol.c
+# Persistent Locker1 service
+locker/aerial-locker
+locker/aerial-locker.moc
 native/surface-input.moc
 native/auth-context.moc
 native/aerial-lock-auth

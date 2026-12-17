@@ -226,6 +226,7 @@ def paths(fixture, runtime):
         "aerial-unlock-main.o", "aerial-unlock-proto.o",
         "aerial-supervisor-main.o", "aerial-supervisor-proto.o",
         "aerial-idle-main.o", "aerial-idle-proto.o", "lock-launcher.o", "connection-guard.o", "surface-input.o",
+        "aerial-locker-main.o", "locker1-state.o",
         "auth-context.o", "auth-client.o", "aerial-lock-auth.o", "power-actions.o",
         "local-config.o", "config-document.o", "config-repository.o",
         "local-content.o", "companion-hint.o", "owned-directory.o", "content-snapshot.o", "clip-details.o",
@@ -541,6 +542,14 @@ def install(fixture, runtime):
         assert len(commands) == 1 and shlex.split(commands[0].removeprefix("ExecStart=")) == [str(bindir / "aerial-idle")], (label, commands)
         assert unit.stat().st_mode & 0o777 == 0o644, (label, oct(unit.stat().st_mode))
         assert (stage / bindir.relative_to("/") / "aerial-idle").is_file()
+        locker_unit = unit.with_name("aerial-locker.service")
+        locker_commands = [line for line in locker_unit.read_text().splitlines() if line.startswith("ExecStart=")]
+        assert len(locker_commands) == 1 and shlex.split(locker_commands[0].removeprefix("ExecStart=")) == [
+            str(bindir / "aerial-locker")], (label, locker_commands)
+        assert locker_unit.stat().st_mode & 0o777 == 0o644
+        assert (stage / bindir.relative_to("/") / "aerial-locker").is_file()
+        locker_xml = stage / prefix.relative_to("/") / "share/aerial-lock/dbus/app.atmosphera.Locker1.xml"
+        assert locker_xml.read_bytes() == (tree / "dbus/app.atmosphera.Locker1.xml").read_bytes()
         check_layout(stage, prefix, prefix / "libexec/aerial-lock", bindir, settings=fixture.settings, interactive_root=private)
         helper_path(stage / prefix.relative_to("/") / "lib/aerial-lock/qt-plugins/generic/libAerialLockSurfaceInput.so",
                     prefix / "libexec/aerial-lock/aerial-lock-auth", dev_helper)

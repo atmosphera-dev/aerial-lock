@@ -65,6 +65,7 @@ CONTENT_OBJS := $(SNAPSHOT_OBJS) $(OBJDIR)/source-resolver.o $(OBJDIR)/catalogue
 PROBE_OBJS := $(OBJDIR)/media-probe.o
 LOCK_LAUNCHER_OBJS := $(OBJDIR)/lock-launcher.o
 IDLE_OBJS := $(OBJDIR)/aerial-idle-main.o $(OBJDIR)/aerial-idle-proto.o $(LOCK_LAUNCHER_OBJS) $(CONFIG_OBJS)
+LOCKER_OBJS := $(OBJDIR)/aerial-locker-main.o $(OBJDIR)/locker1-state.o $(LOCK_LAUNCHER_OBJS)
 COMPANION_CONTENT_OBJS := $(CONTENT_OBJS) $(OBJDIR)/http-operation.o $(OBJDIR)/manifest-store.o $(OBJDIR)/local-probe.o $(OBJDIR)/transfer.o $(OBJDIR)/planner-state.o $(OBJDIR)/acquisition-planner.o $(OBJDIR)/transfer-queue.o $(OBJDIR)/activity-log.o
 COMPANION_OBJS := $(OBJDIR)/aerial-main.o $(OBJDIR)/config-repository.o $(OBJDIR)/aerial-service.o $(OBJDIR)/companion_adaptor.o $(OBJDIR)/job-object.o $(OBJDIR)/job_adaptor.o $(OBJDIR)/policy-monitor.o $(OBJDIR)/acquisition-outcome.o $(CONFIG_OBJS) $(COMPANION_CONTENT_OBJS)
 CLIENT_BUILD := $(OBJDIR)/client
@@ -99,11 +100,11 @@ INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
 
 .PHONY: all install uninstall dev clean pam-limits build-flags force-native-config
 
-all: pam-limits build-flags recovery/aerial-unlock supervisor/aerial-lock-supervisor idle/aerial-idle native/aerial-lock-auth emergency/aerial-lock-emergency $(GUARD_PLUGIN) $(INPUT_PLUGIN) companion/aerial companion/aerial-media-probe cli/aerialctl $(SETTINGS_TARGET)
+all: pam-limits build-flags recovery/aerial-unlock supervisor/aerial-lock-supervisor idle/aerial-idle locker/aerial-locker native/aerial-lock-auth emergency/aerial-lock-emergency $(GUARD_PLUGIN) $(INPUT_PLUGIN) companion/aerial companion/aerial-media-probe cli/aerialctl $(SETTINGS_TARGET)
 
 # Let the compiler own the complete transitive header graph. Private flags do
 # not leak into shared code-generation/config prerequisites or link commands.
-NATIVE_OBJS := $(sort $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS) $(AUTH_OBJS) $(EMERGENCY_OBJS) $(COMPANION_OBJS) $(PROBE_OBJS) $(CLI_OBJS) $(INPUT_OBJS))
+NATIVE_OBJS := $(sort $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS) $(LOCKER_OBJS) $(AUTH_OBJS) $(EMERGENCY_OBJS) $(COMPANION_OBJS) $(PROBE_OBJS) $(CLI_OBJS) $(INPUT_OBJS))
 AUTH_LIMIT_OBJS := $(AUTH_OBJS) $(EMERGENCY_OBJS) $(OBJDIR)/auth-context.o
 $(NATIVE_OBJS): private override CPPFLAGS += $(if $(filter $@,$(AUTH_LIMIT_OBJS)),$(AUTH_LIMIT_DEPFLAGS),$(NATIVE_DEPFLAGS)) $(AUTH_LIMIT_CPPFLAGS)
 -include $(wildcard $(OBJDIR)/*.d)
@@ -321,6 +322,20 @@ $(OBJDIR)/aerial-idle-main.o: idle/aerial-idle.cpp idle/aerial-idle.moc idle/ext
 
 idle/aerial-idle: $(IDLE_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(IDLE_OBJS) $$(pkg-config --libs Qt6Core Qt6DBus wayland-client)
+
+locker/aerial-locker.moc: locker/aerial-locker.cpp
+	/usr/lib/qt6/moc $< -o $@
+
+$(OBJDIR)/aerial-locker-main.o: locker/aerial-locker.cpp locker/aerial-locker.moc common/lock-launcher.h common/locker1-state.h common/async-dbus.h native/session-identity.h native/shell-dir.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< \
+		-DAERIAL_LOCKER_DATADIR='"$(DATADIR)"' -DAERIAL_LOCKER_COMMAND='"$(BINDIR)/aerial-lock"' \
+		$$(pkg-config --cflags Qt6Core Qt6DBus wayland-client) -o $@
+
+$(OBJDIR)/locker1-state.o: common/locker1-state.cpp common/locker1-state.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+locker/aerial-locker: $(LOCKER_OBJS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(LOCKER_OBJS) $$(pkg-config --libs Qt6Core Qt6DBus wayland-client)
 
 $(OBJDIR)/config-document.o: common/config-document.cpp common/config-document.h $(OBJDIR)/native-config
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
@@ -580,9 +595,13 @@ endif
 	install -m 755 recovery/aerial-unlock "$(DESTDIR)$(BINDIR)/aerial-unlock"
 	install -m 755 supervisor/aerial-lock-supervisor "$(DESTDIR)$(BINDIR)/aerial-lock-supervisor"
 	install -m 755 idle/aerial-idle "$(DESTDIR)$(BINDIR)/aerial-idle"
+	install -m 755 locker/aerial-locker "$(DESTDIR)$(BINDIR)/aerial-locker"
 	install -d "$(DESTDIR)$(PREFIX)/lib/systemd/user" "$(DESTDIR)$(DATADIR)/examples"
 	sed 's|@BINDIR@|$(BINDIR)|g' systemd/aerial-idle.service.in > $(OBJDIR)/aerial-idle.service
 	install -m 644 $(OBJDIR)/aerial-idle.service "$(DESTDIR)$(PREFIX)/lib/systemd/user/"
+	sed 's|@BINDIR@|$(BINDIR)|g' systemd/aerial-locker.service.in > $(OBJDIR)/aerial-locker.service
+	install -m 644 $(OBJDIR)/aerial-locker.service "$(DESTDIR)$(PREFIX)/lib/systemd/user/"
+	install -Dm644 dbus/app.atmosphera.Locker1.xml "$(DESTDIR)$(DATADIR)/dbus/app.atmosphera.Locker1.xml"
 ifeq ($(BUILD_SETTINGS),1)
 	sed 's|@BINDIR@|$(BINDIR)|g' systemd/aerial-tray.service.in > $(OBJDIR)/aerial-tray.service
 	install -m 644 $(OBJDIR)/aerial-tray.service "$(DESTDIR)$(PREFIX)/lib/systemd/user/"
@@ -636,6 +655,7 @@ uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/aerial-unlock"
 	rm -f "$(DESTDIR)$(BINDIR)/aerial-lock-supervisor"
 	rm -f "$(DESTDIR)$(BINDIR)/aerial-idle" "$(DESTDIR)$(PREFIX)/lib/systemd/user/aerial-idle.service"
+	rm -f "$(DESTDIR)$(BINDIR)/aerial-locker" "$(DESTDIR)$(PREFIX)/lib/systemd/user/aerial-locker.service"
 	rm -f "$(DESTDIR)$(PREFIX)/lib/systemd/user/default.target.wants/aerial.service" "$(DESTDIR)$(PREFIX)/lib/systemd/user/aerial.service"
 	rm -f "$(DESTDIR)$(PREFIX)/share/dbus-1/services/org.aeriallock.Aerial1.service"
 	rm -f "$(DESTDIR)$(LIBEXECDIR)/aerial-lock-run" "$(DESTDIR)$(PLUGINROOT)/generic/libAerialLockConnectionGuard.so"
@@ -662,9 +682,10 @@ clean:
 	rm -f native/power-actions.moc
 	rm -f $(OBJDIR)/moc-display-sleep.cpp
 	rm -f idle/aerial-idle idle/aerial-idle.moc idle/ext-idle-notify-v1-client.h idle/ext-idle-notify-v1-protocol.c
-	rm -f $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS)
+	rm -f locker/aerial-locker locker/aerial-locker.moc
+	rm -f $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS) $(LOCKER_OBJS)
 	rm -f emergency/aerial-lock-emergency emergency/ext-session-lock-v1-client.h emergency/ext-session-lock-v1-protocol.c $(EMERGENCY_OBJS)
-	rm -f $(OBJDIR)/native-config $(OBJDIR)/native-config.tmp $(OBJDIR)/aerial-idle.service
+	rm -f $(OBJDIR)/native-config $(OBJDIR)/native-config.tmp $(OBJDIR)/aerial-idle.service $(OBJDIR)/aerial-locker.service
 	rm -f "$(OBJDIR)/aerial-lock" "$(OBJDIR)/aerial-lock-fetch"
 	rm -f $(OBJDIR)/aerial.service $(OBJDIR)/org.aeriallock.Aerial1.service $(OBJDIR)/aerial-tray.service $(OBJDIR)/org.aeriallock.AerialSettings.service
 	rm -f companion/aerial $(COMPANION_OBJS) $(OBJDIR)/local-config.o $(OBJDIR)/local-config.moc $(OBJDIR)/config-repository.moc $(OBJDIR)/service.moc $(OBJDIR)/companion_adaptor.cpp $(OBJDIR)/companion_adaptor.h $(OBJDIR)/moc_companion_adaptor.cpp

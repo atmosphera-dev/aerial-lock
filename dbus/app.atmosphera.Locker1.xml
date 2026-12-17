@@ -1,0 +1,21 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="app.atmosphera.Locker1">
+    <method name="Lock"/>
+    <property name="Version" type="i" access="read"/>
+    <method name="LockRequest">
+      <arg name="request_id" type="s" direction="in"/>
+    </method>
+    <method name="RequestState">
+      <arg name="request_id" type="s" direction="in"/>
+      <arg name="state" type="s" direction="out"/>
+    </method>
+    <signal name="Secured">
+      <arg name="request_id" type="s"/>
+    </signal>
+    <signal name="Unlocked">
+      <arg name="request_id" type="s"/>
+    </signal>
+  </interface>
+</node>
