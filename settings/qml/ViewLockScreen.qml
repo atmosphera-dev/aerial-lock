@@ -147,14 +147,17 @@ ViewPage {
     function updatePreviewTime(): void {
         if (live) sampleTime = clockTime
     }
+    function refreshWhenVisible(): void {
+        if (!root.visible) return
+        wallClock.refresh()
+        root.controller.refreshWallpaper()
+        root.controller.refreshVideoInventory()
+    }
     onClockTimeChanged: updatePreviewTime()
     onLiveChanged: updatePreviewTime()
     Component.onCompleted: sampleTime = clockTime
-    onVisibleChanged: if (visible) {
-        wallClock.refresh()
-        controller.refreshWallpaper()
-        controller.refreshVideoInventory()
-    }
+    // Wallpaper refresh emits changed; do not re-enter the visibility binding.
+    onVisibleChanged: if (root.visible) Qt.callLater(root.refreshWhenVisible)
     Timer { interval: 5000; running: root.visible; repeat: true; onTriggered: root.controller.refreshVideoInventory() }
     onIdleSecondsChanged: if (idleSeconds > 0) savedIdleSeconds = idleSeconds
     function idleDuration(seconds: real): string {

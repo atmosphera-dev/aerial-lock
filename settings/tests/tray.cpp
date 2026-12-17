@@ -257,6 +257,63 @@ private slots:
         QVERIFY(session->active());
         session->cancel();
     }
+    void colorDraftSurvivesDiagnosticReopen()
+    {
+        PeerProcess peer;
+        QVERIFY(peer.ready());
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        TrayController tray(*fixture.controller, QDBusConnection::sessionBus(), nullptr, [] { return true; });
+        connect(&tray, &TrayController::changed, fixture.controller.get(), [&] {
+            fixture.controller->setTrayKeepsAlive(tray.keepsAlive());
+        });
+        tray.show();
+        QTRY_VERIFY(tray.keepsAlive());
+        WindowController window(*fixture.controller);
+        window.open({}, SettingsController::LockPage);
+        const auto first = QPointer<QQuickWindow>(settingsWindow());
+        QVERIFY(first);
+        auto *session = fixture.controller->colorSession();
+        session->begin(QColor("#101A33"), {}, Qt::OtherFocusReason);
+        session->selectColor(QColor("#223B4D"));
+        first->close();
+        QTRY_VERIFY(first.isNull());
+        QVERIFY(session->active() && session->dirty() && !session->attached());
+
+        QFile config(fixture.paths.config);
+        QVERIFY(config.open(QIODevice::ReadOnly));
+        const auto original = config.readAll();
+        config.close();
+        QSaveFile broken(fixture.paths.config);
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        QCOMPARE(broken.write("{broken"), 7);
+        QVERIFY(broken.commit());
+        QTRY_COMPARE(window.panel(), QString("diagnostic"));
+        window.open();
+        auto *reopened = settingsWindow();
+        QVERIFY(reopened);
+        auto *drawer = reopened->findChild<QObject *>("colorDrawer");
+        QVERIFY(drawer);
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        auto *done = reopened->findChild<QQuickItem *>("applyColor");
+        QVERIFY(done);
+        QSignalSpy mutations(fixture.service.get(), &Client::ServiceConnection::mutationFinished);
+        QSignalSpy recent(fixture.controller->recentColors(), &RecentColors::changed);
+        QVERIFY(session->active() && session->dirty());
+        QCOMPARE(session->draft(), QColor("#223B4D"));
+        QVERIFY(drawer->property("opened").toBool());
+
+        QSaveFile repaired(fixture.paths.config);
+        QVERIFY(repaired.open(QIODevice::WriteOnly));
+        QCOMPARE(repaired.write(original), original.size());
+        QVERIFY(repaired.commit());
+        QTRY_COMPARE(window.panel(), QString("settings"));
+        clickSettingsItem(reopened, done);
+        QTRY_VERIFY(!session->active() && !drawer->property("visible").toBool());
+        QTRY_COMPARE(mutations.size(), 1);
+        QTRY_COMPARE(recent.size(), 1);
+        QCOMPARE(fixture.service->snapshot().user.value("backgroundColor"), QJsonValue("#223B4D"));
+    }
     void pendingColorTextRequiresDiscardWithoutTray()
     {
         Fixture f; QVERIFY(f.start());
