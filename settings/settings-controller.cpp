@@ -58,6 +58,21 @@ QJsonValue leaf(QJsonObject object, const QString &key)
     return value;
 }
 
+void advanceOwnedFields(EditBase &target, const EditBase &fresh, const QVariantMap &confirmedPatch)
+{
+    const auto copy = [&confirmedPatch](const QJsonValue &before, const QJsonValue &after) {
+        auto result = before.toObject();
+        const auto confirmed = after.toObject();
+        for (auto it = confirmedPatch.cbegin(); it != confirmedPatch.cend(); ++it) {
+            // An undefined value removes a deleted member from the baseline.
+            result.insert(it.key(), confirmed.value(it.key()));
+        }
+        return result;
+    };
+    target.user = copy(target.user, fresh.user);
+    target.effective = copy(target.effective, fresh.effective);
+}
+
 QString themeId(const QString &theme) { return theme.endsWith(".qml") ? theme.chopped(4) : theme; }
 QString encoded(const QVariant &value)
 {
@@ -580,9 +595,14 @@ void SettingsController::advanceEditBaselines(const Edit &edit, const EditBase &
 {
     // A newer intent for this key may have started while our write was pending.
     // Only confirmed local writes advance its baseline, never an external edit.
-    if (queued.contains(edit.key)) queued[edit.key].base = fresh;
+    const auto patch = QJsonValue::fromVariant(edit.value);
+    const auto advance = [&patch, &fresh](EditBase &base) {
+        if (patch.isObject()) advanceOwnedFields(base, fresh, patch.toObject().toVariantMap());
+        else base = fresh;
+    };
+    if (queued.contains(edit.key)) advance(queued[edit.key].base);
     if (edit.key == "fallbackBackground" && imageRequest && !(imageRequestBase != edit.base))
-        imageRequestBase = fresh;
+        advance(imageRequestBase);
 }
 QVariantMap SettingsController::controls() const
 {

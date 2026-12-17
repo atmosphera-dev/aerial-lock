@@ -251,7 +251,7 @@ add_executable(settings-tray-probe "${AERIAL_LOCK_SOURCE}/settings/tests/tray.cp
 set_target_properties(settings-tray-probe PROPERTIES AUTOMOC ON)
 target_link_libraries(settings-tray-probe PRIVATE aerial-settings-core aerial-settings-resources Qt6::Test)
 target_compile_definitions(settings-tray-probe PRIVATE AERIAL_SETTINGS_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
-add_dependencies(settings-desktop-probe settings-tray-probe)
+add_dependencies(settings-desktop-probe settings-tray-probe settings-client-probe)
 add_test(NAME settings-tray COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-tray-probe>")
 add_test(NAME settings-tray-discovery COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-settings-discovery.py" "$<TARGET_FILE:settings-tray-probe>" --discovery)
 add_executable(settings-units-probe "${AERIAL_LOCK_SOURCE}/settings/tests/units.cpp")

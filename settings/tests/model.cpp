@@ -13,22 +13,6 @@ using namespace Aerial;
 using namespace Aerial::Settings;
 using namespace Aerial::Settings::Test;
 namespace {
-struct SettingsPeer {
-    QProcess process;
-    bool start(const ConfigPaths &paths)
-    {
-        process.start(QCoreApplication::applicationDirPath() + "/settings-client-probe", {"--peer", readConfig(paths).profile, QString::number(QCoreApplication::applicationPid())});
-        return process.waitForStarted() && process.waitForReadyRead() && process.readAllStandardOutput().trimmed() == "READY";
-    }
-    ~SettingsPeer() { if (process.state() != QProcess::NotRunning) { process.terminate(); process.waitForFinished(5000); } }
-    QVariantMap call(const QString &method, const QVariantMap &flags = {})
-    {
-        auto message = QDBusMessage::createMethodCall("org.aeriallock.TestPeer.p" + QString::number(process.processId()), "/control", "org.aeriallock.TestPeer", method);
-        if (method == "Configure") message << flags;
-        return QDBusReply<QVariantMap>(QDBusConnection::sessionBus().call(message)).value();
-    }
-    int count(const QString &method) { return call("Stats").value(method).toInt(); }
-};
 const QString interval = "acquisition.checkIntervalSeconds";
 
 bool publishActivityFixture(Fixture &fixture, int count)
@@ -81,6 +65,55 @@ private slots:
         QVERIFY(!mergePatchSatisfied(saved, QJsonObject{{"mode", "image"}, {"imagePath", "/different.png"}}));
         QVERIFY(mergePatchSatisfied(42, 42));
         QVERIFY(!mergePatchSatisfied(42, "42"));
+    }
+
+    void ownedFieldsRetainQueuedConflicts_data()
+    {
+        QTest::addColumn<QJsonObject>("confirmed");
+        QTest::addColumn<QJsonObject>("queued");
+        QTest::addColumn<QJsonObject>("observed");
+        QTest::newRow("mode-before-image")
+            << QJsonObject{{"mode", "desktop"}} << QJsonObject{{"imagePath", "/selected.png"}}
+            << QJsonObject{{"mode", "desktop"}, {"imagePath", "/external.png"}};
+        QTest::newRow("image-before-mode")
+            << QJsonObject{{"imagePath", "/selected.png"}} << QJsonObject{{"mode", "desktop"}}
+            << QJsonObject{{"mode", "image"}, {"imagePath", "/selected.png"}};
+        QTest::newRow("deleted-mode-before-image")
+            << QJsonObject{{"mode", QJsonValue::Null}} << QJsonObject{{"imagePath", "/selected.png"}}
+            << QJsonObject{{"imagePath", "/external.png"}};
+    }
+
+    void ownedFieldsRetainQueuedConflicts()
+    {
+        QFETCH(QJsonObject, confirmed);
+        QFETCH(QJsonObject, queued);
+        QFETCH(QJsonObject, observed);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        const auto document = [](const QJsonObject &background) {
+            return QString::fromUtf8(QJsonDocument(QJsonObject{{"fallbackBackground", background}}).toJson(QJsonDocument::Compact));
+        };
+        peer.call("Configure", {{"settings", document({{"mode", "solid"}, {"imagePath", "/before.png"}})}, {"holdWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(service.ready());
+
+        settings.edit("fallbackBackground", confirmed.toVariantMap());
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        settings.edit("fallbackBackground", queued.toVariantMap());
+        QVERIFY(settings.controls().value("fallbackBackground").toMap().value("pending").toBool());
+        // Release the first write's r2 reply only after producing the external r3 snapshot.
+        peer.call("Configure", {{"settings", document(observed)}, {"revision", "r3"}, {"holdWrite", false}});
+        peer.call("Release");
+        QTRY_VERIFY(!settings.controls().value("fallbackBackground").toMap().value("pending").toBool());
+        QVERIFY(settings.controls().value("fallbackBackground").toMap().value("error").toString().contains("Changed elsewhere"));
+        QCOMPARE(service.snapshot().user.value("fallbackBackground").toObject(), observed);
+        QCOMPARE(peer.count("UpdateSettings"), 1);
     }
 
     void storageDriveAndLimit()

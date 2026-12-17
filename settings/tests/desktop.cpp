@@ -414,6 +414,50 @@ private slots:
         QTRY_COMPARE(selected(), (QJsonObject{{"mode", "image"}, {"imagePath", path}}));
         QVERIFY(control().value("error").toString().isEmpty());
     }
+    void imageChooserKeepsExternalPathAfterModeConfirmation()
+    {
+        PeerProcess portal;
+        QVERIFY(portal.ready());
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const Aerial::ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        Test::SettingsPeer companion;
+        QVERIFY(companion.start(paths));
+        companion.call("Configure", {{"settings", R"({"fallbackBackground":{"mode":"solid","imagePath":"/before.png"}})"},
+                                      {"holdWrite", true}});
+        Aerial::Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(service.ready());
+        QSignalSpy mutations(&service, &Aerial::Client::ServiceConnection::mutationFinished);
+        QSignalSpy finished(settings.portal(), &PortalClient::finished);
+        portal.configure({{"mode", "late"}, {"uri", "file:///selection.png"}});
+        const auto retirePortal = qScopeGuard([&] {
+            if (!finished.isEmpty()) return;
+            portal.call("Late");
+            (void)QTest::qWaitFor([&] { return !finished.isEmpty(); }, 5000);
+        });
+        settings.chooseFallbackBackground("desktop");
+        settings.chooseImage();
+        QTRY_COMPARE(companion.count("UpdateSettings"), 1);
+        QTRY_COMPARE(portal.calls().count("FileChooser.OpenFile"), 1);
+
+        companion.call("Configure", {{"settings", R"({"fallbackBackground":{"mode":"desktop","imagePath":"/external.png"}})"},
+                                      {"revision", "r3"}, {"holdWrite", false}});
+        companion.call("Release");
+        const auto selected = [&] { return service.snapshot().user.value("fallbackBackground").toObject(); };
+        const auto control = [&] { return settings.controls().value("fallbackBackground").toMap(); };
+        QTRY_COMPARE(selected().value("mode"), QJsonValue("desktop"));
+        QTRY_COMPARE(mutations.size(), 1);
+        QVERIFY(mutations.first().at(2).toString().isEmpty());
+        portal.call("Late");
+        QTRY_COMPARE(finished.size(), 1);
+        QTRY_VERIFY(!control().value("pending").toBool());
+        QVERIFY(control().value("error").toString().contains("Changed elsewhere"));
+        QCOMPARE(selected().value("imagePath"), QJsonValue("/external.png"));
+        QCOMPARE(companion.count("UpdateSettings"), 1);
+    }
     void savedDesktopWallpaper()
     {
         Test::Fixture fixture; QVERIFY(fixture.start());

@@ -1,12 +1,32 @@
 #pragma once
 #include "settings-controller.h"
 #include <QDir>
+#include <QDBusReply>
 #include <QFile>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 namespace Aerial::Settings::Test {
+struct SettingsPeer {
+    QProcess process;
+    bool start(const ConfigPaths &paths)
+    {
+        process.start(QCoreApplication::applicationDirPath() + "/settings-client-probe",
+            {"--peer", readConfig(paths).profile, QString::number(QCoreApplication::applicationPid())});
+        return process.waitForStarted() && process.waitForReadyRead() && process.readAllStandardOutput().trimmed() == "READY";
+    }
+    ~SettingsPeer() { if (process.state() != QProcess::NotRunning) { process.terminate(); process.waitForFinished(5000); } }
+    QVariantMap call(const QString &method, const QVariantMap &flags = {})
+    {
+        auto message = QDBusMessage::createMethodCall("org.aeriallock.TestPeer.p" + QString::number(process.processId()),
+            "/control", "org.aeriallock.TestPeer", method);
+        if (method == "Configure") message << flags;
+        return QDBusReply<QVariantMap>(QDBusConnection::sessionBus().call(message)).value();
+    }
+    int count(const QString &method) { return call("Stats").value(method).toInt(); }
+};
+
 struct Fixture {
     QTemporaryDir root;
     QProcess daemon;
