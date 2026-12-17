@@ -6,6 +6,8 @@ import "Services" as Services
 ShellRoot {
     id: root
     property int exitCode: 0
+    property bool reportExitPending: false
+    property bool exitFromBackstop: false
     // Construct-time test injection only, never sourced from configuration.
     property var sessionLockOverride: null
 
@@ -18,6 +20,32 @@ ShellRoot {
     function startupFailure() {
         root.exitCode = 72
         deferredQuit.start()
+    }
+    function exitAfterReport(fromBackstop) {
+        if (fromBackstop) {
+            deferredQuit.stop()
+            root.exitFromBackstop = true
+        }
+        if (engagementReport.settled) {
+            root.finishExit()
+        } else {
+            root.reportExitPending = true
+            reportQuitLimit.start()
+        }
+    }
+    function finishExit() {
+        root.reportExitPending = false
+        reportQuitLimit.stop()
+        if (root.exitFromBackstop) {
+            Services.Logger.w("lock-state", "locker running -> exiting reason="
+                              + (root.exitCode === 0 ? "release-confirmed-backstop" : "release-unconfirmed")
+                              + " exit-code=" + root.exitCode)
+        } else {
+            // Retire the producer only after the native notification returns.
+            lockLoader.active = false
+            Services.Logger.i("lock-state", "locker running -> exiting reason=exit-code-" + root.exitCode)
+        }
+        Qt.exit(root.exitCode)
     }
     Component.onCompleted: {
         if (!root.guardReady() || !root.inputReady()) {
@@ -91,14 +119,12 @@ ShellRoot {
         id: deferredQuit
         interval: 0
         repeat: false
-        onTriggered: {
-            // Retire the producer only after its release/native-notification
-            // stack returns. Loader deactivation clears the QML context now,
-            // even though the Lock QObject itself is deleted later.
-            lockLoader.active = false
-            Services.Logger.i("lock-state", "locker running -> exiting reason=exit-code-" + root.exitCode)
-            Qt.exit(root.exitCode)
-        }
+        onTriggered: root.exitAfterReport(false)
+    }
+    Timer {
+        id: reportQuitLimit
+        interval: 250
+        onTriggered: root.finishExit()
     }
 
     function maybeLock() {
@@ -147,8 +173,14 @@ ShellRoot {
     // from the mere fact that this process runs.
     readonly property LockModule.Lock lock: lockLoader.item as LockModule.Lock
     Services.EngagementReport {
+        id: engagementReport
         path: Quickshell.env("AERIAL_LOCK_ENGAGEMENT_SOCKET") || ""
         secure: root.lock !== null && root.lock.secure
+        authenticatedUnlock: root.lock !== null && root.lock.authenticatedUnlock
+        onSettledChanged: {
+            if (settled && root.reportExitPending)
+                root.finishExit()
+        }
         onReleaseRequested: {
             if (root.lock !== null)
                 root.lock.release()
@@ -164,10 +196,7 @@ ShellRoot {
             // A final direct observation may confirm release without a signal.
             if (root.lock !== null)
                 root.lock.observeRelease()
-            Services.Logger.w("lock-state", "locker running -> exiting reason="
-                              + (root.exitCode === 0 ? "release-confirmed-backstop" : "release-unconfirmed")
-                              + " exit-code=" + root.exitCode)
-            Qt.exit(root.exitCode)
+            root.exitAfterReport(true)
         }
     }
 

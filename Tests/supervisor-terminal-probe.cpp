@@ -10,7 +10,7 @@ int main(int argc, char **argv)
     Supervisor supervisor(sessionSocketPath());
     auto bus = QDBusConnection::sessionBus();
     if (!bus.registerObject(QString::fromLatin1(SUPERVISOR_OBJECT_PATH), &supervisor,
-                            QDBusConnection::ExportScriptableSlots)
+                            QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)
         || !bus.registerService(supervisorServiceName(sessionSocketPath())))
         return 1;
     supervisor.start();

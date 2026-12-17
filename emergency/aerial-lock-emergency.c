@@ -52,9 +52,23 @@ void locker_cancel(struct locker *app) {
     app->prompted=false; app->busy=app->auth!=NULL;
     locker_changed(app);
 }
+static void report_authenticated_release(struct locker *app) {
+    if (!app->authenticated || app->control<0 || app->control_connecting || app->report_offset!=7) return;
+    const char report[]="unlocked\n";
+    size_t sent=0;
+    /* At most one non-interrupted write per byte. Allow the same bounded
+     * number of EINTR retries; never wait for a full supervisor socket. */
+    for (size_t calls=0; sent<sizeof(report)-1 && calls<2*(sizeof(report)-1); ++calls) {
+        ssize_t n=send(app->control,report+sent,sizeof(report)-1-sent,MSG_NOSIGNAL|MSG_DONTWAIT);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) break;
+        sent+=(size_t)n;
+    }
+}
 static void release_done(void *data,struct wl_callback *callback,uint32_t serial) {
     (void)serial; struct locker *app=data;
     wl_callback_destroy(callback); app->sync=NULL;
+    report_authenticated_release(app);
     locker_stop(app,0,"release-confirmed");
 }
 static const struct wl_callback_listener release_listener={.done=release_done};
@@ -115,7 +129,10 @@ static void auth_step(struct locker *app,int64_t now) {
     } while (event==AUTH_MESSAGE);
     if (event==AUTH_COMPLETE) {
         bool success=auth_client_result(app->auth)==AUTH_SUCCESS;
-        if (success) locker_release(app,"auth-success");
+        if (success) {
+            app->authenticated=true;
+            locker_release(app,"auth-success");
+        }
         else { locker_error(app,auth_client_result(app->auth)==AUTH_ERROR?"auth-error":"auth-failed"); locker_cancel(app); }
     } else if (event==AUTH_BROKEN || (app->busy && now>=app->auth_deadline)) {
         locker_error(app,event==AUTH_BROKEN?"helper-protocol-error":"helper-timeout"); locker_cancel(app);

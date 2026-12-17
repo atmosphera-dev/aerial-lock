@@ -94,6 +94,7 @@ static const int DUPLICATE_UNCONFIRMED_EXIT = 4;
 // Passed to each locker attempt: where to report its lock confirmation.
 static const char *ENGAGEMENT_SOCKET_ENV = "AERIAL_LOCK_ENGAGEMENT_SOCKET";
 static const QByteArray ENGAGEMENT_LOCKED_REPORT = QByteArrayLiteral("locked\n");
+static const QByteArray AUTHENTICATED_UNLOCK_REPORT = QByteArrayLiteral("unlocked\n");
 static const QByteArray RELEASE_REQUEST = QByteArrayLiteral("release\n");
 
 // The signal handler only writes to a nonblocking pipe. Qt and the release
@@ -211,12 +212,32 @@ public slots:
     // org.aeriallock.Supervisor.State — this episode's actual lock state.
     Q_SCRIPTABLE QString State() const { return stateName(m_state); }
 
+    Q_SCRIPTABLE QString Outcome() const
+    {
+        switch (m_state) {
+        case LockState::Locked:
+            return QStringLiteral("locked");
+        case LockState::Engaging:
+            return m_authenticatedUnlock ? QStringLiteral("unlocking") : QStringLiteral("engaging");
+        case LockState::Ended:
+            if (m_authenticatedUnlock && !m_releaseRequested && !m_purgeRequested)
+                return QStringLiteral("unlocked");
+            break;
+        case LockState::Failed:
+            break;
+        }
+        return QStringLiteral("failed");
+    }
+
     Q_SCRIPTABLE void Release()
     {
         if (!requestRelease(QStringLiteral("D-Bus")) && calledFromDBus())
             sendErrorReply(QStringLiteral("org.aeriallock.Supervisor.Error.NotLocked"),
                            QStringLiteral("This episode is not locked"));
     }
+
+signals:
+    Q_SCRIPTABLE void EpisodeStateChanged(const QString &state);
 
 private:
     bool requestRelease(const QString &via)
@@ -277,6 +298,9 @@ private:
         // A new attempt has confirmed nothing yet, whatever an earlier one did.
         closeReport();
         m_reportAccepted = false;
+        m_authenticatedUnlock = false;
+        m_attemptLocked = false;
+        m_attemptPid = 0;
         m_releaseDelivered = false;
         m_releaseOffset = 0;
         setState(LockState::Engaging, QStringLiteral("launch"));
@@ -339,6 +363,9 @@ private:
             : RecoveryChannel::address(QFile::encodeName(m_sessionSocket).constData(), m_recoveryAddress);
         m_child->setProcessEnvironment(env);
         QProcess *const child = m_child;
+        connect(child, &QProcess::started, this, [this, child] {
+            if (child == m_child) m_attemptPid = child->processId();
+        });
         connect(m_child, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                 this, [this, child](int code, QProcess::ExitStatus status) {
             if (child == m_child) onChildFinished(code, status);
@@ -377,6 +404,10 @@ private:
     void onChildFinished(int exitCode, QProcess::ExitStatus status)
     {
         if (m_attemptSettled) return;
+        // QProcess can notify exit before either socket notifier runs, even
+        // when the direct child connected and sent both lines before exiting.
+        if (m_listenFd >= 0) acceptReports();
+        drainReport();
         m_attemptSettled = true;
         QProcess *const completed = m_child;
         m_child = nullptr;
@@ -434,9 +465,12 @@ private:
             // invalidation (another client owns it) — all mean "do not
             // respawn".
             log("clean exit — done");
-            finishEpisode(0);
+            finishEpisode(0, m_authenticatedUnlock);
             return;
         }
+
+        if (m_authenticatedUnlock)
+            setState(LockState::Engaging, QStringLiteral("authenticated-attempt-failed"));
 
         // Abnormal death. The correct response to an abnormal death while
         // locked is a respawn.
@@ -509,29 +543,39 @@ private:
         }
     }
 
-    void finishEpisode(int code)
+    void finishEpisode(int code, bool authenticatedUnlock = false)
     {
         closeReport();
         setState(code == 0 ? LockState::Ended : LockState::Failed,
-                 QStringLiteral("exit-code-%1").arg(code));
+                 QStringLiteral("exit-code-%1").arg(code), authenticatedUnlock);
+        // The terminal signal must reach the daemon before this connection
+        // vanishes. A blocking bus call fences it without reentering Qt.
+        auto message = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                      "org.freedesktop.DBus", "GetId");
+        QDBusConnection::sessionBus().call(message, QDBus::Block, 500);
         if (isHyprland()) updateHyprlandRestoreFlag(false);
         QCoreApplication::exit(code);
     }
 
-    void setState(LockState state, const QString &reason)
+    void setState(LockState state, const QString &reason, bool authenticatedUnlock = false)
     {
-        if (m_state == state) return;
-        const QString old = stateName(m_state);
+        const auto priorState = m_state;
+        const QString priorOutcome = Outcome();
         m_state = state;
-        log(QStringLiteral("state: %1 (supervisor %2 -> %1 reason=%3)")
-                .arg(stateName(state), old, reason));
+        m_authenticatedUnlock = authenticatedUnlock;
+        if (m_state != priorState)
+            log(QStringLiteral("state: %1 (supervisor %2 -> %1 reason=%3)")
+                    .arg(stateName(state), stateName(priorState), reason));
+        const QString outcome = Outcome();
+        if (outcome != priorOutcome) emit EpisodeStateChanged(outcome);
     }
 
     // ---- engagement channel -------------------------------------------------
     // A private Unix socket under $XDG_RUNTIME_DIR/aerial-lock (the runner's
     // 0700 per-user directory). Only a connection whose SO_PEERCRED process is
-    // the current attempt's child is accepted, once per attempt; it confirms
-    // the lock by sending exactly "locked\n" and withdraws it by closing.
+    // the current attempt's child is accepted, once per attempt. It sends
+    // "locked\n", then either withdraws by closing or sends "unlocked\n"
+    // after a PAM-authorized protocol release.
 
     static QByteArray channelBase()
     {
@@ -631,7 +675,7 @@ private:
             socklen_t size = sizeof(peer);
             const bool known = ::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0
                 && size == sizeof(peer);
-            const qint64 child = m_child && !m_attemptSettled ? m_child->processId() : 0;
+            const qint64 child = m_attemptSettled ? 0 : m_attemptPid;
             if (!known || peer.uid != getuid() || child <= 0 || qint64(peer.pid) != child) {
                 log(QStringLiteral("ignored an engagement report from pid %1: not the current locker")
                         .arg(known ? qint64(peer.pid) : -1));
@@ -647,41 +691,60 @@ private:
             m_reportFd = fd;
             m_reportBuffer.clear();
             m_reportNotifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
-            connect(m_reportNotifier, &QSocketNotifier::activated, this, [this] { readReport(); });
+            connect(m_reportNotifier, &QSocketNotifier::activated, this, [this] { drainReport(); });
         }
     }
 
-    void readReport()
+    void drainReport()
     {
         char chunk[64];
-        for (;;) {
+        bool unlockSeen = false;
+        while (m_reportFd >= 0) {
             const ssize_t count = ::recv(m_reportFd, chunk, sizeof(chunk), 0);
-            if (count < 0) {
-                if (errno == EINTR) continue;
-                if (errno == EAGAIN || errno == EWOULDBLOCK) return;
-                withdrawReport(QStringLiteral("report connection failed"));
+            if (count <= 0) {
+                if (count < 0 && errno == EINTR) continue;
+                const bool wouldBlock = count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+                if (unlockSeen && (count == 0 || wouldBlock)) {
+                    closeReport();
+                    setState(LockState::Engaging, QStringLiteral("authenticated-unlock"), true);
+                } else if (!wouldBlock) {
+                    withdrawReport(count == 0 ? QStringLiteral("the locker withdrew its lock confirmation")
+                                             : QStringLiteral("report connection failed"));
+                }
                 return;
             }
-            if (count == 0) {
-                withdrawReport(QStringLiteral("the locker withdrew its lock confirmation"));
-                return;
-            }
-            m_reportBuffer.append(chunk, count);
-            // Exactly one "locked\n" per attempt; anything else is a protocol
-            // violation and never counts as engagement.
-            if (m_state == LockState::Locked || !ENGAGEMENT_LOCKED_REPORT.startsWith(m_reportBuffer)) {
-                withdrawReport(QStringLiteral("malformed engagement report"));
-                return;
-            }
-            if (m_reportBuffer == ENGAGEMENT_LOCKED_REPORT) {
-                m_episodeEngaged = true;
-                log(QStringLiteral("attempt %1: the locker confirmed the session lock").arg(m_attempt));
-                openRecovery();
-                setState(LockState::Locked, QStringLiteral("compositor-confirmed"));
-                deliverRelease();
-                if (m_reportFd < 0) return;
+            for (ssize_t i = 0; i < count && m_reportFd >= 0; ++i) {
+                if (!readReport(chunk[i], unlockSeen))
+                    return;
             }
         }
+    }
+
+    bool readReport(char byte, bool &unlockSeen)
+    {
+        const auto &expected = m_attemptLocked ? AUTHENTICATED_UNLOCK_REPORT : ENGAGEMENT_LOCKED_REPORT;
+        m_reportBuffer.append(byte);
+        if (unlockSeen || m_reportBuffer.size() > 32 || !expected.startsWith(m_reportBuffer)) {
+            withdrawReport(QStringLiteral("malformed engagement report"));
+            return false;
+        }
+        if (byte != '\n') return true;
+        m_reportBuffer.clear();
+        if (m_attemptLocked) {
+            if (m_state != LockState::Locked || m_authenticatedUnlock || m_releaseRequested || m_purgeRequested) {
+                withdrawReport(QStringLiteral("unexpected authenticated unlock report"));
+                return false;
+            }
+            unlockSeen = true;
+        } else {
+            m_attemptLocked = true;
+            m_episodeEngaged = true;
+            log(QStringLiteral("attempt %1: the locker confirmed the session lock").arg(m_attempt));
+            openRecovery();
+            setState(LockState::Locked, QStringLiteral("compositor-confirmed"));
+            deliverRelease();
+        }
+        return true;
     }
 
     void withdrawReport(const QString &reason)
@@ -888,6 +951,7 @@ private:
     int m_attempt = 0;
     Stage m_stage = Stage::Normal;
     bool m_attemptSettled = false;
+    qint64 m_attemptPid = 0;
     bool m_onlyPreEngagementFailures = true;
     bool m_guardFailed = false;
     LockState m_state = LockState::Engaging;
@@ -896,6 +960,8 @@ private:
     QString m_channelPath;
     QSocketNotifier *m_listenNotifier = nullptr;
     bool m_reportAccepted = false;
+    bool m_attemptLocked = false;
+    bool m_authenticatedUnlock = false;
     int m_reportFd = -1;
     int m_recoveryFd = -1;
     sockaddr_un m_recoveryAddress {};
@@ -1003,7 +1069,7 @@ int main(int argc, char **argv)
     // Export State() before claiming the name, so the name never exists
     // without the method that reports what it protects.
     if (!bus.registerObject(QString::fromLatin1(SUPERVISOR_OBJECT_PATH), &supervisor,
-                            QDBusConnection::ExportScriptableSlots)) {
+                            QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)) {
         logLine(QStringLiteral("cannot export the supervisor state (%1) — exiting").arg(bus.lastError().message()));
         return 1;
     }

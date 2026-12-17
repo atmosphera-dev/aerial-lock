@@ -6,6 +6,16 @@ Item {
     id: root
     Component { id: reportComponent; Services.EngagementReport { path: ""; secure: false } }
     Component { id: spyComponent; SignalSpy {} }
+    Component {
+        id: transportComponent
+        QtObject {
+            property bool connected: false
+            property var actions: []
+            onConnectedChanged: actions.push(connected ? "connect" : "close")
+            function write(data) { actions.push(data) }
+            function flush() { actions.push("flush") }
+        }
+    }
     TestCase {
         name: "EngagementCommands"
         when: windowShown
@@ -41,6 +51,35 @@ Item {
             compare(spy.count, 0)
             parser.read("release")
             compare(spy.count, 1)
+        }
+
+        function test_report_transport_data() {
+            return [{tag: "authenticated", authenticated: true},
+                    {tag: "unauthenticated", authenticated: false}]
+        }
+
+        function test_report_transport(data) {
+            failOnWarning(/.*/)
+            const transport = createTemporaryObject(transportComponent, root)
+            const report = createTemporaryObject(reportComponent, root, {
+                path: "fixture", transportOverride: transport
+            })
+            verify(report.settled)
+            report.secure = true
+            compare(transport.actions, ["connect", "locked\n", "flush"])
+            report.authenticatedUnlock = data.authenticated
+            report.secure = false
+            if (data.authenticated)
+                verify(!report.settled)
+            tryCompare(report, "settled", true)
+            const expected = data.authenticated
+                ? ["connect", "locked\n", "flush", "unlocked\n", "flush", "close"]
+                : ["connect", "locked\n", "flush", "close"]
+            compare(transport.actions, expected)
+            report.authenticatedUnlock = true
+            report.secure = true
+            report.secure = false
+            compare(transport.actions, expected)
         }
     }
 }

@@ -93,9 +93,13 @@ Scope {
         root.authState = state
     }
 
+    property bool _authenticatedUnlock: false
+    readonly property bool authenticatedUnlock: _authenticatedUnlock
+
     function requestUnlock(reason) {
         if (!root.locked)
             return
+        root._authenticatedUnlock = reason === "pam-success" && root.secure && !root.unlockHandled
         root.powerEndpoint.cancel()
         logger.i("lock-state", "lock " + (root.secure ? "engaged" : "requested")
                  + " -> unlock-requested reason=" + reason)

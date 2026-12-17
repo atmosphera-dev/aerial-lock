@@ -1,4 +1,23 @@
 #define _GNU_SOURCE
+#ifdef AERIAL_TEST_EMERGENCY_REPORT_SEND
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+
+ssize_t __real_send(int fd,const void *buffer,size_t size,int flags);
+ssize_t __wrap_send(int fd,const void *buffer,size_t size,int flags) {
+    if (getenv("AERIAL_TEST_EMERGENCY_SHORT_REPORT")) {
+        if (size==7 && !memcmp(buffer,"locked\n",size))
+            return __real_send(fd,buffer,3,flags);
+        if (size==4 && !memcmp(buffer,"ked\n",size)) {
+            errno=EAGAIN;
+            return -1;
+        }
+    }
+    return __real_send(fd,buffer,size,flags);
+}
+#else
 #include "test-check.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -192,6 +211,24 @@ static void press(struct peer *p,uint32_t key) {
     wl_keyboard_send_key(p->keyboard,++p->serial,1,key,WL_KEYBOARD_KEY_STATE_PRESSED);
     wl_keyboard_send_key(p->keyboard,++p->serial,2,key,WL_KEYBOARD_KEY_STATE_RELEASED);
 }
+static bool authenticated_mode(const char *mode) {
+    return !strcmp(mode,"success") || !strcmp(mode,"hotplug") ||
+           !strcmp(mode,"mixed-locale") || !strcmp(mode,"sized-keymap") ||
+           !strcmp(mode,"partial-locked-report");
+}
+static void check_unlock_report(int control,bool expected) {
+    char report[32];
+    size_t used=0;
+    for (;;) {
+        CHECK(used<sizeof(report));
+        ssize_t n=read(control,report+used,sizeof(report)-used);
+        if (n<0 && errno==EINTR) continue;
+        CHECK(n>=0);
+        if (!n) break;
+        used+=(size_t)n;
+    }
+    CHECK(expected ? used==9 && !memcmp(report,"unlocked\n",9) : used==0);
+}
 static void run(const char *binary,const char *mode) {
     struct peer p={.mode=mode};
     p.display=wl_display_create(); CHECK(p.display); p.loop=wl_display_get_event_loop(p.display);
@@ -215,7 +252,8 @@ static void run(const char *binary,const char *mode) {
         if (!strcmp(mode,"mixed-locale")) {
             unsetenv("LC_ALL"); setenv("LANG","C.UTF-8",1); setenv("LC_NUMERIC","C",1);
         }
-        execl(binary,binary,mode,"150",NULL); _exit(127);
+        if (!strcmp(mode,"partial-locked-report")) setenv("AERIAL_TEST_EMERGENCY_SHORT_REPORT","1",1);
+        execl(binary,binary,!strcmp(mode,"partial-locked-report")?"success":mode,"150",NULL); _exit(127);
     }
     close(pair[1]); p.client=wl_client_create(p.display,pair[0]); CHECK(p.client);
     bool negative=!strcmp(mode,"missing-global") || !strcmp(mode,"refused");
@@ -229,11 +267,13 @@ static void run(const char *binary,const char *mode) {
     if (negative) { CHECK(!pid && WIFEXITED(status) && WEXITSTATUS(status)==(!strcmp(mode,"refused")?4:2)); CHECK(!p.unlocks); }
     else {
         CHECK((p.commits || !strcmp(mode,"no-outputs")) && p.keyboard && control>=0);
+        const bool partial=!strcmp(mode,"partial-locked-report");
+        const size_t report_size=partial?3:7;
         char report[8]={0}; size_t used=0; end=now()+1000;
-        while (used<7 && now()<end) {
-            pump(&p,5); ssize_t n=read(control,report+used,7-used); if (n>0) used+=(size_t)n;
+        while (used<report_size && now()<end) {
+            pump(&p,5); ssize_t n=read(control,report+used,report_size-used); if (n>0) used+=(size_t)n;
         }
-        CHECK(used==7 && !memcmp(report,"locked\n",7));
+        CHECK(used==report_size && !memcmp(report,"locked\n",report_size));
         if (!strcmp(mode,"no-outputs")) {
             pump(&p,150); CHECK(!p.commits && !p.unlocks && !waitpid(pid,&status,WNOHANG));
             p.output=wl_global_create(p.display,&wl_output_interface,3,&p,bind_output);
@@ -290,7 +330,7 @@ static void run(const char *binary,const char *mode) {
             }
             press(&p,28); /* one ASCII fixture response */
             pump(&p,500);
-            if (strcmp(mode,"success") && strcmp(mode,"hotplug") && strcmp(mode,"mixed-locale") && strcmp(mode,"sized-keymap")) {
+            if (!authenticated_mode(mode)) {
                 CHECK(!p.unlocks && !waitpid(pid,&status,WNOHANG));
                 /* A failed attempt remains the same client. Explicit release
                  * afterward proves failures did not terminate or unlock it. */
@@ -305,6 +345,7 @@ static void run(const char *binary,const char *mode) {
         CHECK(!pid && WIFEXITED(status));
         bool error=!strcmp(mode,"disconnect") || !strcmp(mode,"protocol-error") || !strcmp(mode,"channel-eof");
         CHECK(WEXITSTATUS(status)==((error || !strcmp(mode,"stalled-sync"))?2:0)); CHECK(p.unlocks==(error?0u:1u));
+        if (control>=0) check_unlock_report(control,authenticated_mode(mode) && !partial);
     }
     if (control>=0) close(control); close(listener); unlink(path); rmdir(directory); free(directory);
     wl_display_destroy_clients(p.display); wl_display_destroy(p.display);
@@ -314,7 +355,8 @@ static void run(const char *binary,const char *mode) {
 int main(int argc,char **argv) {
     CHECK(argc==2 && getenv("TMPDIR") && strncmp(getenv("TMPDIR"),"/tmp",4));
     const char *modes[]={"missing-global","refused","release","early-locked","finished","disconnect","protocol-error","channel-eof",
-                         "busy-buffers","core-v1","no-outputs","no-keymap","stalled-sync","hotplug","mixed-locale","sized-keymap","success","failed","visible","second","extra","truncated","crash","timeout"};
+                         "busy-buffers","core-v1","no-outputs","no-keymap","stalled-sync","hotplug","mixed-locale","sized-keymap","success","partial-locked-report","failed","visible","second","extra","truncated","crash","timeout"};
     for (unsigned i=0;i<sizeof(modes)/sizeof(modes[0]);++i) run(argv[1],modes[i]);
     return 0;
 }
+#endif

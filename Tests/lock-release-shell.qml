@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import AerialLock.Native
 import "../Modules/Lock" as LockModule
 import "../Services" as Services
@@ -13,6 +14,8 @@ ShellRoot {
     property int unlocks: 0
     property bool destroyed: false
     readonly property LockModule.Lock lock: loader.item as LockModule.Lock
+    readonly property string reportMode: Quickshell.env("AERIAL_LOCK_REPORT_FIXTURE")
+    readonly property var productionShell: production.item
     function check(ok, name) {
         assertions++
         if (!ok) { failed = true; console.error("LOCK_RELEASE_ASSERTION_FAILED " + name) }
@@ -41,7 +44,7 @@ ShellRoot {
     }
     Loader {
         id: loader
-        active: cfg.ready
+        active: fixture.reportMode === "" && cfg.ready
         sourceComponent: Component {
             LockModule.Lock {
                 config: cfg
@@ -58,8 +61,9 @@ ShellRoot {
         }
     }
     Services.EngagementReport {
-        path: Quickshell.env("AERIAL_LOCK_ENGAGEMENT_SOCKET") || ""
+        path: fixture.reportMode === "" ? (Quickshell.env("AERIAL_LOCK_ENGAGEMENT_SOCKET") || "") : ""
         secure: fixture.lock !== null && fixture.lock.secure
+        authenticatedUnlock: fixture.lock !== null && fixture.lock.authenticatedUnlock
         onReleaseRequested: {
             fixture.check(fixture.lock !== null && fixture.lock.secure, "real lock confirmed")
             fixture.lock.context.auth.submit() // leave a synthetic PAM call in flight
@@ -67,6 +71,53 @@ ShellRoot {
             fixture.lock.release()
             // Idempotence before deferred Loader destruction.
             if (fixture.lock !== null) fixture.lock.release()
+        }
+    }
+    // The socket delivery fixture loads production shell.qml. Only the native
+    // lock endpoint and successful PAM decision are simulated here.
+    Loader {
+        id: production
+        Component.onCompleted: {
+            if (fixture.reportMode !== "")
+                setSource("root:/ProductionShell.qml", {sessionLockOverride: nativeFixture})
+        }
+    }
+    QtObject {
+        id: nativeFixture
+        property bool locked: true
+        property bool secure: true
+        property bool deferred: false
+        signal lockStateChanged()
+        signal secureStateChanged()
+        onLockedChanged: {
+            if (locked)
+                return
+            if (fixture.reportMode === "backstop" && !deferred) {
+                deferred = true
+                locked = true
+                lateRelease.start()
+                return
+            }
+            secure = false
+            if (!deferred) {
+                secureStateChanged()
+                lockStateChanged()
+            }
+        }
+    }
+    Timer {
+        id: lateRelease
+        interval: 20
+        onTriggered: nativeFixture.locked = false
+    }
+    IpcHandler {
+        target: "engagementReportFixture"
+        function unlock(): bool {
+            const service = fixture.productionShell
+            if (fixture.reportMode === "" || service === null || service.lock === null)
+                return false
+            service.lock.requestUnlock("pam-success")
+            return true
         }
     }
     Timer {

@@ -15,8 +15,10 @@ runners; no compositor, qs or credential is used.
 import hashlib
 import os
 from pathlib import Path
+import re
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -37,8 +39,177 @@ def wait_for(predicate, timeout, what):
     raise AssertionError("timed out waiting for " + what)
 
 
+def check_unlock_reports(root, runtime, base, address):
+    runner = root / "report-runner"
+    runner.write_text("""#!/usr/bin/python3
+import os, socket, sys, time
+from pathlib import Path
+
+case = os.environ["REPORT_CASE"]
+root = Path(os.environ["REPORT_CASE_ROOT"])
+first = not (root / "attempt").exists()
+(root / "attempt").touch()
+def await_file(name):
+    deadline = time.monotonic() + 8
+    while not (root / name).exists():
+        assert time.monotonic() < deadline, name
+        time.sleep(0.01)
+def open_report():
+    channel = socket.socket(socket.AF_UNIX)
+    channel.settimeout(8)
+    channel.connect(os.environ["AERIAL_LOCK_ENGAGEMENT_SOCKET"])
+    return channel
+
+await_file("begin")
+if case == "respawn" and not first:
+    raise SystemExit(0)
+with open_report() as channel:
+    if case == "immediate":
+        channel.sendall(b"locked\\nunlocked\\n")
+        raise SystemExit(0)
+    if case == "before-locked":
+        channel.sendall(b"unlocked\\n")
+        raise SystemExit(0)
+    if case == "trailing":
+        channel.sendall(b"locked\\nunlocked\\nextra")
+        raise SystemExit(0)
+    if case == "coalesced":
+        channel.sendall(b"locked\\nunlocked\\n")
+    else:
+        channel.sendall(b"locked\\n")
+        if case in ("dbus-release", "signal-release"):
+            assert channel.makefile("rb").readline() == b"release\\n"
+            channel.sendall(b"unlocked\\n")
+            raise SystemExit(0)
+        if case == "split":
+            channel.sendall(b"unlo")
+        await_file("continue")
+        if case == "second":
+            with open_report() as second:
+                try:
+                    second.sendall(b"unlocked\\n")
+                except BrokenPipeError:
+                    pass
+            (root / "second-sent").touch()
+        elif case in ("split", "respawn", "compositor-dead"):
+            channel.sendall(b"cked\\n" if case == "split" else b"unlocked\\n")
+    await_file("exit")
+    raise SystemExit(70 if case == "respawn" else 0)
+""")
+    runner.chmod(0o700)
+    socket_path = runtime / "report"
+    interface = "org.aeriallock.Supervisor"
+    object_path = "/org/aeriallock/Supervisor"
+    service = interface + ".s" + hashlib.sha256(str(socket_path).encode()).hexdigest()[:32]
+    trace = root / "report-signals.log"
+    with trace.open("w") as output:
+        monitor = subprocess.Popen(["dbus-monitor", "--address", address,
+                                    f"type='signal',interface='{interface}'",], stdout=output)
+        try:
+            wait_for(lambda: "member=NameAcquired" in trace.read_text(), 10, "D-Bus monitor")
+            for case in ("immediate", "before-locked", "trailing", "coalesced", "split", "respawn",
+                         "foreign", "second", "dbus-release", "signal-release", "purge", "compositor-dead"):
+                case_root = root / case
+                case_root.mkdir()
+                with socket.socket(socket.AF_UNIX) as display:
+                    display.bind(str(socket_path))
+                    display.listen(16)
+                    check_unlock_case(case, case_root, display, socket_path, trace, address, service,
+                                      object_path, interface, dict(base, AERIAL_LOCK_RUNNER=str(runner),
+                                      WAYLAND_DISPLAY=str(socket_path), REPORT_CASE=case,
+                                      REPORT_CASE_ROOT=str(case_root)))
+                socket_path.unlink()
+        finally:
+            monitor.terminate()
+            monitor.wait(5)
+
+
+def check_unlock_case(case, root, display, path, trace, address, service, object_path, interface, env):
+    def busctl(*args):
+        return subprocess.run(["busctl", "--address=" + address, "call", *args],
+                              capture_output=True, text=True, timeout=4, check=True).stdout.strip()
+
+    def outcome():
+        return busctl(service, object_path, interface, "Outcome")
+
+    def owner():
+        try:
+            result = busctl("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                            "GetNameOwner", "s", service)
+            return result.split('"')[1]
+        except subprocess.CalledProcessError:
+            return ""
+
+    with subprocess.Popen([str(SUPERVISOR)], env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True) as process:
+        try:
+            wait_for(owner, 8, "supervisor export")
+            sender = owner()
+            assert sender and outcome() == 's "engaging"'
+            (root / "begin").touch()
+            if case not in ("immediate", "before-locked", "trailing", "coalesced"):
+                wait_for(lambda: outcome() == 's "locked"', 8, "locked report")
+            if case == "foreign":
+                with socket.socket(socket.AF_UNIX) as foreign:
+                    foreign.connect(str(path.parent / "aerial-lock" / f"supervisor-{process.pid}.sock"))
+                    foreign.sendall(b"unlocked\n")
+                    foreign.settimeout(3)
+                    try:
+                        assert foreign.recv(1) == b""
+                    except ConnectionResetError:
+                        pass
+                assert outcome() == 's "locked"'
+            elif case == "dbus-release":
+                busctl(service, object_path, interface, "Release")
+            elif case == "signal-release":
+                process.send_signal(signal.SIGUSR1)
+            elif case == "purge":
+                info = path.stat()
+                count = f"aerial-lock-holder-{os.getuid()}-{info.st_dev:x}-{info.st_ino:x}"
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as recovery:
+                    recovery.bind("")
+                    recovery.settimeout(3)
+                    recovery.sendto(b"p", "\0" + count)
+                    assert len(recovery.recv(32)) == 4
+            (root / "continue").touch()
+            if case == "second":
+                wait_for((root / "second-sent").exists, 8, "second report sent")
+                assert outcome() == 's "locked"'
+            if case in ("coalesced", "split", "respawn", "compositor-dead"):
+                wait_for(lambda: outcome() == 's "unlocking"', 8, "authenticated release")
+                assert busctl(service, object_path, interface, "State") == 's "engaging"'
+                if case == "compositor-dead":
+                    display.close()
+        finally:
+            (root / "begin").touch()
+            (root / "continue").touch()
+            (root / "exit").touch()
+        code = process.wait(20)
+        log = process.stdout.read()
+        assert code == (2 if case == "purge" else 0), (case, code, log)
+    if case == "second":
+        assert "ignored a second engagement connection" in log
+    if case == "respawn":
+        assert log.count("launching locker, attempt") == 2
+
+    def events():
+        header = rf"^signal .* sender={re.escape(sender)} .*member=EpisodeStateChanged\n"
+        return re.findall(header + r' +string "([a-z]+)"$', trace.read_text(), re.MULTILINE)
+
+    terminal = "unlocked" if case in ("coalesced", "split", "immediate") else "failed"
+    wait_for(lambda: terminal in events(), 8, f"terminal {terminal}: {case}")
+    states = events()
+    assert states[-1] == terminal, (case, states, log)
+    if terminal == "unlocked":
+        assert states == ["locked", "unlocking", "unlocked"], (case, states)
+    else:
+        assert "unlocked" not in states
+        assert ("unlocking" in states) == (case in ("respawn", "compositor-dead")), (case, states)
+    print("SUPERVISOR_UNLOCK_OUTCOME", case, states, flush=True)
+
+
 with tempfile.TemporaryDirectory(prefix="aerial-supervisor-") as directory, \
-        PrivateRuntime("bus", "wayland-a", "wayland-b", "wayland-c", "wayland-d") as runtime:
+        PrivateRuntime("bus", "wayland-a", "wayland-b", "wayland-c", "wayland-d", "report") as runtime:
     root = Path(directory)
     listeners = []
     for name in ("wayland-a", "wayland-b", "wayland-c", "wayland-d"):
@@ -217,6 +388,7 @@ with tempfile.TemporaryDirectory(prefix="aerial-supervisor-") as directory, \
                 assert "ignored an engagement report from pid" in output, output
                 assert output.count("the locker confirmed the session lock") == 2, output
         assert not list((runtime / "aerial-lock").glob("supervisor-*.sock")), "channels are removed on exit"
+        check_unlock_reports(root, runtime, base, address)
         print("SUPERVISOR_SESSION_SCOPE same_session_confirmed=3 foreign_report_ignored=1 "
               "dead_locker_unconfirmed=1 never_engaged=4 impostors=2 failing=4 other_session_launched=1")
     finally:

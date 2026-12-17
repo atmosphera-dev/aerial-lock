@@ -573,6 +573,10 @@ target_sources(emergency-test-client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/ext-se
 target_include_directories(emergency-test-client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(emergency-test-client PRIVATE AERIAL_LOCK_AUTH_HELPER="${CMAKE_CURRENT_SOURCE_DIR}/emergency-fake-helper.py")
 target_link_libraries(emergency-test-client PRIVATE PkgConfig::WAYLAND PkgConfig::XKBCOMMON)
+add_library(emergency-peer-report-send OBJECT emergency-peer.c)
+target_compile_definitions(emergency-peer-report-send PRIVATE AERIAL_TEST_EMERGENCY_REPORT_SEND)
+target_link_libraries(emergency-test-client PRIVATE emergency-peer-report-send)
+target_link_options(emergency-test-client PRIVATE "LINKER:--wrap=send")
 add_test(NAME emergency-peer COMMAND emergency-peer "$<TARGET_FILE:emergency-test-client>")
 set_tests_properties(emergency-peer PROPERTIES TIMEOUT 90)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/virtual-pointer-client.h"
