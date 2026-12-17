@@ -37,9 +37,11 @@ struct LaunchContext {
     QStringList unset;
 };
 
-LaunchContext projectLaunchContext(const QProcessEnvironment &inherited,
-                                   const QString &shell, bool shellOverride)
+LaunchContext projectUnitContext(const QProcessEnvironment &inherited,
+                                 const QString &shell, bool shellOverride)
 {
+    // StartTransientUnit carries Environment as D-Bus UTF-8 strings. That
+    // interface cannot represent non-UTF-8 environment bytes.
     LaunchContext result;
     for (const auto *name : {"HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
                             "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
@@ -129,17 +131,22 @@ ssize_t readLaunchPipe(int fd, void *data, size_t size)
     failExec(execStatus, errno);
 }
 
-bool startDetached(const QByteArray &path, const LaunchContext &context, const QString &prefix)
+std::vector<QByteArray> detachedEnvironment(const QString &shell, bool shellOverride)
+{
+    static constexpr char shellEntry[] = "AERIAL_LOCK_SHELL=";
+    std::vector<QByteArray> storage;
+    // Match only the complete raw shell key and keep every other entry in its
+    // original order so the first value still wins for duplicate keys.
+    for (auto entry = environ; *entry; ++entry)
+        if (std::strncmp(*entry, shellEntry, sizeof(shellEntry) - 1) != 0) storage.emplace_back(*entry);
+    if (shellOverride) storage.push_back(QByteArray(shellEntry) + shell.toLocal8Bit());
+    return storage;
+}
+
+bool startDetached(const QByteArray &path, const QString &shell, bool shellOverride, const QString &prefix)
 {
     // Prepare byte storage before fork; the child must not call Qt or allocate.
-    std::vector<QByteArray> storage;
-    for (char **entry = environ; *entry; ++entry) {
-        const QByteArray bytes(*entry);
-        const auto key = QString::fromLocal8Bit(bytes.left(bytes.indexOf('=')));
-        // Keep unrelated values byte-for-byte, including non-text values.
-        if (!context.environment.contains(key) && !context.unset.contains(key)) storage.push_back(bytes);
-    }
-    for (const auto &entry : context.environment.toStringList()) storage.push_back(entry.toLocal8Bit());
+    auto storage = detachedEnvironment(shell, shellOverride);
     std::vector<char *> environment;
     for (auto &entry : storage) environment.push_back(entry.data());
     environment.push_back(nullptr);
@@ -205,11 +212,12 @@ void launchLock(QObject *context, const QDBusConnection &bus, QByteArray command
     AsyncDBus::watch(context, bus.asyncCall(request, BusTimeoutMs),
         [context, bus, path = std::move(commandPath), shellDir, shellOverride,
          prefix = logPrefix + QLatin1Char(':'), finished = std::move(finished)](const QDBusMessage &reply) {
-            const auto launch = projectLaunchContext(QProcessEnvironment::systemEnvironment(), shellDir, shellOverride);
-            if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toBool())
+            if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toBool()) {
+                const auto launch = projectUnitContext(QProcessEnvironment::systemEnvironment(), shellDir, shellOverride);
                 startUnit(context, bus, path, launch, prefix, finished);
-            else
-                finished(startDetached(path, launch, prefix));
+            } else {
+                finished(startDetached(path, shellDir, shellOverride, prefix));
+            }
         });
 }
 

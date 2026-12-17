@@ -24,6 +24,8 @@ IDENTITY_KEYS = ("HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
                  "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
                  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
                  "AERIAL_LOCK_PAM_SERVICE", "AERIAL_LOCK_SHELL")
+RAW_KEYS = (b"WAYLAND_DISPLAY", b"NIRI_SOCKET", b"HYPRLAND_INSTANCE_SIGNATURE",
+            b"XDG_DATA_HOME", b"AERIAL_LOCK_SHELL", b"IDLE_RAW_\xff")
 
 
 def wait_for(predicate, message, timeout=8):
@@ -37,7 +39,8 @@ def wait_for(predicate, message, timeout=8):
 
 class Case:
     def __init__(self, root, name, settings=None, display_fallback=False,
-                 shell=str(source), idle_binary=binary, lock_supervisor=supervisor, cwd=None):
+                 shell=str(source), idle_binary=binary, lock_supervisor=supervisor, cwd=None,
+                 display="wayland"):
         self.root = root / name
         self.root.mkdir()
         self.binary = idle_binary
@@ -47,7 +50,7 @@ class Case:
         self.runtime_directory = PrivateRuntime("wayland", "session", "system")
         self.runtime = self.runtime_directory.path
         self.listener = socket.socket(socket.AF_UNIX)
-        self.listener.bind(str(self.runtime / "wayland"))
+        self.listener.bind(str(self.runtime / display))
         self.listener.listen(64)
         self.config = self.root / "config/aerial-lock"
         self.config.mkdir(parents=True)
@@ -67,6 +70,8 @@ publish(p / "launches", json.dumps(dict(pid=os.getpid(), ppid=os.getppid(), sid=
                                       identity={key: os.environ.get(key) for key in ''' + repr(IDENTITY_KEYS) + '''},
                                       context=context,
                                       rawSentinel=list(os.environb.get(b"IDLE_RAW_SENTINEL", b"")),
+                                      rawEnvironment={key.hex(): os.environb[key].hex()
+                                                      for key in ''' + repr(RAW_KEYS) + ''' if key in os.environb},
                                       managerSentinel=os.environ.get("IDLE_MANAGER_SENTINEL"))) + "\\n", append=True)
 os.execve(''' + repr(str(lock_supervisor)) + ''', [''' + repr(str(lock_supervisor)) + '''],
           dict(os.environ, AERIAL_LOCK_RUNNER=''' + repr(str(self.runner)) + '''))
@@ -100,7 +105,7 @@ while not (p / "stop").exists():
                ("HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_SOCKET", "XDG_SESSION_ID", "AERIAL_LOCK_SHELL")}
         env.update(DBUS_SESSION_BUS_ADDRESS=self.bus("session"), DBUS_SYSTEM_BUS_ADDRESS=self.bus("system"),
                    QT_FORCE_STDERR_LOGGING="1", LC_ALL="C.UTF-8",
-                   XDG_RUNTIME_DIR=str(self.runtime), WAYLAND_DISPLAY="wayland", XDG_CONFIG_HOME=str(self.config.parent),
+                   XDG_RUNTIME_DIR=str(self.runtime), WAYLAND_DISPLAY=display, XDG_CONFIG_HOME=str(self.config.parent),
                    IDLE_CASE=str(self.root), AERIAL_IDLE_LOCK_COMMAND=str(self.launcher),
                    AERIAL_LOCK_RUNNER=str(self.runner))
         if shell is not None:
@@ -108,7 +113,8 @@ while not (p / "stop").exists():
         if not display_fallback:
             env["XDG_SESSION_ID"] = "test-session"
         self.env = env
-        self.service = "org.aeriallock.Supervisor.s" + hashlib.sha256(str(self.runtime / "wayland").encode()).hexdigest()[:32]
+        socket_name = os.fsencode(self.runtime / display).decode("utf-8", "replace").encode()
+        self.service = "org.aeriallock.Supervisor.s" + hashlib.sha256(socket_name).hexdigest()[:32]
         self.fake = subprocess.Popen([str(peer)], env=dict(env, IDLE_MANAGER_SENTINEL="must-not-leak"),
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.log("fake.stderr"))
@@ -611,6 +617,29 @@ with tempfile.TemporaryDirectory(prefix="idle-logind-") as directory:
                 assert c.launches()[0]["rawSentinel"] == ([] if systemd else list(b"raw-\xff-value"))
                 c.release()
                 c.close(); cases.remove(c)
+
+        # A named socket with non-text bytes must remain reachable after detach.
+        # Empty and absent entries are distinct; an unrelated raw key survives too.
+        for label, shell in (("relative", "./Config/../."), ("unset", None), ("empty", "")):
+            raw = {b"WAYLAND_DISPLAY": b"wayland-\xff", b"NIRI_SOCKET": b"niri=\xfe",
+                   b"HYPRLAND_INSTANCE_SIGNATURE": b"", b"IDLE_RAW_\xff": b"raw=\xfd=value"}
+            c = case("detached-raw-" + label, shell=shell, idle_binary=tree / "idle/aerial-idle",
+                     lock_supervisor=tree / "supervisor/aerial-lock-supervisor", cwd=tree,
+                     display=os.fsdecode(raw[b"WAYLAND_DISPLAY"]))
+            c.env.pop("XDG_DATA_HOME", None)
+            c.env.update({os.fsdecode(key): os.fsdecode(value) for key, value in raw.items()})
+            if shell:
+                raw[b"AERIAL_LOCK_SHELL"] = os.fsencode(tree)
+            c.start()
+            c.send("lock")
+            wait_for(lambda: len(c.launches()) == 1, "detached raw environment receipt")
+            expected = {key.hex(): value.hex() for key, value in raw.items()}
+            actual = c.launches()[0]["rawEnvironment"]
+            assert actual == expected, (label, actual, expected)
+            c.locked()
+            c.release()
+            c.close(); cases.remove(c)
+            print("IDLE_DETACHED_RAW_ENV", label, "exact bytes and normal supervisor release")
 
         # Direct supervisor callers also resolve their own relative operand.
         c = case("supervisor-relative", shell="./Config/../.")
