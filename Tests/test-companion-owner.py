@@ -73,7 +73,8 @@ with tempfile.TemporaryDirectory(prefix="companion-owner-") as temporary:
         env, profile = environment(address, "profile")
         no_bus = dict(env, DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "absent"))
         assert command(no_bus, "--help").returncode == 0
-        assert command(no_bus, "--version").returncode == 0
+        version = command(no_bus, "--version")
+        assert version.returncode == 0 and version.stdout == "aerialctl (Companion API 2)\n", version
         assert command(no_bus, "fetch", "--limit", "oops").returncode == 2
         assert command(no_bus, "status").returncode == 1
         missing = command(env, "status")
@@ -88,6 +89,7 @@ with tempfile.TemporaryDirectory(prefix="companion-owner-") as temporary:
             return json.loads(result.stdout) if result.returncode == 0 else None
 
         snapshot = wait(status, "service did not export zero-cap status")
+        assert snapshot["ApiVersion"] == 2, snapshot
         assert snapshot["MaxBytes"] == snapshot["ManagedBytes"] == 0
         assert snapshot["State"] == "deferred" and snapshot["DeferReason"] == "CacheFull", snapshot
         assert not (profile / "cache/aerial-lock/managed-v1").exists()

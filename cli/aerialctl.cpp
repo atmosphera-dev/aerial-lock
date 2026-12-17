@@ -1,5 +1,6 @@
 #include "common/client/blocking-client.h"
 #include "common/acquisition-outcome.h"
+#include "common/companion-api-version.h"
 #include "native/shell-dir.h"
 #include <QCoreApplication>
 #include <QDBusMessage>
@@ -97,7 +98,10 @@ int main(int argc, char **argv)
     Aerial::registerBusTypes();
     auto args = app.arguments(); args.removeFirst();
     if (args.contains("--help") || args.contains("-h")) { usage(); return 0; }
-    if (args == QStringList{"--version"}) { QTextStream(stdout) << "aerialctl (Companion API 1)\n"; return 0; }
+    if (args == QStringList{"--version"}) {
+        QTextStream(stdout) << "aerialctl (Companion API " << Aerial::CompanionApiVersion << ")\n";
+        return 0;
+    }
     const bool json = option(args, "--json");
     if (args.isEmpty()) return usage();
     if (args.size() >= 2 && args[0] == "content" && args[1] == "fetch") args.removeFirst();

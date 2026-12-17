@@ -113,6 +113,24 @@ test('falls back to the largest usable viewport, not a nearer thin gap', () => {
         'center', block)), [0, 0, 0, 0])
 })
 
+test('an exact-height caption lane wins in the 500x400 review case', () => {
+    const compact = {width: 500, height: 400, inset: 14, gap: 7}
+    const reserved = [{x: 71, y: 0, width: 429, height: 364}]
+    const caption = {...block, minLineHeight: 15}
+    const zone = detailsZone(compact, reserved, 'bottom-left', caption)
+    assert.deepEqual(bounds(zone), [14, 371, 240, 15])
+    assert.deepEqual(bounds(placeDetails(compact, zone, 'bottom-left', 15)), [14, 371, 240, 15])
+    assert.deepEqual(bounds(detailsZone(compact, reserved, 'bottom-left', {...caption, minLineHeight: 16})),
+        [14, 14, 50, 372])
+})
+
+test('a narrow readable lane outranks a wide clipped lane at the requested corner', () => {
+    const compact = {width: 500, height: 100, inset: 10, gap: 0}
+    const reserved = [{x: 130, y: 30, width: 370, height: 70}]
+    const caption = {...block, height: 12, minLineHeight: 32}
+    assert.deepEqual(bounds(detailsZone(compact, reserved, 'top-right', caption)), [10, 10, 120, 80])
+})
+
 test('anchored viewport keeps its width item and fixed edge as lines grow', () => {
     const anchor = {x: 360, y: 250, height: 60, widthX: 300, width: 160}
     assert.deepEqual(bounds(anchoredDetails(anchor, 'above', 'center', 20, surface)), [300, 222, 160, 20])

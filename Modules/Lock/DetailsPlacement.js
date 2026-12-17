@@ -54,11 +54,13 @@ function detailsZone(surface, occupied, placement, blockSize) {
 
     const minWidth = Math.min(blockSize.width, Math.max(1, blockSize.minWidth ?? blockSize.width))
     const minHeight = Math.max(1, blockSize.height)
+    const minLineHeight = blockSize.minLineHeight ?? 0
     const centered = placement === "center"
     const fromRight = placement === "top-right" || placement === "bottom-right"
     const fromTop = placement === "top-left" || placement === "top-right"
 
     let best = empty, bestFit = -1, bestDistance = Infinity
+    let bestReadable = false
     function consider(x1, x2, y, height) {
         const width = Math.min(blockSize.width, x2 - x1)
         if (width <= 0)
@@ -72,12 +74,15 @@ function detailsZone(surface, occupied, placement, blockSize) {
                 block.y + block.height / 2 - surface.height / 2)
             : distanceSquared(fromRight ? right - x - width : x - left,
                 fromTop ? y - top : bottom - y - height)
-        // Prefer a usable reading lane to a sliver at the exact requested
-        // point. For equally usable lanes pick the nearest one, then room.
+        // A full line wins before comparing preferred block fit, distance, and area.
+        const readable = minLineHeight > 0 && height >= minLineHeight && width >= minWidth
+        if (bestReadable && !readable)
+            return
         const fit = Math.min(1, width / minWidth, height / minHeight)
-        if (fit > bestFit || (fit === bestFit && (distance < bestDistance
+        if (readable !== bestReadable || fit > bestFit || (fit === bestFit && (distance < bestDistance
                 || (distance === bestDistance && width * height > best.width * best.height)))) {
             best = candidate
+            bestReadable = readable
             bestFit = fit
             bestDistance = distance
         }

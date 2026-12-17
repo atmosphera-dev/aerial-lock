@@ -117,8 +117,8 @@ Item {
         readonly property var anchor: block && placement === "center" ? root.centerAnchor : null
         readonly property var anchorRect: root.mappedAnchor(anchor)
         readonly property var anchorZone: anchorRect ? placeAtAnchor(Infinity) : null
-        readonly property bool useAnchor: Placement.fitsAnchoredDetails(anchorZone,
-            Math.ceil(lineMetrics.height) + root.padding * 2, root.padding)
+        readonly property real minLineHeight: Math.ceil(lineMetrics.height) + root.padding * 2
+        readonly property bool useAnchor: Placement.fitsAnchoredDetails(anchorZone, minLineHeight, root.padding)
         readonly property bool flushLeft: useAnchor && anchor.align === "left"
         readonly property var zone: useAnchor ? anchorZone : Placement.detailsZone(root.surface, occupied, placement, blockSize())
         readonly property var viewportRect: useAnchor ? placeAtAnchor(contentHeight)
@@ -132,7 +132,7 @@ Item {
         function blockSize(): var {
             if (!block || !details.hasContent) return {width: 0, height: 0}
             const preferred = Math.min(Math.ceil(details.naturalWidth), root.pixelSize * 36) + root.padding * 2
-            return {width: preferred, minWidth: Math.min(preferred, root.pixelSize * 12 + root.padding * 2),
+            return {width: preferred, minWidth: Math.min(preferred, root.pixelSize * 12 + root.padding * 2), minLineHeight,
                 height: root.pixelSize * (details.clipName && details.caption ? 3.6 : 2.4) + root.padding * 2}
         }
 

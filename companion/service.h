@@ -1,6 +1,7 @@
 #pragma once
 #include "config-repository.h"
 #include "progress-publication.h"
+#include "../common/companion-api-version.h"
 #include "../common/dbus-types.h"
 #include <QDBusConnection>
 #include <QDBusContext>
@@ -43,7 +44,7 @@ class CompanionService : public QObject, protected QDBusContext {
 public:
     CompanionService(ConfigRepository &config, QDBusConnection bus, QObject *parent = nullptr);
     bool start();
-    uint apiVersion() const { return 2; }
+    uint apiVersion() const { return CompanionApiVersion; }
     QString version() const;
     QString profile() const { return config.document().profile; }
     QString revision() const { return config.document().revision; }
