@@ -42,32 +42,51 @@ class Contract(unittest.TestCase):
                          image_tools={'tool': 'digest'}, image_lock_sha256=a.identity({}),
                          run='100', attempt='1', matrix=a.matrix())
 
-    def populate(self):
+    def populate(self, attempt=1, *, formatted=False):
         for row in self.plan['matrix']:
-            root = self.inputs / row['slice']
-            root.mkdir(parents=True)
-            instance = str(uuid.uuid4())
-            cells = [dict(id=cell, outcome=outcome(row['backend'], row['group'], cell.split('/')[-1])) for cell in row['cells']]
-            for cell in cells:
-                cell['outcome'].update(instance_uuid=instance, source_identity='source',
-                    backend=row['backend'])
-            summary = dict(schema=1, status='PASS', backend=row['backend'], group=row['group'],
-                cells=cells, planned=len(cells), exercised=len(cells), no_surviving_locker=True,
-                source_revision=self.plan['source_revision'], source_identity=self.plan['source_identity'],
-                instance_uuid=instance, image_sha256='a' * 64, acceptance_plan=a.identity(self.plan), elapsed_seconds=10)
-            request = dict(uuid=instance, backend=row['backend'], group=row['group'], image_sha256='a' * 64,
-                           source_revision='revision', source_freeze_identity='source', acceptance_plan=a.identity(self.plan))
-            a.write(root / 'summary.json', summary)
-            a.write(root / 'request.json', request)
-            a.write(root / 'instance.json', dict(uuid=instance, image_sha256='a' * 64, qemu_exit=0))
-            (root / 'diagnostics.tar.gz').write_bytes(b'compact evidence')
-            (root / 'resolved-lock.json').write_text('{}')
-            a.write(root / 'image-manifest.json', dict(image_sha256='a' * 64,
-                lock_sha256=a.digest(root / 'resolved-lock.json'), tools=self.plan['image_tools']))
-            self.assertEqual(a.result(self.plan, row['slice'], root, root / 'slice.json')['status'], 'PASS')
+            self.record_slice(row['slice'], attempt, formatted=formatted)
 
-    def merge(self, **kwargs):
-        return a.merge(self.plan, self.inputs, self.output, **kwargs)
+    def record_slice(self, name, attempt, *, formatted=True, instance=None):
+        row = next(row for row in self.plan['matrix'] if row['slice'] == name)
+        folder = f'acceptance-slice-{name}-{self.plan["run"]}-p{self.plan["attempt"]}-{attempt}' if formatted else name
+        root = self.inputs / folder
+        root.mkdir(parents=True)
+        instance = instance or str(uuid.uuid4())
+        cells = [dict(id=cell, outcome=outcome(row['backend'], row['group'], cell.split('/')[-1])) for cell in row['cells']]
+        for cell in cells:
+            cell['outcome'].update(instance_uuid=instance, source_identity='source', backend=row['backend'])
+        summary = dict(schema=1, status='PASS', backend=row['backend'], group=row['group'],
+            cells=cells, planned=len(cells), exercised=len(cells), no_surviving_locker=True,
+            source_revision=self.plan['source_revision'], source_identity=self.plan['source_identity'],
+            instance_uuid=instance, image_sha256='a' * 64, acceptance_plan=a.identity(self.plan), elapsed_seconds=10)
+        request = dict(uuid=instance, backend=row['backend'], group=row['group'], image_sha256='a' * 64,
+                       source_revision='revision', source_freeze_identity='source', acceptance_plan=a.identity(self.plan))
+        a.write(root / 'summary.json', summary)
+        a.write(root / 'request.json', request)
+        a.write(root / 'instance.json', dict(uuid=instance, image_sha256='a' * 64, qemu_exit=0))
+        (root / 'diagnostics.tar.gz').write_bytes(b'compact evidence')
+        (root / 'resolved-lock.json').write_text('{}')
+        a.write(root / 'image-manifest.json', dict(image_sha256='a' * 64,
+            lock_sha256=a.digest(root / 'resolved-lock.json'), tools=self.plan['image_tools']))
+        self.assertEqual(a.result(self.plan, name, root, root / 'slice.json', attempt)['status'], 'PASS')
+        return root
+
+    def merge(self, attempt=1, **kwargs):
+        return a.merge(self.plan, self.inputs, self.output, attempt=attempt, **kwargs)
+
+    def merge_cli(self, plan_path, attempt, *flags):
+        return subprocess.run([sys.executable, str(Path(a.__file__)), 'merge', '--plan', str(plan_path),
+                               '--inputs', str(self.inputs), '--output', str(self.output),
+                               '--attempt', str(attempt), *flags],
+                              cwd=Path(a.__file__).parents[2], capture_output=True, text=True, timeout=20)
+
+    def assert_failure_reports(self):
+        summary = json.loads((self.output / 'summary.json').read_text())
+        self.assertEqual(summary['status'], 'FAIL')
+        self.assertTrue(summary['errors'])
+        self.assertIn('<failure ', (self.output / 'junit.xml').read_text())
+        self.assertIn('# VM acceptance: FAIL', (self.output / 'summary.md').read_text())
+        return summary
 
     def change(self, slice_id, filename, function, reseal=False):
         root = self.inputs / slice_id
@@ -91,6 +110,31 @@ class Contract(unittest.TestCase):
         self.assertNotIn('M1', str(cells))
         self.assertEqual({row['capability'] for row in a.matrix()}, {'nested-one-output-software'})
 
+    def test_acceptance_workflow_preserves_plan_outputs_and_attempt_provenance(self):
+        workflow = (Path(a.__file__).parents[2] / '.github/workflows/vm-acceptance.yml').read_text()
+        plan, slice_job = workflow.split('\n  slice:\n', 1)
+        slice_job, merge = slice_job.split('\n  merge:\n', 1)
+        plan_name = 'name: ${{ needs.plan.outputs.plan_artifact }}'
+        for job in (slice_job, merge):
+            self.assertIn(plan_name, job)
+            self.assertNotIn('acceptance-plan-', job)
+            self.assertIn('--attempt "$GITHUB_RUN_ATTEMPT"', job)
+        for output in ('plan_attempt', 'plan_artifact'):
+            self.assertIn(f'{output}: ${{{{ steps.plan.outputs.{output} }}}}', plan)
+        self.assertEqual(plan.count('name: acceptance-plan-${{ github.run_id }}-${{ github.run_attempt }}'), 1)
+        self.assertIn('name: acceptance-slice-${{ matrix.slice }}-${{ github.run_id }}'
+                      '-p${{ needs.plan.outputs.plan_attempt }}-${{ github.run_attempt }}', slice_job)
+        self.assertIn('pattern: acceptance-slice-*-${{ github.run_id }}-p${{ needs.plan.outputs.plan_attempt }}-*', merge)
+        for token in ('merge-multiple: false', 'MATRIX_STATUS: ${{ needs.slice.result }}',
+                      '--matrix-status "$MATRIX_STATUS"',
+                      'id: download_plan\n        continue-on-error: true',
+                      'id: download_slices\n        continue-on-error: true',
+                      'PLAN_DOWNLOAD_OUTCOME: ${{ steps.download_plan.outcome }}',
+                      'SLICES_DOWNLOAD_OUTCOME: ${{ steps.download_slices.outcome }}',
+                      '--plan-download-outcome "$PLAN_DOWNLOAD_OUTCOME"',
+                      '--slices-download-outcome "$SLICES_DOWNLOAD_OUTCOME"'):
+            self.assertIn(token, merge)
+
     def test_exact_matrix_produces_one_summary_and_junit(self):
         self.populate()
         summary = self.merge()
@@ -98,6 +142,162 @@ class Contract(unittest.TestCase):
         self.assertEqual(summary['planned'], summary['exercised'])
         self.assertTrue((self.output / 'junit.xml').is_file())
         self.assertTrue((self.output / 'summary.md').is_file())
+
+    def test_parse_positive_int(self):
+        for value, expected in ((1, 1), ('2', 2), ('10', 10)):
+            with self.subTest(value=value):
+                self.assertEqual(a.parse_positive_int(value, 'attempt'), (expected, None))
+        for value in (True, False, None, 1.5, 0, -1, '0', '', ' 1', '1 ', '+1', '-1', 'stale', '\u0661'):
+            with self.subTest(value=value):
+                self.assertEqual(a.parse_positive_int(value, 'attempt'), (None, 'attempt must be a positive integer'))
+
+    def test_partial_rerun_uses_newest_slice_from_the_frozen_plan(self):
+        self.populate(formatted=True)
+        self.change('acceptance-slice-niri-pam-100-p1-1', 'slice.json', lambda value: value.update(status='FAIL'))
+        self.record_slice('niri-pam', 2)
+        summary = self.merge(attempt=2)
+        self.assertEqual(summary['status'], 'PASS', summary['errors'])
+        self.assertEqual(summary['plan_attempt'], 1)
+        expected = {row['slice']: 1 for row in self.plan['matrix']}
+        expected['niri-pam'] = 2
+        self.assertEqual(summary['attempts'], expected)
+        markdown = (self.output / 'summary.md').read_text()
+        self.assertIn('Plan attempt: 1', markdown)
+        self.assertIn('| niri-pam | 2 | PASS |', markdown)
+
+    def test_latest_failed_slice_never_falls_back_to_older_pass(self):
+        self.populate(formatted=True)
+        newest = self.record_slice('niri-smoke', 2)
+        self.change(newest.name, 'slice.json', lambda value: value.update(status='FAIL'))
+        summary = self.merge(attempt=2)
+        self.assertEqual(summary['attempts']['niri-smoke'], 2)
+        self.assertEqual(summary['exercised'], summary['planned'] - 1)
+        self.assert_failure_reports()
+
+    def test_corrupt_newest_slice_never_falls_back_to_older_pass(self):
+        self.populate(formatted=True)
+        newest = self.record_slice('niri-smoke', 2)
+        (newest / 'diagnostics.tar.gz').write_bytes(b'corrupted')
+        summary = self.merge(attempt=2)
+        self.assertEqual(summary['attempts']['niri-smoke'], 2)
+        self.assertEqual(summary['exercised'], summary['planned'] - 1)
+        self.assertIn('checksum/containment', ' '.join(self.assert_failure_reports()['errors']))
+        (newest / 'slice.json').write_text('{')
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                if missing:
+                    (newest / 'slice.json').unlink()
+                summary = self.merge(attempt=2)
+                self.assertNotIn('niri-smoke', summary['attempts'])
+                self.assertEqual(summary['exercised'], summary['planned'] - 1)
+                self.assert_failure_reports()
+
+    def test_old_plan_cannot_supply_missing_slice_on_full_rerun(self):
+        self.populate(formatted=True)
+        self.plan['attempt'] = '2'
+        for row in self.plan['matrix']:
+            if row['slice'] != 'niri-smoke':
+                self.record_slice(row['slice'], 2)
+        # Even an old record presented under the new namespace remains stale.
+        shutil.copytree(self.inputs / 'acceptance-slice-niri-smoke-100-p1-1',
+                        self.inputs / 'acceptance-slice-niri-smoke-100-p2-2')
+        summary = self.merge(attempt=2)
+        self.assertNotIn('niri-smoke', summary['attempts'])
+        self.assertIn('stale plan identity', ' '.join(self.assert_failure_reports()['errors']))
+
+    def test_partial_rerun_after_full_rerun(self):
+        self.plan['attempt'] = '2'
+        self.populate(attempt=2, formatted=True)
+        self.record_slice('niri-pam', 3)
+        summary = self.merge(attempt=3)
+        self.assertEqual(summary['status'], 'PASS', summary['errors'])
+        self.assertEqual(summary['plan_attempt'], 2)
+        self.assertEqual(summary['attempts']['niri-smoke'], 2)
+        self.assertEqual(summary['attempts']['niri-pam'], 3)
+
+    def test_complete_second_attempt_needs_no_first_attempt_artifacts(self):
+        self.populate(attempt=2, formatted=True)
+        summary = self.merge(attempt=2)
+        self.assertEqual(summary['status'], 'PASS', summary['errors'])
+        self.assertEqual(set(summary['attempts'].values()), {2})
+
+    def test_merge_only_rerun_can_use_all_first_attempt_artifacts(self):
+        self.populate(formatted=True)
+        summary = self.merge(attempt=2)
+        self.assertEqual(summary['status'], 'PASS', summary['errors'])
+        self.assertEqual(set(summary['attempts'].values()), {1})
+
+    def test_latest_selection_orders_attempts_numerically_in_either_input_order(self):
+        paths = [self.record_slice('niri-smoke', attempt) / 'slice.json' for attempt in (2, 10)]
+        for order in (paths, list(reversed(paths))):
+            with self.subTest(order=order):
+                selected, errors, instances = a.select_latest_slices(order, self.plan, 10)
+                self.assertEqual(errors, [])
+                self.assertEqual(selected['niri-smoke'][1]['slice_attempt'], 10)
+                self.assertEqual(len(set(instances)), 2)
+        _, errors, _ = a.select_latest_slices([paths[0], paths[0]], self.plan, 10)
+        self.assertIn('duplicate slice attempt', ' '.join(errors))
+
+    def test_artifact_name_must_match_record(self):
+        self.populate(formatted=True)
+        original = self.inputs / 'acceptance-slice-niri-smoke-100-p1-1'
+        wrong = original.with_name('acceptance-slice-niri-pam-100-p1-2')
+        original.rename(wrong)
+        self.merge(attempt=2)
+        self.assertIn('slice artifact name does not match record', ' '.join(self.assert_failure_reports()['errors']))
+
+    def test_newest_artifact_directory_cannot_link_outside_inputs(self):
+        self.populate(formatted=True)
+        newest = self.record_slice('niri-smoke', 2)
+        outside = self.root / 'outside-slice'
+        newest.rename(outside)
+        newest.symlink_to(outside, target_is_directory=True)
+        summary = self.merge(attempt=2)
+        self.assertNotIn('niri-smoke', summary['attempts'])
+        self.assertIn('symlink refused', ' '.join(self.assert_failure_reports()['errors']))
+
+    def test_invalid_record_attempts_fail_closed(self):
+        self.plan['attempt'] = '2'
+        self.populate(attempt=2)
+        for invalid in (True, '2', 0, -1, 1.5, 1, 4, None):
+            with self.subTest(invalid=invalid):
+                self.change('niri-smoke', 'slice.json', lambda value: value.update(slice_attempt=invalid))
+                self.merge(attempt=3)
+                self.assertIn('invalid slice attempt', ' '.join(self.assert_failure_reports()['errors']))
+
+    def test_plan_cannot_be_newer_than_merge_attempt(self):
+        self.plan['attempt'] = '2'
+        self.populate(attempt=2, formatted=True)
+        self.merge(attempt=1)
+        self.assertIn('plan attempt exceeds merge attempt', self.assert_failure_reports()['errors'])
+
+    def test_instance_uuid_is_unique_across_all_same_plan_attempts(self):
+        for name, attempt in (('niri-pam', 1), ('niri-pam', 2), ('niri-smoke', 2)):
+            with self.subTest(name=name, attempt=attempt):
+                self.inputs = self.root / f'{name}-{attempt}'
+                self.populate(formatted=True)
+                original = self.inputs / 'acceptance-slice-niri-smoke-100-p1-1'
+                instance = json.loads((original / 'slice.json').read_text())['instance_uuid']
+                duplicate = self.inputs / f'acceptance-slice-{name}-100-p1-{attempt}'
+                if duplicate.exists():
+                    shutil.rmtree(duplicate)
+                self.record_slice(name, attempt, instance=instance)
+                if name == 'niri-smoke':
+                    self.change(original.name, 'slice.json', lambda value: value.update(status='FAIL'))
+                self.merge(attempt=2)
+                self.assertIn('shared instance across slice attempts', ' '.join(self.assert_failure_reports()['errors']))
+
+    def test_failed_download_outcomes_cannot_be_hidden_by_pass_artifacts(self):
+        self.populate(formatted=True)
+        plan_path = self.root / 'plan.json'
+        a.write(plan_path, self.plan)
+        for label in ('plan', 'slices'):
+            with self.subTest(label=label):
+                result = self.merge_cli(plan_path, 2, f'--{label}-download-outcome', 'failure')
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = self.assert_failure_reports()
+                self.assertEqual(summary['exercised'], summary['planned'])
+                self.assertIn(f'{label} download outcome: failure', summary['errors'])
 
     def test_missing_slice_is_not_a_skip_or_pass(self):
         self.populate()
@@ -129,7 +329,8 @@ class Contract(unittest.TestCase):
             with self.subTest(key=key):
                 stale = copy.deepcopy(self.plan)
                 stale[key] = 'stale'
-                self.assertEqual(a.merge(stale, self.inputs, self.output)['status'], 'FAIL')
+                self.assertEqual(a.merge(stale, self.inputs, self.output, attempt=1)['status'], 'FAIL')
+                self.assert_failure_reports()
 
     def test_failed_blocked_cancelled_or_infra_slices_are_not_passes(self):
         self.populate()
@@ -140,7 +341,10 @@ class Contract(unittest.TestCase):
 
     def test_matrix_failure_cannot_be_hidden_by_valid_artifacts(self):
         self.populate()
-        self.assertEqual(self.merge(matrix_status='failure')['status'], 'FAIL')
+        for status in ('failure', 'cancelled', 'skipped', ''):
+            with self.subTest(status=status):
+                self.assertEqual(self.merge(matrix_status=status)['status'], 'FAIL')
+                self.assertIn('matrix job status: ' + status, self.assert_failure_reports()['errors'])
 
     def test_changed_and_duplicated_cell_sets_are_rejected(self):
         self.populate()
@@ -216,9 +420,11 @@ class Contract(unittest.TestCase):
             observed.append(json.loads(Path(args.config).read_text()))
         args = SimpleNamespace(workspace=str(self.root), source=str(Path(a.__file__).parents[2]), revision='revision',
             image=str(image), checksums=str(checksums), config=str(origin / 'config.json'))
-        with patch.object(a, 'run_slice', side_effect=capture), patch.object(a, 'result'), \
-                patch.object(a, 'merge', return_value=dict(status='PASS', exercised=0, planned=12)):
+        with patch.object(a, 'run_slice', side_effect=capture), patch.object(a, 'result') as record, \
+                patch.object(a, 'merge', return_value=dict(status='PASS', exercised=0, planned=12)) as merge:
             a.local(args)
+        self.assertEqual([call.kwargs['attempt'] for call in record.call_args_list], [1] * len(a.GROUPS))
+        self.assertEqual([call.kwargs['attempt'] for call in merge.call_args_list], [1] * (len(a.GROUPS) + 1))
         self.assertEqual(len(observed), len(a.GROUPS))
         for cfg in observed:
             for name in ('ssh_key', 'firmware', 'qemu'):
@@ -292,7 +498,16 @@ class Contract(unittest.TestCase):
     def test_result_preserves_missing_and_failed_driver_as_failure(self):
         root = self.root / 'empty'
         root.mkdir()
-        self.assertEqual(a.result(self.plan, 'niri-smoke', root, root / 'slice.json')['status'], 'FAIL')
+        value = a.result(self.plan, 'niri-smoke', root, root / 'slice.json', attempt='2')
+        self.assertEqual(value['status'], 'FAIL')
+        self.assertEqual(value['slice_attempt'], 2)
+        a.write(root / 'instance.json', dict(uuid='failed-instance'))
+        value = a.result(self.plan, 'niri-smoke', root, root / 'slice.json', attempt=2)
+        self.assertEqual(value['status'], 'FAIL')
+        self.assertEqual(value['instance_uuid'], 'failed-instance')
+        self.plan['attempt'] = '2'
+        with self.assertRaisesRegex(ValueError, 'precedes plan attempt'):
+            a.result(self.plan, 'niri-smoke', root, root / 'slice.json', attempt=1)
 
     def test_image_failure_collection_keeps_diagnostics_not_private_storage(self):
         image = self.root / 'image'
@@ -356,12 +571,9 @@ class Contract(unittest.TestCase):
             with self.subTest(content=content):
                 path = self.root / 'bad-plan.json'
                 if content is not None: path.write_text(content)
-                result = subprocess.run([sys.executable, str(Path(a.__file__)), 'merge', '--plan', str(path),
-                    '--inputs', str(self.inputs), '--output', str(self.output)],
-                    cwd=Path(a.__file__).parents[2], capture_output=True, text=True, timeout=20)
+                result = self.merge_cli(path, 2)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(json.loads((self.output / 'summary.json').read_text())['status'], 'FAIL')
-                self.assertTrue((self.output / 'junit.xml').is_file())
+                self.assert_failure_reports()
 
 
 if __name__ == '__main__':

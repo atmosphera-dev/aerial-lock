@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      plan_attempt: ${{ steps.plan.outputs.plan_attempt }}
+      plan_artifact: ${{ steps.plan.outputs.plan_artifact }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -37,6 +39,8 @@ jobs:
             --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --output .ci-vm/plan.json)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+          printf 'plan_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          printf 'plan_artifact=acceptance-plan-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: acceptance-plan-${{ github.run_id }}-${{ github.run_attempt }}
@@ -60,7 +64,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: acceptance-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.plan.outputs.plan_artifact }}
           path: .ci-vm
       - name: Prepare ephemeral runner VM
         timeout-minutes: 5
@@ -118,12 +122,13 @@ jobs:
         run: |
           mkdir -p .ci-vm/results
           python3 Tests/vm/acceptance.py collect-image --image .ci-vm/image --results .ci-vm/results
-          python3 Tests/vm/acceptance.py result --plan .ci-vm/plan.json --slice "$SLICE_ID" --results .ci-vm/results
+          python3 Tests/vm/acceptance.py result --plan .ci-vm/plan.json --slice "$SLICE_ID" \
+            --results .ci-vm/results --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Upload only compact diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: acceptance-slice-${{ matrix.slice }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: acceptance-slice-${{ matrix.slice }}-${{ github.run_id }}-p${{ needs.plan.outputs.plan_attempt }}-${{ github.run_attempt }}
           path: .ci-vm/results/
           include-hidden-files: true
           if-no-files-found: error
@@ -139,25 +144,31 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        id: download_plan
         continue-on-error: true
         with:
-          name: acceptance-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.plan.outputs.plan_artifact }}
           path: .ci-vm
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        id: download_slices
         continue-on-error: true
         with:
-          pattern: acceptance-slice-*-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: acceptance-slice-*-${{ github.run_id }}-p${{ needs.plan.outputs.plan_attempt }}-*
           path: .ci-vm/slices
           merge-multiple: false
       - name: Require every exact slice and publish combined summary
         if: always()
         env:
           MATRIX_STATUS: ${{ needs.slice.result }}
+          PLAN_DOWNLOAD_OUTCOME: ${{ steps.download_plan.outcome }}
+          SLICES_DOWNLOAD_OUTCOME: ${{ steps.download_slices.outcome }}
         run: |
           mkdir -p .ci-vm/tmp .ci-vm/slices
           export TMPDIR="$GITHUB_WORKSPACE/.ci-vm/tmp"
           python3 Tests/vm/acceptance.py merge --plan .ci-vm/plan.json \
-            --inputs .ci-vm/slices --output .ci-vm/merged --matrix-status "$MATRIX_STATUS"
+            --inputs .ci-vm/slices --output .ci-vm/merged --matrix-status "$MATRIX_STATUS" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --plan-download-outcome "$PLAN_DOWNLOAD_OUTCOME" \
+            --slices-download-outcome "$SLICES_DOWNLOAD_OUTCOME"
       - name: Combined JSON, JUnit and summary
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -291,12 +291,18 @@ package drift or bypass checksum validation.
 No image artifact is uploaded or fanned out. Each job uploads JSON, JUnit and
 compressed sanitized diagnostics only, with evidence hashes and three-day
 retention. The unconditional final merge requires every expected slice once,
-every cell once, a distinct instance per slice, matching source/run/attempt,
+every cell once, a distinct instance across all attempts of the same plan,
+matching source/run/plan attempt,
 validated end-of-chain consumer fields, correct image/request identity and clean
 guest disposal. It rehashes downloaded evidence before accepting it. Missing,
 failed, BLOCKED, cancelled, unavailable, stale or corrupt slices fail the combined
 JSON/JUnit/Markdown result. A failed matrix job cannot be hidden by PASS artifacts.
-Reruns preserve attempt identity; never merge artifacts from different attempts.
+The merge uses one frozen plan attempt and the newest execution attempt of each
+slice. "Re-run failed jobs" reuses that plan and can combine successful slices
+from different execution attempts. An invalid or failed newest slice never falls
+back to an older result. "Re-run all jobs" freezes a new plan attempt and isolates
+its slice artifacts from earlier plans. If required artifacts expire after three
+days or are deleted, run all jobs again.
 
 ### Runtime and reproduction
 
