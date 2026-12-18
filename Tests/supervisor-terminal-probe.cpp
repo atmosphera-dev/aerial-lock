@@ -4,6 +4,37 @@
 #include "../supervisor/aerial-lock-supervisor.cpp"
 #undef main
 
+#include <QEvent>
+#include <poll.h>
+
+static bool deliverReadable(QSocketNotifier *notifier)
+{
+    pollfd socket{int(notifier->socket()), POLLIN, 0};
+    if (::poll(&socket, 1, 5000) != 1 || !(socket.revents & POLLIN))
+        return false;
+    QEvent readable(QEvent::SockAct);
+    return QCoreApplication::sendEvent(notifier, &readable);
+}
+
+static bool confirmBeforeProcessStarted(Supervisor &supervisor)
+{
+    auto *child = supervisor.findChild<QProcess *>(Qt::FindDirectChildrenOnly);
+    auto *listener = supervisor.findChild<QSocketNotifier *>(Qt::FindDirectChildrenOnly);
+    if (!child || !listener || child->state() != QProcess::Starting)
+        return false;
+
+    // The runner connects and reports immediately. Dispatch the supervisor's
+    // sockets only, leaving Qt's independent process-start event queued.
+    if (!deliverReadable(listener))
+        return false;
+    for (auto *notifier : supervisor.findChildren<QSocketNotifier *>(Qt::FindDirectChildrenOnly)) {
+        if (notifier != listener)
+            return deliverReadable(notifier) && child->state() == QProcess::Starting
+                && supervisor.State() == QStringLiteral("locked");
+    }
+    return false;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -14,6 +45,10 @@ int main(int argc, char **argv)
         || !bus.registerService(supervisorServiceName(sessionSocketPath())))
         return 1;
     supervisor.start();
+    if (!confirmBeforeProcessStarted(supervisor)) {
+        qCritical("The genuine locker report was not accepted before QProcess::started");
+        return 1;
+    }
     QDeadlineTimer deadline(10000);
     while (supervisor.State() != QStringLiteral("ended") && supervisor.State() != QStringLiteral("failed")) {
         if (deadline.hasExpired()) return 1;

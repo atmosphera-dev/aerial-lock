@@ -95,7 +95,13 @@ while True:
             mask = int(next(line.split()[1] for line in (case / "mask").read_text().splitlines()
                             if line.startswith("SigBlk:")), 16)
             assert not mask & (1 << (signal.SIGUSR1 - 1)), "locker must not inherit blocked SIGUSR1"
-            wait_for(lambda: state(name) == ('s "engaging"' if engaging else 's "locked"'), name + " state")
+            expected_state = 's "engaging"' if engaging else 's "locked"'
+
+            def has_expected_state():
+                assert process.poll() is None, process.stdout.read()
+                return state(name) == expected_state
+
+            wait_for(has_expected_state, name + " state")
             return case, process, case_env
 
         def settled(case, process, expected=0, received=True, scheduled_before_release=False):

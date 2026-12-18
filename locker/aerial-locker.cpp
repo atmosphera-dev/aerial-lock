@@ -351,6 +351,9 @@ int main(int argc, char **argv)
         qWarning("aerial-locker: a named Wayland session is required");
         return 1;
     }
+    // An inherited descriptor would override the named session in libwayland.
+    // Keep the monitor and any launched locker on the supervisor's session.
+    qunsetenv("WAYLAND_SOCKET");
     const int signalFd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
     if (signalFd < 0) return 1;
     int status;
