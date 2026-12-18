@@ -35,6 +35,24 @@ static bool confirmBeforeProcessStarted(Supervisor &supervisor)
     return false;
 }
 
+static int finishBeforeReportNotifiers(Supervisor &supervisor)
+{
+    QStringList outcomes;
+    QObject observer;
+    QObject::connect(&supervisor, &Supervisor::EpisodeStateChanged, &observer,
+                     [&](const QString &outcome) { outcomes.append(outcome); });
+    supervisor.start();
+    auto *child = supervisor.findChild<QProcess *>(Qt::FindDirectChildrenOnly);
+    // Wait on QProcess alone. The genuine child's report is queued while the
+    // supervisor's socket notifiers are still undispatched.
+    if (!child || !child->waitForFinished(5000)) return 1;
+    if (outcomes.contains(QStringLiteral("locked")) || supervisor.State() == QStringLiteral("locked")) {
+        qCritical("Exit-time report drain advertised a live lock: %s", qPrintable(outcomes.join(',')));
+        return 1;
+    }
+    return outcomes == QStringList{QStringLiteral("failed")} ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -44,6 +62,8 @@ int main(int argc, char **argv)
                             QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)
         || !bus.registerService(supervisorServiceName(sessionSocketPath())))
         return 1;
+    if (app.arguments().contains(QStringLiteral("--finish-before-report")))
+        return finishBeforeReportNotifiers(supervisor);
     supervisor.start();
     if (!confirmBeforeProcessStarted(supervisor)) {
         qCritical("The genuine locker report was not accepted before QProcess::started");
