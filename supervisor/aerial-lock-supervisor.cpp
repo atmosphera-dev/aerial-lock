@@ -363,9 +363,6 @@ private:
             : RecoveryChannel::address(QFile::encodeName(m_sessionSocket).constData(), m_recoveryAddress);
         m_child->setProcessEnvironment(env);
         QProcess *const child = m_child;
-        connect(child, &QProcess::started, this, [this, child] {
-            if (child == m_child) m_attemptPid = child->processId();
-        });
         connect(m_child, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                 this, [this, child](int code, QProcess::ExitStatus status) {
             if (child == m_child) onChildFinished(code, status);
@@ -376,7 +373,10 @@ private:
             if (error == QProcess::FailedToStart)
                 onChildFinished(72, QProcess::CrashExit);
         });
-        m_child->start();
+        child->start();
+        // On Unix the pid is available after start(). The report listener can
+        // become readable before Qt dispatches the separate started signal.
+        if (child == m_child) m_attemptPid = child->processId();
     }
 
     // A respawn picks a different video than the one playing at crash time —

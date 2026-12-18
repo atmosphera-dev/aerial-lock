@@ -4,6 +4,7 @@
 #include <QDBusContext>
 #include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
+#include <QFileInfo>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QProcess>
@@ -23,8 +24,9 @@ class SupervisorPeer : public QObject, protected QDBusContext {
     Q_CLASSINFO("D-Bus Interface", "org.aeriallock.Supervisor")
 
 public:
-    SupervisorPeer(const QString &service, const QString &label)
-        : m_name(label), m_service(service), m_bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, label)) {}
+    SupervisorPeer(const QString &socket, const QString &label)
+        : m_name(label), m_service(supervisorServiceName(QFileInfo(socket).canonicalFilePath())),
+          m_bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, label)) {}
 
     ~SupervisorPeer() override
     {
@@ -145,12 +147,32 @@ private slots:
     void secured(const QString &id) { m_events << "secured:" + id; }
     void unlocked(const QString &id) { m_events << "unlocked:" + id; }
 
+    void namedDisplayWithStaleDescriptor()
+    {
+        QVERIFY(m_fixture.isValid() && m_bus.isConnected());
+        QLocalServer display;
+        QVERIFY(display.listen(m_fixture.filePath("named")));
+        auto env = processEnv();
+        env.insert("WAYLAND_DISPLAY", display.fullServerName());
+        env.insert("WAYLAND_SOCKET", "not-a-descriptor");
+        QProcess locker;
+        locker.setProcessEnvironment(env);
+        locker.start(QCoreApplication::applicationDirPath() + "/aerial-locker-test", {});
+        QVERIFY(locker.waitForStarted());
+        QTRY_VERIFY(display.hasPendingConnections());
+        QTRY_VERIFY(!owner().isEmpty());
+        locker.terminate();
+        QVERIFY(locker.waitForFinished());
+        QCOMPARE(locker.exitCode(), 0);
+        QTRY_VERIFY(owner().isEmpty());
+    }
+
     void startupSnapshot()
     {
         QVERIFY(m_fixture.isValid() && m_bus.isConnected());
         QLocalServer display;
         QVERIFY(display.listen(m_fixture.filePath("startup-wayland")));
-        SupervisorPeer peer(supervisorServiceName(display.fullServerName()), "startup-supervisor");
+        SupervisorPeer peer(display.fullServerName(), "startup-supervisor");
         peer.hold = true;
         QVERIFY(peer.claim());
         const auto marker = m_fixture.filePath("unexpected-startup-launch");
@@ -227,8 +249,7 @@ private slots:
         QCOMPARE(request("first").type(), QDBusMessage::ReplyMessage);
         QCOMPARE(requestState("first"), "pending");
 
-        const auto supervisor = supervisorServiceName(m_display.fullServerName());
-        SupervisorPeer peer(supervisor, "supervisor-peer");
+        SupervisorPeer peer(m_display.fullServerName(), "supervisor-peer");
         QVERIFY(peer.claim());
         QTRY_COMPARE(peer.outcomeCalls, 1);
         peer.publish("locked");
@@ -303,7 +324,7 @@ private slots:
         QCOMPARE(request("stale").type(), QDBusMessage::ReplyMessage);
         QCOMPARE(requestState("stale"), "pending");
         peer.release();
-        SupervisorPeer replacement(supervisor, "supervisor-replacement");
+        SupervisorPeer replacement(m_display.fullServerName(), "supervisor-replacement");
         replacement.legacy = true;
         QVERIFY(replacement.claim());
         QTRY_COMPARE(replacement.stateCalls, 1);

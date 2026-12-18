@@ -152,11 +152,11 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
             if case == "foreign":
                 with socket.socket(socket.AF_UNIX) as foreign:
                     foreign.connect(str(path.parent / "aerial-lock" / f"supervisor-{process.pid}.sock"))
-                    foreign.sendall(b"unlocked\n")
                     foreign.settimeout(3)
                     try:
+                        foreign.sendall(b"unlocked\n")
                         assert foreign.recv(1) == b""
-                    except ConnectionResetError:
+                    except (BrokenPipeError, ConnectionResetError):
                         pass
                 assert outcome() == 's "locked"'
             elif case == "dbus-release":

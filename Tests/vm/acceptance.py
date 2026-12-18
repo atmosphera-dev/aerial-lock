@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import time
@@ -65,6 +66,17 @@ def validate_plan(plan):
     for key in ('source_revision', 'source_identity', 'image_specification', 'run', 'attempt'):
         if not isinstance(plan.get(key), str) or not plan[key]:
             raise ValueError('missing plan identity: ' + key)
+
+
+def parse_positive_int(raw, label):
+    if isinstance(raw, str) and raw.isascii() and raw.isdecimal():
+        try:
+            raw = int(raw)
+        except ValueError:
+            pass
+    if type(raw) is int and raw >= 1:
+        return raw, None
+    return None, f'{label} must be a positive integer'
 
 
 def require(value, *keys):
@@ -139,16 +151,24 @@ def collect_image(image, results):
             shutil.copyfile(source, target / name)
 
 
-def result(plan, slice_id, directory, output):
+def result(plan, slice_id, directory, output, attempt):
     validate_plan(plan)
+    plan_attempt, plan_error = parse_positive_int(plan['attempt'], 'plan attempt')
+    attempt, attempt_error = parse_positive_int(attempt, 'slice attempt')
+    if plan_error or attempt_error:
+        raise ValueError(plan_error or attempt_error)
+    if attempt < plan_attempt:
+        raise ValueError('slice attempt precedes plan attempt')
     rows = [row for row in plan['matrix'] if row['slice'] == slice_id]
     if len(rows) != 1: raise ValueError('unplanned slice')
     row = rows[0]
     root = Path(directory)
-    value = dict(schema=1, plan_identity=identity(plan), slice=slice_id, status='FAIL', cells=[], error=None)
+    value = dict(schema=1, plan_identity=identity(plan), slice=slice_id, slice_attempt=attempt,
+                 status='FAIL', cells=[], error=None)
     try:
-        summary = json.loads((root / 'summary.json').read_text())
         receipt = json.loads((root / 'instance.json').read_text())
+        value['instance_uuid'] = receipt['uuid']
+        summary = json.loads((root / 'summary.json').read_text())
         request = json.loads((root / 'request.json').read_text())
         if request.get('uuid') != receipt['uuid'] or request.get('image_sha256') != receipt.get('image_sha256') \
                 or request.get('source_freeze_identity') != plan['source_identity'] \
@@ -165,7 +185,7 @@ def result(plan, slice_id, directory, output):
         if (root / 'failure.json').exists() or (root / 'export-error.json').exists() or not (root / 'diagnostics.tar.gz').is_file():
             raise ValueError('slice infrastructure/export failed')
         value.update(status='PASS', cells=summary['cells'], image_sha256=summary['image_sha256'],
-                     instance_uuid=receipt['uuid'], elapsed_seconds=summary['elapsed_seconds'])
+                     elapsed_seconds=summary['elapsed_seconds'])
     except Exception as error:
         value['error'] = str(error)
     files = {}
@@ -178,23 +198,96 @@ def result(plan, slice_id, directory, output):
     return value
 
 
-def merge(plan, inputs, output, matrix_status='success'):
-    validate_plan(plan)
-    output = Path(output)
-    output.mkdir(parents=True, exist_ok=True)
-    expected = {row['slice']: row for row in plan['matrix']}
-    found, errors, cells, uuids = {}, [], [], set()
-    for path in sorted(Path(inputs).rglob('slice.json')):
-        value = None
-        name = None
+def select_latest_slices(paths, plan, max_attempt):
+    expected = {row['slice'] for row in plan['matrix']}
+    plan_attempt, plan_error = parse_positive_int(plan['attempt'], 'plan attempt')
+    if plan_error:
+        return {}, [plan_error], []
+    if plan_attempt > max_attempt:
+        return {}, ['plan attempt exceeds merge attempt'], []
+    plan_identity = identity(plan)
+    artifact_name = re.compile(rf'acceptance-slice-(.+)-{re.escape(plan["run"])}-p{plan_attempt}-([0-9]+)')
+    selected, advertised_attempts, seen = {}, {}, set()
+    errors, all_uuids = [], []
+    for path in paths:
         try:
+            artifact = None
+            match = artifact_name.fullmatch(path.parent.name)
+            if match is not None:
+                artifact_slice, raw_attempt = match.groups()
+                artifact_attempt, error = parse_positive_int(raw_attempt, 'artifact attempt')
+                if not error and raw_attempt == str(artifact_attempt) and artifact_slice in expected:
+                    artifact = (artifact_slice, artifact_attempt)
+                    # Even an unreadable or missing record in a newer artifact blocks fallback.
+                    advertised_attempts[artifact_slice] = max(artifact_attempt, advertised_attempts.get(artifact_slice, 0))
+            if path.is_symlink() or path.parent.is_symlink():
+                raise ValueError('slice record or artifact directory symlink refused')
             value = json.loads(path.read_text())
             if not isinstance(value, dict) or not isinstance(value.get('slice'), str):
                 raise ValueError('invalid slice identity: expected a string')
-            name = value['slice']
-            if name not in expected or name in found: raise ValueError('unexpected/duplicate slice: ' + name)
-            found[name] = value
-            if value.get('schema') != 1 or value.get('plan_identity') != identity(plan): raise ValueError('stale plan identity')
+            if value.get('schema') != 1 or value.get('plan_identity') != plan_identity:
+                raise ValueError('stale plan identity')
+            if 'instance_uuid' in value:
+                instance = value['instance_uuid']
+                if not isinstance(instance, str) or not instance:
+                    raise ValueError('invalid instance UUID')
+                all_uuids.append(instance)
+            name, attempt = value['slice'], value.get('slice_attempt')
+            if name not in expected:
+                raise ValueError('unexpected slice: ' + name)
+            if type(attempt) is not int or not plan_attempt <= attempt <= max_attempt:
+                raise ValueError('invalid slice attempt')
+            if path.parent.name.startswith('acceptance-slice-') and artifact != (name, attempt):
+                raise ValueError('slice artifact name does not match record')
+            if (name, attempt) in seen:
+                raise ValueError(f'duplicate slice attempt: {name} attempt {attempt}')
+            seen.add((name, attempt))
+            if name not in selected or attempt > selected[name][1]['slice_attempt']:
+                selected[name] = (path, value)
+        except (OSError, TypeError, ValueError, RecursionError) as error:
+            errors.append(f'{path.parent.name}: {error}')
+    selected = {name: (path, value) for name, (path, value) in selected.items()
+                if value['slice_attempt'] >= advertised_attempts.get(name, 0)}
+    return selected, errors, all_uuids
+
+
+def merge(plan, inputs, output, matrix_status='success', *, attempt,
+          plan_download_outcome='success', slices_download_outcome='success'):
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    expected = {row['slice']: row for row in matrix()}
+    errors, cells, uuids = [], [], set()
+    selected, all_uuids = {}, []
+    plan_identity = None
+    try:
+        validate_plan(plan)
+        plan_identity = identity(plan)
+    except (TypeError, ValueError) as error:
+        errors.append(f'invalid plan: {error}')
+    plan_attempt, _ = parse_positive_int(plan.get('attempt') if isinstance(plan, dict) else None, 'plan attempt')
+    max_attempt, attempt_error = parse_positive_int(attempt, 'merge attempt')
+    if attempt_error:
+        errors.append(attempt_error)
+    for label, outcome in (('plan', plan_download_outcome), ('slices', slices_download_outcome)):
+        if outcome != 'success':
+            errors.append(f'{label} download outcome: {outcome}')
+    if plan_identity is not None and max_attempt is not None:
+        inputs = Path(inputs)
+        try:
+            paths = set(inputs.rglob('slice.json'))
+            paths.update(path / 'slice.json' for path in inputs.glob('acceptance-slice-*'))
+        except OSError as error:
+            errors.append(f'cannot list slice evidence: {error}')
+        else:
+            selected, selection_errors, all_uuids = select_latest_slices(sorted(paths), plan, max_attempt)
+            errors.extend(selection_errors)
+    for instance in all_uuids:
+        if instance in uuids:
+            errors.append('shared instance across slice attempts: ' + instance)
+        uuids.add(instance)
+    found = {name: value for name, (_, value) in selected.items()}
+    for name, (path, value) in selected.items():
+        try:
             if value.get('status') != 'PASS': raise ValueError('non-PASS slice: ' + str(value.get('error')))
             if not value.get('evidence'): raise ValueError('missing evidence')
             required = {'summary.json', 'request.json', 'instance.json', 'diagnostics.tar.gz',
@@ -225,20 +318,20 @@ def merge(plan, inputs, output, matrix_status='success'):
                     or request.get('source_revision') != plan['source_revision'] \
                     or request.get('backend') != expected[name]['backend'] or request.get('group') != expected[name]['group']:
                 raise ValueError('incomplete instance disposal')
-            if value['instance_uuid'] in uuids: raise ValueError('shared instance between slices')
-            uuids.add(value['instance_uuid'])
             if [cell['id'] for cell in value['cells']] != expected[name]['cells']: raise ValueError('wrong cell coverage/order')
             cells.extend(value['cells'])
         except Exception as error:
             errors.append(f'{path.parent.name}: {error}')
-            if name is not None and found.get(name) is value:
-                value['validation_status'] = 'INVALID'
+            value['validation_status'] = 'INVALID'
     for missing in sorted(expected.keys() - found.keys()): errors.append('missing slice: ' + missing)
     if matrix_status != 'success': errors.append('matrix job status: ' + matrix_status)
-    planned = [cell for row in plan['matrix'] for cell in row['cells']]
+    planned = [cell for row in expected.values() for cell in row['cells']]
     if len(cells) != len(planned) or {cell['id'] for cell in cells} != set(planned): errors.append('incomplete exact cell coverage')
-    summary = dict(schema=1, status='FAIL' if errors else 'PASS', plan_identity=identity(plan),
-                   source_revision=plan['source_revision'], planned=len(planned), exercised=len(cells),
+    source_revision = plan.get('source_revision', 'invalid-plan') if isinstance(plan, dict) else 'invalid-plan'
+    summary = dict(schema=1, status='FAIL' if errors else 'PASS', plan_identity=plan_identity,
+                   source_revision=source_revision, plan_attempt=plan_attempt,
+                   attempts={name: value['slice_attempt'] for name, value in found.items()},
+                   planned=len(planned), exercised=len(cells),
                    slices=len(found), expected_slices=len(expected), errors=errors, cells=cells,
                    durations={name: value.get('elapsed_seconds') for name, value in found.items()},
                    images={name: value.get('image_sha256') for name, value in found.items()})
@@ -252,12 +345,13 @@ def merge(plan, inputs, output, matrix_status='success'):
         ET.SubElement(suite, 'testcase', name='merge-contract').append(ET.Element('failure', message='; '.join(errors)))
     suite.set('failures', str(len(suite.findall('./testcase/failure'))))
     ET.ElementTree(suite).write(output / 'junit.xml', encoding='utf-8', xml_declaration=True)
-    text = f'# VM acceptance: {summary["status"]}\n\nSource: `{plan["source_revision"]}`\n\n'
+    text = f'# VM acceptance: {summary["status"]}\n\nSource: `{source_revision}`\n\n'
+    text += f'Plan attempt: {plan_attempt if plan_attempt is not None else "-"}\n\n'
     text += f'Slices: {len(found)}/{len(expected)}; valid cells: {len(cells)}/{len(planned)}.\n\n'
-    text += '| # | Slice | Status | Guest seconds |\n|---|---|---|---|\n'
+    text += '| # | Slice | Attempt | Status | Guest seconds |\n|---|---|---|---|---|\n'
     for index, name in enumerate(expected, 1):
         value = found.get(name, {})
-        text += f'| {index} | {name} | {value.get("validation_status", value.get("status", "MISSING"))} | {value.get("elapsed_seconds", "-")} |\n'
+        text += f'| {index} | {name} | {value.get("slice_attempt", "-")} | {value.get("validation_status", value.get("status", "MISSING"))} | {value.get("elapsed_seconds", "-")} |\n'
     if errors: text += '\nErrors:\n\n' + '\n'.join('- ' + error for error in errors) + '\n'
     text += '\nSoftware nested niri only. Native niri output/power groups and Hyprland require separate manual pre-release acceptance on GPU-backed Ark VMs. No IME or physical power proof.\n'
     (output / 'summary.md').write_text(text)
@@ -309,10 +403,10 @@ def local(args):
         except Exception as error:
             errors.append(name + ': ' + str(error))
         result_path.mkdir(parents=True, exist_ok=True)
-        result(plan, name, result_path, result_path / 'slice.json')
-        interim = merge(plan, root / 'slices', root / 'merged', 'failure' if errors else 'success')
+        result(plan, name, result_path, result_path / 'slice.json', attempt=1)
+        interim = merge(plan, root / 'slices', root / 'merged', 'failure' if errors else 'success', attempt=1)
         print(f'LOCAL_PROGRESS {name}: {interim["exercised"]}/{interim["planned"]} valid cells; {root}', flush=True)
-    return merge(plan, root / 'slices', root / 'merged', 'failure' if errors else 'success')
+    return merge(plan, root / 'slices', root / 'merged', 'failure' if errors else 'success', attempt=1)
 
 
 def main():
@@ -323,12 +417,14 @@ def main():
     run = commands.add_parser('run-slice')
     for name in ('plan', 'slice', 'source', 'config', 'image', 'sha256', 'results'): run.add_argument('--' + name, required=True)
     record = commands.add_parser('result')
-    for name in ('plan', 'slice', 'results'): record.add_argument('--' + name, required=True)
+    for name in ('plan', 'slice', 'results', 'attempt'): record.add_argument('--' + name, required=True)
     collect = commands.add_parser('collect-image')
     for name in ('image', 'results'): collect.add_argument('--' + name, required=True)
     join = commands.add_parser('merge')
-    for name in ('plan', 'inputs', 'output'): join.add_argument('--' + name, required=True)
+    for name in ('plan', 'inputs', 'output', 'attempt'): join.add_argument('--' + name, required=True)
     join.add_argument('--matrix-status', default='success')
+    join.add_argument('--plan-download-outcome', default='success')
+    join.add_argument('--slices-download-outcome', default='success')
     reproduce = commands.add_parser('local')
     for name in ('workspace', 'source', 'config', 'image', 'checksums'): reproduce.add_argument('--' + name, required=True)
     reproduce.add_argument('--revision', default='local-dirty')
@@ -345,17 +441,20 @@ def main():
         return 0 if local(args)['status'] == 'PASS' else 1
     try:
         plan = json.loads(Path(args.plan).read_text())
-        validate_plan(plan)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         if args.command != 'merge': raise
-        plan = freeze(Path.cwd(), os.environ.get('GITHUB_SHA', 'invalid-plan'),
-                      os.environ.get('GITHUB_RUN_ID', 'missing-run'), os.environ.get('GITHUB_RUN_ATTEMPT', 'missing-attempt'))
-        args.matrix_status = 'invalid-plan: ' + type(error).__name__
-    if args.command == 'run-slice': run_slice(args, plan); return 0
+        print(f'cannot read plan: {error}', file=sys.stderr)
+        plan = dict(source_revision=os.environ.get('GITHUB_SHA', 'invalid-plan'),
+                    attempt=os.environ.get('GITHUB_RUN_ATTEMPT', 'missing-attempt'))
+    if args.command == 'run-slice':
+        validate_plan(plan)
+        run_slice(args, plan)
+        return 0
     if args.command == 'result':
-        value = result(plan, args.slice, args.results, Path(args.results) / 'slice.json')
+        value = result(plan, args.slice, args.results, Path(args.results) / 'slice.json', attempt=args.attempt)
     else:
-        value = merge(plan, args.inputs, args.output, args.matrix_status)
+        value = merge(plan, args.inputs, args.output, args.matrix_status, attempt=args.attempt,
+                      plan_download_outcome=args.plan_download_outcome, slices_download_outcome=args.slices_download_outcome)
         print((Path(args.output) / 'summary.md').read_text())
         if os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream: stream.write((Path(args.output) / 'summary.md').read_text())
