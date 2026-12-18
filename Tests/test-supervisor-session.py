@@ -66,6 +66,7 @@ if case == "respawn" and not first:
 with open_report() as channel:
     if case == "immediate":
         channel.sendall(b"locked\\nunlocked\\n")
+        await_file("exit")
         raise SystemExit(0)
     if case == "before-locked":
         channel.sendall(b"unlocked\\n")
@@ -175,7 +176,7 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
             if case == "second":
                 wait_for((root / "second-sent").exists, 8, "second report sent")
                 assert outcome() == 's "locked"'
-            if case in ("coalesced", "split", "respawn", "compositor-dead"):
+            if case in ("immediate", "coalesced", "split", "respawn", "compositor-dead"):
                 wait_for(lambda: outcome() == 's "unlocking"', 8, "authenticated release")
                 assert busctl(service, object_path, interface, "State") == 's "engaging"'
                 if case == "compositor-dead":

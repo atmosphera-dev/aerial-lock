@@ -45,6 +45,8 @@ while True:
         report = socket.socket(socket.AF_UNIX)
         report.connect(os.environ["AERIAL_LOCK_ENGAGEMENT_SOCKET"])
         report.sendall(b"locked\\n")
+        if os.environ.get("RELEASE_EXIT_AFTER_REPORT"):
+            raise SystemExit(0)
         report.setblocking(False)
     if report:
         try: data = report.recv(1024)
@@ -179,6 +181,17 @@ while True:
             settled(case, process)
 
         if terminal_probe:
+            case = root / "exit-before-report"
+            case.mkdir()
+            (case / "engage").touch()
+            with socket.socket(socket.AF_UNIX) as display:
+                display.bind(str(runtime / case.name))
+                display.listen(16)
+                result = subprocess.run([str(terminal_probe), "--finish-before-report"],
+                    env=dict(env, WAYLAND_DISPLAY=case.name, RELEASE_CASE=str(case), RELEASE_EXIT_AFTER_REPORT="1"),
+                    capture_output=True, text=True, timeout=10)
+            assert result.returncode == 0, result.stderr
+
             # Pump the real Supervisor after its normal finishEpisode, without
             # entering app.exec(): observe the terminal D-Bus error before exit.
             for code, terminal in ((0, "ended"), (70, "failed")):

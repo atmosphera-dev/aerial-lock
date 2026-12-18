@@ -404,10 +404,10 @@ private:
     void onChildFinished(int exitCode, QProcess::ExitStatus status)
     {
         if (m_attemptSettled) return;
-        // QProcess can notify exit before either socket notifier runs, even
-        // when the direct child connected and sent both lines before exiting.
-        if (m_listenFd >= 0) acceptReports();
-        drainReport();
+        // QProcess can notify exit before the report notifier. An already
+        // confirmed attempt may have a final unlock report queued, but an
+        // exited child cannot establish live protection for the first time.
+        if (m_state == LockState::Locked) drainReport();
         m_attemptSettled = true;
         QProcess *const completed = m_child;
         m_child = nullptr;

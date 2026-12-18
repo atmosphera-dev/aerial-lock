@@ -3,11 +3,13 @@
 
 #include <QDBusMetaType>
 #include <QDBusVariant>
+#include <QDeadlineTimer>
 #include <QDebug>
 #include <QProcessEnvironment>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -31,6 +33,7 @@ namespace Aerial {
 namespace {
 
 constexpr int BusTimeoutMs = 1000;
+constexpr int DetachedExecTimeoutMs = 2000;
 
 struct LaunchContext {
     QProcessEnvironment environment;
@@ -95,6 +98,17 @@ ssize_t readLaunchPipe(int fd, void *data, size_t size)
     do { count = read(fd, data, size); } while (count < 0 && errno == EINTR);
     close(fd);
     return count;
+}
+
+bool waitForExecStatus(int fd)
+{
+    pollfd status{fd, POLLIN, 0};
+    const QDeadlineTimer deadline(DetachedExecTimeoutMs);
+    int ready;
+    do {
+        ready = ::poll(&status, 1, int(deadline.remainingTime()));
+    } while (ready < 0 && errno == EINTR && !deadline.hasExpired());
+    return ready == 1 && (status.revents & (POLLIN | POLLHUP));
 }
 
 [[noreturn]] void failExec(int fd, int error)
@@ -178,6 +192,11 @@ bool startDetached(const QByteArray &path, const LaunchContext &context, const Q
     while (waitpid(first, nullptr, 0) < 0 && errno == EINTR) {}
     pid_t detached = -1;
     const auto pidBytes = readLaunchPipe(pidPipe[0], &detached, sizeof(detached));
+    if (!waitForExecStatus(errPipe[0])) {
+        close(errPipe[0]);
+        qWarning().noquote() << prefix << "detached launch did not report exec status";
+        return false;
+    }
     int error = 0;
     const auto errorBytes = readLaunchPipe(errPipe[0], &error, sizeof(error));
     if (errorBytes == sizeof(error)) {
