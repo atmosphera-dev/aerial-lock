@@ -35,13 +35,13 @@ bool publishActivityFixture(Fixture &fixture, int count, int oldestCount = 1)
     return true;
 }
 
-bool setActivityFixtureIdentity(const Fixture &fixture, int generation)
+bool setActivityFixtureIdentity(const Fixture &fixture, int generation, int nextCursor = 202)
 {
     const auto directory = fixture.paths.state + "/activity";
     if (!QDir().mkpath(directory)) return false;
     QSaveFile state(directory + "/state.json");
     const auto json = QJsonDocument(QJsonObject{{"schema", 1}, {"historyId", "f04ec167-cc44-4b7d-b200-5be411be38db"},
-        {"generation", generation}, {"nextCursor", 202}}).toJson(QJsonDocument::Compact);
+        {"generation", generation}, {"nextCursor", nextCursor}}).toJson(QJsonDocument::Compact);
     return state.open(QIODevice::WriteOnly) && state.write(json) == json.size() && state.commit();
 }
 
@@ -280,15 +280,18 @@ private slots:
     {
         Fixture fixture;
         QVERIFY(fixture.start());
+        QVERIFY(setActivityFixtureIdentity(fixture, 1, 202));
         QVERIFY(publishActivityFixture(fixture, 201));
         QTRY_VERIFY(fixture.controller->activityMore());
         fixture.controller->loadMoreActivity();
         QTRY_COMPARE(activityRowCount(*fixture.controller), 201);
         QVERIFY(!fixture.controller->activityMore());
+        QVERIFY(setActivityFixtureIdentity(fixture, 1, 203));
         QVERIFY(publishActivityFixture(fixture, 202));
         QTRY_COMPARE(fixture.service->snapshot().activity.first().toMap().value("id").toString(), QString("202"));
         QCOMPARE(activityRowCount(*fixture.controller), 202);
         QVERIFY(!fixture.controller->activityMore());
+        QVERIFY(setActivityFixtureIdentity(fixture, 1, 404));
         QVERIFY(publishActivityFixture(fixture, 403));
         QTRY_COMPARE(fixture.service->snapshot().activity.first().toMap().value("id").toString(), QString("403"));
         QCOMPARE(activityRowCount(*fixture.controller), 402);

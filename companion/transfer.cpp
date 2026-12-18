@@ -220,7 +220,11 @@ void Transfer::probe()
         const auto still = worker->still();
         worker->deleteLater(); worker = nullptr;
         if (result.isEmpty()) { cache.discardPartial(rep.key); finish("ProbeFailed"); return; }
-        if (!cache.complete(rep, result, clock(), publisherJob, poster, still)) { finish("CacheFull"); return; }
+        WriteFit writeFailure = WriteFit::StorageError;
+        if (!cache.complete(rep, result, clock(), publisherJob, poster, still, &writeFailure, &diskNeeded)) {
+            finish(writeFailure == WriteFit::DiskPressure ? "DiskPressure" : "CacheFull");
+            return;
+        }
         finish({});
     });
     worker->start(cache.openForProbe(rep.key));

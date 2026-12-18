@@ -351,6 +351,52 @@ private slots:
         QCOMPARE(cache.metadata("manifests/replace.json"), after);
     }
 
+    void reserveAdmissionKeepsPublicationAtomic()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        quint64 freeBlocks = 100;
+        bool committed = false;
+        quint64 admissionBlocks = 2;
+        CacheStore cache(root.path() + "/cache", std::nullopt, [&](const QString &step) {
+            if (step == "generation") freeBlocks = admissionBlocks;
+            if (step == "committed") {
+                committed = true;
+                freeBlocks = 1;
+            }
+        });
+        cache.configure(1000000, 4096);
+        const auto clip = representation("low-space");
+        const int fd = cache.openPartial(clip.key);
+        QVERIFY(fd >= 0);
+        QVERIFY(cache.append(fd, "video"));
+        cache.closePartial(fd);
+
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == cache.path()) {
+                stats.f_frsize = 4096;
+                stats.f_bavail = freeBlocks;
+            }
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        const QJsonObject decoded{{"initialFrameDecoded", true}};
+        WriteFit failure = WriteFit::Fits;
+        quint64 diskNeeded = 0;
+        QVERIFY(!cache.complete(clip, decoded, 1, {}, {}, {}, &failure, &diskNeeded));
+        QCOMPARE(failure, WriteFit::DiskPressure);
+        QCOMPARE(diskNeeded, quint64(3 * 4096));
+        QVERIFY(!committed);
+        QVERIFY(cache.usage().safe);
+        QVERIFY(cache.entries().isEmpty());
+        QVERIFY(!cache.metadata("pending.json").contains("operation"));
+
+        admissionBlocks = 3;
+        freeBlocks = 100;
+        QVERIFY(cache.complete(clip, decoded, 1));
+        QVERIFY(committed);
+        QVERIFY(cache.contains(clip.key));
+    }
+
     void reserveAdmissionRoundsMetadata_data()
     {
         QTest::addColumn<quint64>("fragment");

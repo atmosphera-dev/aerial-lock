@@ -55,7 +55,8 @@ public:
     int openForProbe(const QString &key) const;
     bool append(int fd, const QByteArray &chunk);
     bool complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob = {},
-                  const QByteArray &poster = {}, const QByteArray &still = {});
+                   const QByteArray &poster = {}, const QByteArray &still = {},
+                   WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
     bool storePoster(const QString &key, const QByteArray &bytes);
     QString posterFile(const QString &key) const;
     double posterTime(const QJsonObject &entry) const;
@@ -104,7 +105,8 @@ private:
     bool updateFile(const QString &relative);
     QString checkPartial(int fd);
     bool replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap = false,
-        WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
+        WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr, quint64 followingBytes = 0);
+    bool replaceAdmittedFile(const QString &relative, const QByteArray &bytes);
     enum class Sidecar { Thumbnails, Stills, Daylight };
     struct BlockedSidecar { Sidecar destination; quint64 demand; };
     struct SidecarAttempt { QList<BlockedSidecar> blocked; bool failed = false; };

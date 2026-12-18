@@ -441,27 +441,34 @@ bool CacheStore::updateFile(const QString &relative)
     return false;
 }
 
-bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap, WriteFit *failure, quint64 *diskNeeded)
+bool CacheStore::replaceFile(const QString &relative, const QByteArray &bytes, bool bypassCap,
+    WriteFit *failure, quint64 *diskNeeded, quint64 followingBytes)
 {
     if (failure) *failure = WriteFit::StorageError;
     if (diskNeeded) *diskNeeded = 0;
     if (!checkFile(relative)) return false;
     if (!recovering) {
         const auto space = directory.spaceInfo();
-        const auto managed = bypassCap ? WriteFit::Fits : managedWriteFit(bytes.size(), false, usage());
+        const auto managed = bypassCap ? WriteFit::Fits : managedWriteFit(quint64(bytes.size()) + followingBytes, false, usage());
         // The old file still occupies space while the complete temp file is written.
+        const auto demand = allocatedBytes(bytes.size(), space.unit);
+        const auto followingDemand = allocatedBytes(followingBytes, space.unit);
+        const auto transactionDemand = demand + std::min(followingDemand, std::numeric_limits<quint64>::max() - demand);
         const auto fit = managed == WriteFit::Fits
-            ? reserveAdmission(allocatedBytes(bytes.size(), space.unit), space, freeReserve, diskNeeded) : managed;
+            ? reserveAdmission(transactionDemand, space, freeReserve, diskNeeded) : managed;
         if (fit != WriteFit::Fits) {
             if (failure) *failure = fit;
             return false;
         }
     }
-    if (directory.replace(relative, bytes)) {
-        const bool updated = updateFile(relative);
-        if (updated && failure) *failure = WriteFit::Fits;
-        return updated;
-    }
+    if (!replaceAdmittedFile(relative, bytes)) return false;
+    if (failure) *failure = WriteFit::Fits;
+    return true;
+}
+
+bool CacheStore::replaceAdmittedFile(const QString &relative, const QByteArray &bytes)
+{
+    if (directory.replace(relative, bytes)) return updateFile(relative);
     if (directory.lastMutation() == OwnedDirectory::Mutation::Unsynchronized) { invalidateUsage(); owned = false; }
     return false;
 }
@@ -1233,8 +1240,10 @@ bool CacheStore::publishedBy(const QString &key, const QString &job) const
 }
 
 bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob,
-                          const QByteArray &poster, const QByteArray &still)
+                           const QByteArray &poster, const QByteArray &still, WriteFit *failure, quint64 *diskNeeded)
 {
+    if (failure) *failure = WriteFit::StorageError;
+    if (diskNeeded) *diskNeeded = 0;
     if (!contentKey(rep.key) || !probe.value("initialFrameDecoded").toBool() || containsReceipt(rep.key)) return false;
     releaseReservation();
     const auto part = "partials/" + rep.key + ".part", object = "objects/" + rep.key + ".media";
@@ -1252,21 +1261,25 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     // ledger root. Availability is checked independently by posterFile().
     if (probe.contains("poster")) entry["poster"] = "posters/" + posterName(rep.key);
     if (!publisherJob.isEmpty()) entry["publisherJob"] = publisherJob;
-    if (!prepareTransaction("publish", entry)) return false;
+    if (!prepareTransaction("publish", entry, false, failure, diskNeeded)) return false;
     if (!renameFile(part, object)) {
         if (owned) removeFile("pending.json");
+        if (failure) *failure = WriteFit::StorageError;
         return false;
     }
     observe("renamed");
     completed.append(entry);
-    if (!persistIndex()) {
+    if (!persistIndex(false, failure, diskNeeded)) {
         // Once committed, never roll back bytes that a public snapshot might
         // already contain. Startup will finish the pointer transaction.
         if (indexCommitted || !owned) { owned = false; return false; }
         completed.removeLast();
         // No index entry exists. Keep the verified bytes as a resumable part.
-        if (renameFile(object, part)) removeFile("pending.json");
-        else owned = false;
+        if (!renameFile(object, part) || !removeFile("pending.json")) {
+            owned = false;
+            if (failure) *failure = WriteFit::StorageError;
+            if (diskNeeded) *diskNeeded = 0;
+        }
         return false;
     }
     verified.append(entry);
@@ -1280,6 +1293,7 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
 {
     indexCommitted = false;
     if (failure) *failure = WriteFit::StorageError;
+    if (diskNeeded) *diskNeeded = 0;
     const QJsonObject index{{"version", 1}, {"entries", completed}};
     const auto bytes = QJsonDocument(index).toJson(QJsonDocument::Compact);
     if (bytes.size() > 8 * 1024 * 1024) return false;
@@ -1313,7 +1327,11 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
     }
     if (existing && directory.read(relative, 8 * 1024 * 1024) != bytes) return false;
     observe("generation");
-    if (!replaceFile("committed.json", commitBytes, shrinking, failure, diskNeeded)) {
+    if (!checkFile("current.json")) {
+        if (failure) *failure = WriteFit::StorageError;
+        return false;
+    }
+    if (!replaceFile("committed.json", commitBytes, shrinking, failure, diskNeeded, pointer.size())) {
         if (owned && !existing && !removeFile(relative)) {
             if (failure) *failure = WriteFit::StorageError;
             if (diskNeeded) *diskNeeded = 0;
@@ -1322,7 +1340,12 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
     }
     indexCommitted = true;
     observe("committed");
-    if (!replaceFile("current.json", pointer, shrinking, failure, diskNeeded)) return false;
+    // Both writes were admitted before publishing the commit record. The
+    // pointer is now transaction finalization, not a new reserve decision.
+    if (!checkFile("current.json") || !replaceAdmittedFile("current.json", pointer)) {
+        if (failure) *failure = WriteFit::StorageError;
+        return false;
+    }
     observe("published");
     return true;
 }

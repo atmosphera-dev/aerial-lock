@@ -151,6 +151,16 @@ bool ActivityLog::advanceGeneration(State &state) const
     return writeState(state);
 }
 
+bool ActivityLog::reconcileCursor(State &state, quint64 highest) const
+{
+    if (highest < state.nextCursor) return true;
+    if (highest == std::numeric_limits<quint64>::max()) return false;
+    // A legacy writer can add rows without updating state.json. Fence cached
+    // pages and reserve beyond the observed rows before using this history.
+    state.nextCursor = highest + 1;
+    return advanceGeneration(state);
+}
+
 QStringList ActivityLog::segments() const
 {
     static const QRegularExpression segment(R"(\A[0-9]{4}-(?:0[1-9]|1[0-2])\.json\z)");
@@ -225,13 +235,10 @@ ActivityLog::Page ActivityLog::page(quint64 before, uint limit) const
     const int fd = lock();
     if (fd < 0) return {{}, {}, 0, false, "StorageError"};
     const auto release = qScopeGuard([fd] { close(fd); });
-    const auto state = loadState();
+    auto state = loadState();
     Page result;
     result.ok = state.has_value();
-    if (state) {
-        result.historyId = state->historyId;
-        result.generation = state->generation;
-    }
+    quint64 highest = 0;
     QMap<quint64, QJsonObject> selected;
     for (const auto &name : segments()) {
         bool ok = false;
@@ -240,10 +247,16 @@ ActivityLog::Page ActivityLog::page(quint64 before, uint limit) const
         for (qsizetype i = month.size(); i > 0; --i) {
             const auto record = month.at(i - 1).toObject();
             const auto id = cursor(record);
+            highest = std::max(highest, id);
             if (!id || (before && id >= before) || selected.contains(id)) continue;
             selected.insert(id, record);
             if (selected.size() > limit) selected.erase(selected.begin());
         }
+    }
+    if (state) {
+        if (!reconcileCursor(*state, highest)) result.ok = false;
+        result.historyId = state->historyId;
+        result.generation = state->generation;
     }
     for (auto i = selected.cend(); i != selected.cbegin();) result.rows.append(*--i);
     if (!result.ok) result.error = "StorageError";
@@ -267,6 +280,8 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
     QSet<quint64> visited;
     QList<QPair<QString, QJsonObject>> matching;
     const auto events = record.value("events").toArray();
+    bool replay = false;
+    quint64 highest = 0;
     for (const auto &segment : segments()) {
         bool ok = false;
         const auto rows = readSegment(segment, ok);
@@ -274,14 +289,18 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
         for (auto it = rows.constEnd(); it != rows.constBegin();) {
             const auto row = (*--it).toObject();
             const auto id = cursor(row);
+            highest = std::max(highest, id);
             if (visited.contains(id)) continue;
             visited.insert(id);
             const auto prior = row.value("events").toArray();
-            for (const auto &event : events) if (prior.contains(event) && !record.value("recovery").toBool()) return true;
+            for (const auto &event : events)
+                if (prior.contains(event) && !record.value("recovery").toBool()) replay = true;
             if (row.value("open").toBool() && row.value("scope") == record.value("scope")) matching.append({segment, row});
         }
     }
 
+    if (!reconcileCursor(state, highest)) return false;
+    if (replay) return true;
     if (record.value("recovery").toBool()) {
         for (auto [segment, row] : matching) {
             const auto resolved = strings(record.value("targets"));

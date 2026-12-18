@@ -627,6 +627,52 @@ private slots:
         QVERIFY(!restarted.append(cleanup("cursor-exhausted", 6)));
     }
 
+    void activityReservesCursorAfterLegacyWrites_data()
+    {
+        QTest::addColumn<int>("legacyMonth");
+        QTest::addColumn<bool>("readBeforeAppend");
+        QTest::newRow("same-segment") << 1 << false;
+        QTest::newRow("other-segment") << 2 << false;
+        QTest::newRow("reader-first") << 2 << true;
+    }
+
+    void activityReservesCursorAfterLegacyWrites()
+    {
+        QFETCH(int, legacyMonth);
+        QFETCH(bool, readBeforeAppend);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto cleanup = [](const QString &id, int month) {
+            const auto at = QDateTime(QDate(2026, month, 15), QTime(12, 0)).toSecsSinceEpoch();
+            return ActivityLog::fromJob(id, {{"kind", "prune"}, {"state", "succeeded"}, {"finishedAt", at},
+                {"prune", QJsonObject{{"removedFiles", 1}}}}).last().toObject();
+        };
+        ActivityLog log(root.path());
+        QVERIFY(log.append(cleanup("first", 1)));
+        const auto before = log.page(0, 10);
+        QVERIFY(before.ok);
+        auto legacy = cleanup("legacy", legacyMonth);
+        legacy["id"] = "2";
+        auto legacyRows = legacyMonth == 1 ? before.rows : QJsonArray{};
+        legacyRows.append(legacy);
+        const OwnedDirectory files(root.filePath("activity"));
+        QVERIFY(files.replace(QStringLiteral("2026-0%1.json").arg(legacyMonth),
+            QJsonDocument(QJsonObject{{"schema", 1}, {"records", legacyRows}}).toJson(QJsonDocument::Compact)));
+
+        ActivityLog restarted(root.path());
+        if (readBeforeAppend) {
+            const auto recovered = restarted.page(0, 10);
+            QVERIFY(recovered.ok && recovered.generation > before.generation);
+            QCOMPARE(recovered.rows.first(), QJsonValue(legacy));
+        }
+        QVERIFY(restarted.append(cleanup("after-upgrade", 1)));
+        const auto after = restarted.page(0, 10);
+        QVERIFY(after.ok && after.generation > before.generation);
+        QCOMPARE(after.rows.size(), 3);
+        QCOMPARE(after.rows.first().toObject().value("id"), QJsonValue("3"));
+        QCOMPARE(after.rows.at(1), QJsonValue(legacy));
+    }
+
     void activityCoalescesInTheOriginalMonth()
     {
         QTemporaryDir root;
@@ -3641,6 +3687,33 @@ private slots:
         if (oneBlock) QCOMPARE(transfer.requiredDiskBytes(), reserve + 4096);
         else if (kind == "DiskPressure") QVERIFY(transfer.requiredDiskBytes() > reserve);
         else QCOMPARE(transfer.requiredDiskBytes(), quint64(0));
+        QVERIFY(cache.entries().isEmpty());
+    }
+
+    void publicationKeepsItsDiskPressure()
+    {
+        QTemporaryDir directory;
+        HttpFixture server;
+        server.media = media;
+        CacheStore cache(directory.path() + "/cache", std::nullopt, [](const QString &step) {
+            if (step == "generation") diskFixtureBytes = 4096;
+        });
+        cache.configure(1000000, 0);
+        diskFixtureRoot = cache.path();
+        diskFixtureBytes = 1000000;
+        diskFixtureAllocationUnit = 4096;
+        const auto reset = qScopeGuard([] { diskFixtureRoot.clear(); diskFixtureAllocationUnit = 1; });
+        HttpTransport network;
+        Representation candidate;
+        candidate.key = contentDigest("publication");
+        candidate.url = server.url("/clip.mp4");
+        Transfer transfer(cache, network, candidate, probe, {}, [] { return 1000; });
+        QSignalSpy done(&transfer, &Transfer::finished);
+        transfer.start();
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(transfer.error(), QString("DiskPressure"));
+        QCOMPARE(transfer.requiredDiskBytes(), quint64(8192));
+        QVERIFY(cache.usage().safe);
         QVERIFY(cache.entries().isEmpty());
     }
 

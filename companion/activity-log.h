@@ -41,6 +41,7 @@ private:
     std::optional<State> loadState() const;
     bool writeState(const State &state) const;
     bool advanceGeneration(State &state) const;
+    bool reconcileCursor(State &state, quint64 highest) const;
     QStringList segments() const;
     QJsonArray readSegment(const QString &name, bool &ok) const;
     bool writeSegment(const QString &name, const QJsonArray &rows) const;
