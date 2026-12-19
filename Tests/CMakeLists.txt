@@ -418,6 +418,18 @@ foreach(suite IN ITEMS transfer policy control)
         "${CMAKE_CURRENT_SOURCE_DIR}/run-companion-suite.py" "${suite}"
         "$<TARGET_FILE:companion-transfer-probe>" "${AERIAL_LOCK_SOURCE}/companion/aerial-media-probe")
 endforeach()
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/media-probe-frame-probe.moc"
+    COMMAND Qt6::moc "${CMAKE_CURRENT_SOURCE_DIR}/media-probe-frame-probe.cpp"
+        -o "${CMAKE_CURRENT_BINARY_DIR}/media-probe-frame-probe.moc"
+    DEPENDS media-probe-frame-probe.cpp)
+add_executable(media-probe-frame-probe media-probe-frame-probe.cpp
+    "${AERIAL_LOCK_SOURCE}/companion/local-probe.cpp" "${CMAKE_CURRENT_BINARY_DIR}/local-probe.moc"
+    "${CMAKE_CURRENT_BINARY_DIR}/media-probe-frame-probe.moc")
+target_include_directories(media-probe-frame-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(media-probe-frame-probe PRIVATE
+    AERIAL_TEST_MEDIA_PROBE="${AERIAL_LOCK_SOURCE}/companion/aerial-media-probe")
+target_link_libraries(media-probe-frame-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+add_test(NAME media-probe-frame-probe COMMAND media-probe-frame-probe)
 add_test(NAME companion-queue COMMAND dbus-run-session -- "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-companion-queue.py"
     "${AERIAL_LOCK_SOURCE}/companion/aerial" "${AERIAL_LOCK_SOURCE}")
 add_test(NAME companion-owner COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-companion-owner.py"

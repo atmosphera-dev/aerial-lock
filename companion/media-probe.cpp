@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <fcntl.h>
+#include <limits>
 #include <numeric>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -32,6 +34,22 @@ using Clock = std::chrono::steady_clock;
 constexpr qint64 maximumProbeBytes = 128 * 1024 * 1024;
 constexpr int maximumProbePackets = 4096;
 struct Input { int fd; qint64 read = 0; const Clock::time_point *samplingDeadline = nullptr; };
+enum class Mode { Inspect, Duration, Frame };
+struct Request { Mode mode; double start = 0.; double end = 0.; };
+
+std::optional<Request> parseRequest(int argc, char **argv)
+{
+    if (argc == 1) return Request{Mode::Inspect};
+    if (argc == 2 && QByteArrayView(argv[1]) == "--duration-only") return Request{Mode::Duration};
+    if (argc != 4 || QByteArrayView(argv[1]) != "--frame-at") return {};
+    bool startOk = false, endOk = false;
+    const auto start = QByteArray(argv[2]).toDouble(&startOk);
+    const auto end = QByteArray(argv[3]).toDouble(&endOk);
+    if (!startOk || !endOk || !std::isfinite(start) || !std::isfinite(end) || start < 0. || start >= end || end > 86400.)
+        return {};
+    return Request{Mode::Frame, start, end};
+}
+
 int readPacket(void *opaque, uint8_t *buffer, int size)
 {
     auto &in = *static_cast<Input *>(opaque);
@@ -61,6 +79,26 @@ bool writablePipe(int fd)
     struct stat st{};
     const auto flags = fcntl(fd, F_GETFL);
     return flags >= 0 && (flags & O_ACCMODE) != O_RDONLY && fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode);
+}
+
+bool writeResult(const QJsonObject &result)
+{
+    QFile output;
+    const auto json = QJsonDocument(result).toJson(QJsonDocument::Compact);
+    return output.open(1, QIODevice::WriteOnly) && output.write(json) == json.size() && output.flush();
+}
+
+double mediaDuration(const AVFormatContext *format, const AVStream *video)
+{
+    if (format->duration > 0) return double(format->duration) / AV_TIME_BASE;
+    const double duration = video && video->duration > 0 ? video->duration * av_q2d(video->time_base) : 0.;
+    return std::isfinite(duration) && duration > 0. ? duration : 0.;
+}
+
+double mediaOrigin(const AVFormatContext *format, const AVStream *video)
+{
+    if (format->start_time != AV_NOPTS_VALUE) return double(format->start_time) / AV_TIME_BASE;
+    return video->start_time != AV_NOPTS_VALUE ? video->start_time * av_q2d(video->time_base) : 0.;
 }
 
 bool scale(const AVFrame *source, AVFrame *target, int width, int height, AVPixelFormat format)
@@ -202,6 +240,64 @@ Aerial::Daylight probeDaylight(AVFormatContext *format, int stream, AVCodecConte
     return Aerial::sampleDaylight(start, video->duration, sampleKeyframe, withinBudget);
 }
 
+bool selectSegmentFrame(AVFormatContext *format, int stream, AVCodecContext *decoder, AVPacket *packet,
+                        AVFrame *frame, double start, double end, double duration, const Clock::time_point &deadline)
+{
+    const auto *video = format->streams[stream];
+    const double timeBase = av_q2d(video->time_base);
+    const double origin = mediaOrigin(format, video);
+    start = std::min(start, std::nextafter(duration, 0.));
+    const double target = std::floor((origin + start) / timeBase);
+    if (!std::isfinite(target) || target <= double(std::numeric_limits<int64_t>::min())
+        || target >= double(std::numeric_limits<int64_t>::max())
+        || av_seek_frame(format, stream, int64_t(target), AVSEEK_FLAG_BACKWARD) < 0)
+        return false;
+
+    auto *selected = av_frame_alloc();
+    auto *gray = av_frame_alloc();
+    const auto freeFrames = qScopeGuard([&] { av_frame_free(&selected); av_frame_free(&gray); });
+    if (!selected || !gray) return false;
+    int attempts = 0;
+    double selectedAt = -1.;
+    for (int read = 0; read < maximumProbePackets && Clock::now() < deadline && attempts < 3; ++read) {
+        if (av_read_frame(format, packet) < 0) break;
+        const auto unref = qScopeGuard([&] { av_packet_unref(packet); });
+        if (packet->stream_index != stream || !(packet->flags & AV_PKT_FLAG_KEY)) continue;
+        if (packet->pts != AV_NOPTS_VALUE && packet->pts * timeBase - origin >= end) break;
+        av_frame_unref(frame);
+        avcodec_flush_buffers(decoder);
+        if (avcodec_send_packet(decoder, packet) < 0) continue;
+        int received = avcodec_receive_frame(decoder, frame);
+        if (received == AVERROR(EAGAIN) && avcodec_send_packet(decoder, nullptr) >= 0)
+            received = avcodec_receive_frame(decoder, frame);
+        if (received < 0 || !(frame->flags & AV_FRAME_FLAG_KEY) || frame->best_effort_timestamp == AV_NOPTS_VALUE
+            || frame->width <= 0 || frame->height <= 0)
+            continue;
+        const double at = std::max(0., frame->best_effort_timestamp * timeBase - origin);
+        if (at >= end) break;
+        if (at < start) {
+            if (at > selectedAt) {
+                av_frame_unref(selected);
+                if (av_frame_ref(selected, frame) < 0) return false;
+                selectedAt = at;
+            }
+            continue;
+        }
+        ++attempts;
+        const bool bright = meanLuma(frame, gray) > 16;
+        if (bright || selectedAt < start) {
+            av_frame_unref(selected);
+            if (av_frame_ref(selected, frame) < 0) return false;
+            selectedAt = at;
+        }
+        if (bright) break;
+    }
+    if (selectedAt < 0. || Clock::now() >= deadline) return false;
+    av_frame_unref(frame);
+    av_frame_move_ref(frame, selected);
+    return true;
+}
+
 QString daylightName(Aerial::Daylight daylight)
 {
     switch (daylight) {
@@ -221,11 +317,13 @@ int main(int argc, char **argv)
     bound(RLIMIT_CORE, 0);
     bound(RLIMIT_FSIZE, 0);
     QCoreApplication app(argc, argv);
-    if (argc != 1) return 2;
+    const auto request = parseRequest(argc, argv);
+    if (!request) return 2;
     struct stat st{};
     if (fstat(3, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (fcntl(3, F_GETFL) & O_ACCMODE) != O_RDONLY) return 1;
-    const bool posterPipe = writablePipe(4);
-    const bool stillPipe = writablePipe(5);
+    const bool posterPipe = request->mode == Mode::Inspect && writablePipe(4);
+    const bool stillPipe = request->mode != Mode::Duration && writablePipe(5);
+    if (request->mode == Mode::Frame && !stillPipe) return 1;
     if (posterPipe || stillPipe) std::signal(SIGPIPE, SIG_IGN);
     av_log_set_level(AV_LOG_QUIET);
     av_max_alloc(256 * 1024 * 1024);
@@ -236,7 +334,9 @@ int main(int argc, char **argv)
     if (!io) { av_free(buffer); return 1; }
     AVFormatContext *format = avformat_alloc_context();
     if (!format) { av_freep(&io->buffer); avio_context_free(&io); return 1; }
-    auto deadline = Clock::now() + std::chrono::seconds(10);
+    auto deadline = Clock::now() + std::chrono::seconds(request->mode == Mode::Inspect ? 10
+                                                        : request->mode == Mode::Duration ? 3 : 5);
+    if (request->mode != Mode::Inspect) input.samplingDeadline = &deadline;
     format->pb = io;
     format->flags |= AVFMT_FLAG_CUSTOM_IO;
     format->io_open = denyOpen;
@@ -248,14 +348,36 @@ int main(int argc, char **argv)
     av_dict_set(&options, "protocol_whitelist", "", 0);
     bool success = avformat_open_input(&format, nullptr, nullptr, &options) >= 0;
     av_dict_free(&options);
+    const auto freeInput = qScopeGuard([&] {
+        avformat_close_input(&format);
+        av_freep(&io->buffer);
+        avio_context_free(&io);
+    });
+    if (!success) return 1;
+
+    int stream = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    const AVStream *video = stream >= 0 ? format->streams[stream] : nullptr;
+    // Seekable containers usually have a complete header and index. Keep
+    // the short paths out of FFmpeg's stream-analysis decode on those clips.
+    if (request->mode == Mode::Inspect || !video || mediaDuration(format, video) <= 0.) {
+        if (avformat_find_stream_info(format, nullptr) < 0) return 1;
+        stream = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        video = stream >= 0 ? format->streams[stream] : nullptr;
+    }
+    const double duration = mediaDuration(format, video);
+    if (request->mode == Mode::Duration)
+        return video && duration > 0. && Clock::now() < deadline && writeResult({{"duration", duration}}) ? 0 : 1;
+
     AVCodecContext *decoder = nullptr;
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
-    int stream = -1;
-    if (success && packet && frame && avformat_find_stream_info(format, nullptr) >= 0)
-        stream = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-    if (stream >= 0) {
-        auto *parameters = format->streams[stream]->codecpar;
+    const auto freeDecoder = qScopeGuard([&] {
+        av_frame_free(&frame);
+        av_packet_free(&packet);
+        avcodec_free_context(&decoder);
+    });
+    if (video && packet && frame) {
+        auto *parameters = video->codecpar;
         const auto *codec = avcodec_find_decoder(parameters->codec_id);
         if (codec) decoder = avcodec_alloc_context3(codec);
         if (decoder) {
@@ -264,6 +386,15 @@ int main(int argc, char **argv)
             if (avcodec_parameters_to_context(decoder, parameters) < 0 || avcodec_open2(decoder, codec, nullptr) < 0)
                 avcodec_free_context(&decoder);
         }
+    }
+    if (request->mode == Mode::Frame) {
+        if (!decoder || duration <= 0.
+            || !selectSegmentFrame(format, stream, decoder, packet, frame, request->start, request->end, duration, deadline))
+            return 1;
+        const double at = std::max(0., frame->best_effort_timestamp * av_q2d(video->time_base) - mediaOrigin(format, video));
+        const auto extent = std::min(Aerial::stillExtent, std::max(frame->width, frame->height));
+        return writeJpeg(frame, 5, extent, 3, Aerial::maximumStillBytes)
+            && Clock::now() < deadline && writeResult({{"duration", duration}, {"at", at}}) ? 0 : 1;
     }
     success = false;
     int width = 0, height = 0;
@@ -304,12 +435,10 @@ int main(int argc, char **argv)
         QJsonObject result{{"container", QString::fromUtf8(format->iformat->name)},
             {"codec", QString::fromUtf8(avcodec_get_name(decoder->codec_id))}, {"width", width},
             {"height", height}, {"initialFrameDecoded", true}, {"poster", hasPoster}};
+        if (duration > 0.) result["duration"] = duration;
         if (posterPts != AV_NOPTS_VALUE && (hasPoster || hasStill)) {
-            const auto *video = format->streams[stream];
             const double seconds = posterPts * av_q2d(video->time_base);
-            const double start = format->start_time != AV_NOPTS_VALUE ? double(format->start_time) / AV_TIME_BASE
-                : video->start_time != AV_NOPTS_VALUE ? video->start_time * av_q2d(video->time_base) : 0.;
-            const double at = std::max(0., seconds - start);
+            const double at = std::max(0., seconds - mediaOrigin(format, video));
             if (hasPoster) result["posterTime"] = at;
             if (hasStill) result["stillTime"] = at;
         }
@@ -319,12 +448,7 @@ int main(int argc, char **argv)
         input.samplingDeadline = &deadline;
         result["daylight"] = daylightName(probeDaylight(format, stream, decoder, packet, frame, input, deadline));
         input.samplingDeadline = nullptr;
-        QFile output;
-        const auto json = QJsonDocument(result).toJson(QJsonDocument::Compact);
-        success = output.open(1, QIODevice::WriteOnly) && output.write(json) == json.size() && output.flush();
+        success = writeResult(result);
     }
-    av_frame_free(&frame); av_packet_free(&packet); avcodec_free_context(&decoder);
-    avformat_close_input(&format);
-    av_freep(&io->buffer); avio_context_free(&io);
     return success ? 0 : 1;
 }

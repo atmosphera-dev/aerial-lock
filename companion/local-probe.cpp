@@ -9,49 +9,81 @@
 
 namespace Aerial {
 LocalProbe::LocalProbe(const QString &executable, QObject *parent)
-    : QObject(parent), executable(executable), posterPipe{maximumPosterBytes}, stillPipe{maximumStillBytes}
+    : QObject(parent), executable(executable), child(new QProcess(this)),
+      posterPipe{maximumPosterBytes}, stillPipe{maximumStillBytes}
 {
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, &LocalProbe::cancel);
-    child.setStandardInputFile(QProcess::nullDevice());
-    child.setStandardErrorFile(QProcess::nullDevice());
-    connect(&child, &QProcess::readyReadStandardOutput, this, [this] {
-        bytes += child.readAllStandardOutput();
-        if (bytes.size() > 4096) cancel();
-    });
-    connect(&child, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    child->setStandardInputFile(QProcess::nullDevice());
+    child->setStandardErrorFile(QProcess::nullDevice());
+    child->setUnixProcessParameters({QProcess::UnixProcessFlag::CloseFileDescriptors, 6});
+    connect(child, &QProcess::readyReadStandardOutput, this, &LocalProbe::drainOutput);
+    connect(child, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) settle(false);
     });
-    connect(&child, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        bytes += child.readAllStandardOutput();
-        settle(code == 0 && status == QProcess::NormalExit && bytes.size() <= 4096);
+    connect(child, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        drainOutput();
+        settle(code == 0 && status == QProcess::NormalExit);
     });
 }
 
 LocalProbe::~LocalProbe()
 {
-    disconnect(&child, nullptr, this, nullptr);
-    if (child.state() != QProcess::NotRunning) { child.kill(); child.waitForFinished(1000); }
+    if (child->state() != QProcess::NotRunning) {
+        // QProcess destruction waits on the child. Let the event dispatcher
+        // reap a cancelled worker even if its owner has already gone away.
+        disconnect(child, nullptr, this, nullptr);
+        child->setParent(nullptr);
+        connect(child, &QProcess::stateChanged, child, [process = child](QProcess::ProcessState state) {
+            if (state == QProcess::NotRunning) process->deleteLater();
+        });
+        child->kill();
+    }
     if (file >= 0) close(file);
     closeImagePipe(posterPipe);
     closeImagePipe(stillPipe);
 }
 
-void LocalProbe::start(int ownedReadOnlyFd)
+void LocalProbe::start(int ownedReadOnlyFd, Mode probeMode, double startSec, double endSec)
 {
+    mode = probeMode;
     file = ownedReadOnlyFd;
     if (file < 0) { settle(false); return; }
-    const int posterOutput = openImagePipe(posterPipe);
-    const int stillOutput = openImagePipe(stillPipe);
-    child.setChildProcessModifier([fd = file, posterOutput, stillOutput] {
-        if (dup2(fd, 3) < 0 || fcntl(3, F_SETFD, 0) < 0) _exit(1);
-        if (posterOutput >= 0 && dup2(posterOutput, 4) < 0) _exit(1);
-        if (stillOutput >= 0 && dup2(stillOutput, 5) < 0) _exit(1);
+    const int input = fcntl(file, F_DUPFD_CLOEXEC, 6);
+    if (input < 0) { settle(false); return; }
+    const int posterOutput = mode == Mode::Inspect ? openImagePipe(posterPipe) : -1;
+    const int stillOutput = mode != Mode::Duration ? openImagePipe(stillPipe) : -1;
+    child->setChildProcessModifier([input, posterOutput, stillOutput] {
+        if (dup2(input, 3) < 0) _exit(1);
+        if (posterOutput < 0) close(4);
+        else if (dup2(posterOutput, 4) < 0) _exit(1);
+        if (stillOutput < 0) close(5);
+        else if (dup2(stillOutput, 5) < 0) _exit(1);
     });
-    deadline.start(15000);
-    child.start(executable, {});
+    QStringList arguments;
+    switch (mode) {
+    case Mode::Inspect: deadline.start(15000); break;
+    case Mode::Duration: arguments = {"--duration-only"}; deadline.start(3000); break;
+    case Mode::Frame:
+        arguments = {"--frame-at", QString::number(startSec, 'g', 17), QString::number(endSec, 'g', 17)};
+        deadline.start(5000);
+        break;
+    }
+    child->start(executable, arguments);
+    close(input);
     if (posterOutput >= 0) close(posterOutput);
     if (stillOutput >= 0) close(stillOutput);
+}
+
+void LocalProbe::drainOutput()
+{
+    const auto chunk = child->readAllStandardOutput();
+    if (chunk.size() > 4096 - bytes.size()) {
+        cancelled = true;
+        if (child->state() != QProcess::NotRunning) child->kill();
+        return;
+    }
+    bytes += chunk;
 }
 
 int LocalProbe::openImagePipe(ImagePipe &pipe)
@@ -99,8 +131,9 @@ void LocalProbe::drainImagePipe(ImagePipe &pipe)
 void LocalProbe::cancel()
 {
     if (terminal) return;
-    if (child.state() == QProcess::NotRunning) settle(false);
-    else child.kill(); // Only our isolated media worker, never the locker.
+    cancelled = true;
+    if (child->state() == QProcess::NotRunning) settle(false);
+    else child->kill(); // Only our isolated media worker, never the locker.
 }
 
 void LocalProbe::settle(bool success)
@@ -112,8 +145,8 @@ void LocalProbe::settle(bool success)
     closeImagePipe(posterPipe);
     closeImagePipe(stillPipe);
     if (file >= 0) { close(file); file = -1; }
-    if (success) output = QJsonDocument::fromJson(bytes).object();
-    if (!output.value("initialFrameDecoded").toBool()) output = {};
+    if (success && !cancelled) output = QJsonDocument::fromJson(bytes).object();
+    if (mode == Mode::Inspect && !output.value("initialFrameDecoded").toBool()) output = {};
     emit finished();
 }
 }

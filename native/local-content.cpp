@@ -13,6 +13,7 @@
 #include <QSaveFile>
 #include <QThreadPool>
 #include <array>
+#include <cmath>
 #include <fcntl.h>
 #include <random>
 #include <sys/stat.h>
@@ -92,10 +93,12 @@ QVariantMap LocalContent::lookup(const QString &path) const
         const auto entry = value.toObject();
         if (entry.value("path") != path) continue;
         const auto metadata = entry.value("metadata").toObject();
+        const double duration = entry.value("probe").toObject().value("duration").toDouble();
         return {{"id", entry.value("assetId").toString()}, {"assetKey", entry.value("key").toString()},
             {"details", entry.value("details").toObject().toVariantMap()},
             {"secondaryName", metadata.value("title").toString()}, {"scene", metadata.value("scene").toString()},
-            {"timeOfDay", metadata.value("timeOfDay").toString()}};
+            {"timeOfDay", metadata.value("timeOfDay").toString()},
+            {"duration", std::isfinite(duration) && duration > 0. ? duration : 0.}};
     }
     return {};
 }

@@ -244,6 +244,15 @@ Scope {
         return _inventory.find(row => row.path === path) || null
     }
 
+    function slideshowInfo(path) {
+        const info = lookup(path)
+        if (!info)
+            return null
+        const still = info.assetKey ? managed.stillFor(path) : ({})
+        return {path, name: info.name ?? "", sourceName: info.sourceName ?? "", poi: info.poi ?? ({}),
+            duration: info.duration ?? 0, stillPath: still.path ?? "", stillTime: still.time ?? -1}
+    }
+
     function reportPlayback(path) {
         _lastPlayedPath = path
         managed.reportPlayback(path)
