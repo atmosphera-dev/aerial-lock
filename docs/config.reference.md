@@ -378,7 +378,11 @@ is read once per lock — editing it mid-lock never reloads away a partial
 response.
 
 Bundled: `Macintosh.qml`, `Windows7.qml`, `MaterialYou.qml`, `Enfield.qml`,
-`Clockwork.qml`. See `docs/theming.md` for the authoring contract, the
+`Clockwork.qml`, and `Minimal.qml`. Minimal shows the background and any
+enabled video details until typing or input method composition reveals
+the bottom-centered password pill. It respects `ignoreLeadingSpaces` and
+hides the pill again when the draft is empty and composition has ended.
+See `docs/theming.md` for the authoring contract, the
 context object, and the topic-preference semantics that let a theme bias
 which of your configured clips play (Enfield prefers mountains).
 
@@ -394,7 +398,9 @@ Switching off **Lock screen preview** freezes time, not edits. A file error
 is shown on its preview until corrected. Use **Edit** to copy a built-in
 without overwriting a file; **Reset** removes that copy after confirmation.
 Selecting a tile writes `theme` only in fixed mode. In random mode the tile
-chooses a preview and clock font entry, not the theme for the next lock.
+chooses a preview, and a font entry for themes that show a clock. The
+choice leaves the next lock's random draw unchanged. Minimal hides the
+Clock font panel in both modes.
 
 New managed clips play only after successful transfer, size/checksum checks when
 available, isolated initial-frame decoding, immutable publication and indexing.

@@ -147,7 +147,7 @@ Starting it again presents the existing window. The Viewfinder has six pages:
 | Activity | See downloads, checks, cleanup, and problems that need action, grouped by day. Repeated unresolved problems stay together. Routine waits and a healthy full cache appear in status, not history. `aerialctl activity --json` and `aerialctl activity clear` use the same history. |
 | Sources | Add, edit, reorder or switch off video sources. |
 | Downloads | Set automatic checks, quality, speed and storage limits, and review cache cleanup. |
-| Lock screen | Choose a theme or draw from all installed and user themes for each lock. Use **Edit** to make a copy of a built-in theme, and **Reset** to return to the original. Preview your edits live, set each theme's clock font, and choose where to show the video name or caption. Turn off **Lock screen preview** to freeze the displayed time. Match videos to desktop appearance, set idle locking and the fallback background, or lock immediately. |
+| Lock screen | Choose a theme or draw from all installed and user themes for each lock. Use **Edit** to make a copy of a built-in theme, and **Reset** to return to the original. Preview your edits live, set the font for themes with clocks, and choose where to show the video name or caption. Turn off **Lock screen preview** to freeze the displayed time. Match videos to desktop appearance, set idle locking and the fallback background, or lock immediately. |
 | About | Change regional, clock and size formats; manage the optional tray and see service information. |
 
 The window follows the desktop light/dark appearance and accent live where
@@ -490,12 +490,16 @@ language, then English. See the [i18n reference](docs/config.reference.md#i18n).
 ### Themes
 
 The lock surface is a full-surface QML theme, selected by filename with the
-`theme` key (default `"Macintosh.qml"`). Five ship in the bundle —
-Macintosh, Windows7, MaterialYou, Enfield, Clockwork — and you can drop
-your own into `~/.config/aerial-lock/themes/` (user files win over
-same-named bundled ones). **Random theme for each lock** picks one available
-theme, built-in or user, for all monitors and keeps your fixed theme saved.
-The chosen theme uses its own clock font and video preferences.
+`theme` key (default `"Macintosh.qml"`). Six ship in the bundle: Macintosh,
+Windows7, MaterialYou, Enfield, Clockwork, and Minimal. Drop your own into
+`~/.config/aerial-lock/themes/` (user files win over same-named bundled ones).
+**Random theme for each lock** picks one available theme, built-in or user,
+for all monitors and keeps your fixed theme saved.
+
+Minimal shows only the background and optional video details at idle.
+Typing reveals a pill-shaped password box at the bottom center. It hides
+again when the draft is empty and respects **Ignore leading spaces**.
+
 Enfield prefers mountain videos; the other themes play your configured pool
 as-is. The authoring contract, the shared
 `LockContext` object, and the topic-matching semantics are documented in
@@ -504,9 +508,10 @@ as-is. The authoring contract, the shared
 ### Lock-screen power controls
 
 Windows7, MaterialYou, Enfield and Clockwork show only power actions the system
-allows without additional authorization. Restart and shut down ask "Are you
-sure?" inline, with Cancel focused first and no password gate. Suspend acts at
-once; custom themes can also offer hibernate when the device supports it.
+allows without additional authorization. Macintosh and Minimal have no power
+buttons. Restart and shut down ask "Are you sure?" inline, with Cancel focused
+first and no password gate. Suspend acts at once; custom themes can also offer
+hibernate when the device supports it.
 Application blockers and failures appear on screen. Actions never unlock the
 session, bypass inhibitors or open a polkit prompt.
 
