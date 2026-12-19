@@ -11,4 +11,5 @@ PowerActionMaterial 1.0 ../../Modules/Lock/PowerActionMaterial.qml
 VideoDetails 1.0 ../../Modules/Lock/VideoDetails.qml
 AccentTone 1.0 ../../Modules/Lock/AccentTone.js
 ClockFontLogic 1.0 ../../Modules/Lock/ClockFonts.js
+MinimalPolicy 1.0 ../../Modules/Lock/MinimalPolicy.js
 singleton ThemeAssets 1.0 ThemeAssets.qml

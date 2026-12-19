@@ -308,8 +308,13 @@ Item {
             }
         }
 
-        function test_builtin_edit_reset_dialog() {
-            const name = "Macintosh.qml"
+        function test_builtin_edit_reset_dialog_data() {
+            return [{tag: "Macintosh", name: "Macintosh.qml"}, {tag: "Minimal", name: "Minimal.qml"}]
+        }
+
+        function test_builtin_edit_reset_dialog(data) {
+            const name = data.name
+            const before = lock.fixedTheme
             const drawer = findChild(lock, "resetThemeDrawer")
             const action = () => findChild(lock, "themeAction_" + name)
             const copied = () => lock.themes.find(row => row.name === name).userCopy
@@ -324,7 +329,7 @@ Item {
             function openReset() {
                 activateAction()
                 tryCompare(drawer, "opened", true)
-                compare(drawer.title, "Reset Macintosh?")
+                compare(drawer.title, "Reset " + data.tag + "?")
                 tryCompare(findChild(drawer.contentItem, "cancelThemeReset"), "activeFocus", true)
             }
             verify(!copied())
@@ -353,6 +358,9 @@ Item {
                 drawer.close()
                 tryCompare(drawer, "visible", false)
                 if (copied()) Harness.removeUserTheme(name)
+                if (lock.fixedTheme !== before)
+                    chooseTheme(before)
+                tryVerify(() => !Harness.controls.theme.pending)
             }
         }
 
@@ -434,6 +442,15 @@ Item {
             verify(hero.visible)
             compare(hero.text, "Random - previewing Macintosh")
 
+            const minimal = findChild(lock, "viewTheme_Minimal.qml")
+            const fontGrid = findChild(lock, "clockFontGrid")
+            reveal(minimal)
+            mouseClick(minimal)
+            tryCompare(lock, "selectedTheme", "Minimal.qml")
+            tryCompare(fontGrid, "visible", false)
+            compare(Harness.saved("theme"), "Macintosh.qml")
+            compare(hero.text, "Random - previewing Minimal")
+
             Harness.writePreviewTheme("Custom.qml", "#008000")
             tryVerify(() => lock.themes.some(theme => theme.name === "Custom.qml"))
             const custom = findChild(lock, "viewTheme_Custom.qml")
@@ -452,6 +469,7 @@ Item {
             reveal(tile)
             mouseClick(tile)
             tryCompare(lock, "selectedTheme", "Windows7.qml")
+            tryCompare(fontGrid, "visible", true)
             compare(hero.text, "Random - previewing Windows 7")
             for (const theme of lock.themes) verify(!findChild(lock, "viewTheme_" + theme.name).selected)
             pick("Inter")
@@ -475,9 +493,13 @@ Item {
 
         function reveal(item) {
             verify(item, "expected a reachable control")
+            // Replacing the theme model recreates delegates before the grid
+            // positions them. Scroll and click only after layout has run.
+            verify(waitForPolish(root.Window.window))
             const flick = lock.contentItem
             const y = item.mapToItem(flick.contentItem, 0, item.height / 2).y
             flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, y - flick.height / 2))
+            verify(waitForPolish(root.Window.window))
             tryVerify(() => {
                 const top = item.mapToItem(lock, 0, 0)
                 return top.y >= -1 && top.y + item.height <= lock.height + 1
@@ -523,7 +545,7 @@ Item {
             root.width = data.width
             root.height = data.height
             tryCompare(Harness, "panel", "settings")
-            tryVerify(() => lock.catalogue.length === 16 && lock.themes.length >= 5)
+            tryVerify(() => lock.catalogue.length === 16 && lock.themes.length >= 6)
             Harness.externalEdit("formats.region", '"en_US"')
             Harness.externalEdit("formats.clock", '"12"')
             tryVerify(() => Harness.formats.locale === "en_US" && Harness.formats.clock === "12")
@@ -581,7 +603,10 @@ Item {
             compare(grid.columnsFor(1000, 100, 8, 2), 2)
             compare(grid.columns, grid.columnsFor(grid.width, grid.widestTile, grid.columnSpacing, 18))
             verify(grid.columns > 1 && grid.columns < 8)
+            chooseTheme("Minimal.qml")
+            tryCompare(grid, "visible", false)
             chooseTheme("Macintosh.qml")
+            tryCompare(grid, "visible", true)
         }
 
         function test_font_grid_shrinks_with_viewport() {
@@ -619,7 +644,7 @@ Item {
         function test_font_grid_stays_put_across_themes(data) {
             root.width = data.width
             root.height = data.height
-            tryVerify(() => lock.catalogue.length === 16 && lock.themes.length >= 5)
+            tryVerify(() => lock.catalogue.length === 16 && lock.themes.length >= 6)
             const defaults = [["Macintosh.qml", "Bebas Neue"], ["Clockwork.qml", "Outfit"],
                 ["Enfield.qml", "Orbitron"], ["MaterialYou.qml", "Google Sans"], ["Windows7.qml", "System font"]]
             const grid = findChild(lock, "clockFontGrid")

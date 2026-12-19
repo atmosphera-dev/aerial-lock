@@ -43,6 +43,7 @@ TestCase {
         }
     }
     Component { id: mainWindow; UI.Main { controller: Harness } }
+    Component { id: thumbnailFixture; Binding { property: "fixture" } }
 
     function init() {
         verify(Harness.appearance(false));
@@ -411,6 +412,48 @@ TestCase {
         if (!drawer) {
             const flick = view.contentItem;
             compare(Harness.viewfinderEdgeViolation(surface, rail.width, VF.Viewfinder.inset, flick.atYBeginning, flick.atYEnd), "", name);
+        }
+    }
+    function test_minimalThumbnail() {
+        if (!Harness.nativeRendering(surface)) return;
+        page = SettingsController.LockPage;
+        const previous = Harness.controls.fallbackBackground.value.mode;
+        const thumb = named(named(lock, "viewTheme_Minimal.qml"), "themeLiveThumbnail");
+        let fixtureOverride = null;
+        try {
+            Harness.externalEdit("fallbackBackground.mode", '"solid"');
+            tryVerify(() => Harness.controls.fallbackBackground.value.mode === "solid");
+            reveal(lock, thumb);
+            tryCompare(thumb, "ready", true);
+            verify(String(thumb.fixture.themeUrl).endsWith("/Themes/Minimal.qml"));
+            tryCompare(named(thumb.loadedScene.loadedTheme, "authField"), "opacity", 0);
+            tryCompare(named(thumb.loadedScene.loadedTheme, "statusText"), "text", "");
+            tryVerify(() => thumb.fixture.hasVideo === false);
+            tryVerify(() => Harness.inkPixels(thumb) === 0, 3000, "Idle thumbnail paints only the solid background");
+
+            // Exercise the live tile's consumer with an explicit preview fixture.
+            // The service's clip list alone is not a playable on-disk inventory.
+            fixtureOverride = createTemporaryObject(thumbnailFixture, thumb, {
+                target: thumb, value: Object.assign({}, thumb.fixture, {
+                    hasVideo: true, clipName: "Fixture film", poi: {text: "A bend in the river"},
+                    details: {enabled: true, name: {show: true, position: "bottom-left"},
+                              caption: {show: true, position: "bottom-right"}}
+                })
+            });
+            verify(fixtureOverride);
+            tryVerify(() => thumb.ready && Harness.inkPixels(thumb) > 8, 3000, "Thumbnail paints the video details");
+            const primary = named(thumb.loadedScene, "detailsViewport");
+            const secondary = named(thumb.loadedScene, "detailsViewportSecondary");
+            const name = named(primary, "videoDetailName");
+            const caption = named(secondary, "videoDetailCaption");
+            tryCompare(name, "text", "Fixture film");
+            tryCompare(caption, "text", "A bend in the river");
+            verify(name.visible && caption.visible);
+            tryCompare(named(thumb.loadedScene.loadedTheme, "authField"), "opacity", 0);
+        } finally {
+            fixtureOverride?.destroy();
+            Harness.externalEdit("fallbackBackground.mode", JSON.stringify(previous));
+            tryVerify(() => Harness.controls.fallbackBackground.value.mode === previous);
         }
     }
     function test_visualReferenceFrames() {

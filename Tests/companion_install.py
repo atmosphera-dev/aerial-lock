@@ -70,8 +70,10 @@ def check_layout(stage, prefix, libexec, bindir=None, settings=True, interactive
     text = notice.read_text()
     assert "MIT License" in text and "2015-present Guillaume Louel, and contributors" in text
     assert "THE SOFTWARE IS PROVIDED" in text and "SOFTWARE." in text
-    response_bytes = stage / prefix.relative_to("/") / "share/aerial-lock/Modules/Lock/AuthResponseBytes.js"
-    assert response_bytes.is_file() and response_bytes.stat().st_mode & 0o777 == 0o644
+    modules = stage / prefix.relative_to("/") / "share/aerial-lock/Modules/Lock"
+    for name in ("AuthResponseBytes.js", "MinimalPolicy.js"):
+        script = modules / name
+        assert script.is_file() and script.stat().st_mode & 0o777 == 0o644, script
     if settings:
         check_settings_layout(stage, prefix, bindir, interactive_root)
     else:
@@ -90,7 +92,7 @@ def check_layout(stage, prefix, libexec, bindir=None, settings=True, interactive
     return descriptor
 
 
-THEMES = ("Macintosh", "Windows7", "MaterialYou", "Enfield", "Clockwork")
+THEMES = ("Macintosh", "Windows7", "MaterialYou", "Enfield", "Clockwork", "Minimal")
 APP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 TRAY_SYMBOLS = tuple(f"scalable/status/org.aeriallock.AerialSettings{suffix}-symbolic.svg"
                      for suffix in ("", "-paused", "-attention"))

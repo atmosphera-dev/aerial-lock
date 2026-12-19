@@ -6,7 +6,8 @@
 namespace Aerial {
 inline const QStringList &bundledThemeIds()
 {
-    static const QStringList ids{"Macintosh.qml", "Windows7.qml", "MaterialYou.qml", "Enfield.qml", "Clockwork.qml"};
+    static const QStringList ids{"Macintosh.qml", "Windows7.qml", "MaterialYou.qml", "Enfield.qml", "Clockwork.qml",
+                                 "Minimal.qml"};
     return ids;
 }
 

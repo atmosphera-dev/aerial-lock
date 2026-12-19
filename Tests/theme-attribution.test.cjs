@@ -24,7 +24,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`
 
 // Every bundled composition's redistribution terms must travel with it.
-for (const theme of ['Macintosh', 'Windows7', 'MaterialYou', 'Enfield', 'Clockwork']) {
+for (const theme of ['Macintosh', 'Windows7', 'MaterialYou', 'Enfield', 'Clockwork', 'Minimal']) {
     test(`${theme}: retained license notices`, () => {
         assert.ok(read(`Themes/${theme}.qml`).length > 0)
         if (theme === 'MaterialYou') {
@@ -33,7 +33,9 @@ for (const theme of ['Macintosh', 'Windows7', 'MaterialYou', 'Enfield', 'Clockwo
             assert.ok(attribution.includes(mit), 'complete MIT permission and warranty notice')
         } else {
             assert.match(read('LICENSE'), /GNU GENERAL PUBLIC LICENSE\s+Version 3/)
-            if (theme !== 'Macintosh')
+            if (theme === 'Macintosh' || theme === 'Minimal')
+                assert.ok(attribution.includes(`\`${theme}.qml\``), 'original composition is recorded')
+            else
                 assert.match(attribution, /GNU General Public License v3\.0/)
         }
     })

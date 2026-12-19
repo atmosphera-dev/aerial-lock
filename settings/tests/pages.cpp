@@ -27,7 +27,7 @@ private slots:
         f.cli({"config", "set", "sources", "[{\"id\":\"local\",\"name\":\"Local\",\"type\":\"folder\",\"source\":\"/home/tester/Videos\"}]"});
         QTRY_COMPARE(f.service->snapshot().sources.size(), 1);
         SettingsController late(*f.service);
-        QCOMPARE(late.themes()->rows().size(), 5);
+        QCOMPARE(late.themes()->rows().size(), 6);
         QCOMPARE(late.sources()->rows().size(), 1);
         QCOMPARE(late.sources()->rows().first().toMap().value("id").toString(), QString("local"));
     }
@@ -527,15 +527,16 @@ private slots:
     void themeOverridesTrackFileRevisions()
     {
         Fixture f; QVERIFY(f.start()); auto *catalog = f.controller->themes();
-        QTRY_COMPARE(catalog->rows().size(), 5);
+        QTRY_COMPARE(catalog->rows().size(), 6);
         QCOMPARE(catalog->rows().first().toMap().value("name").toString(), QString("Macintosh.qml"));
+        QCOMPARE(catalog->rows().last().toMap().value("name").toString(), QString("Minimal.qml"));
         QVERIFY(!f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()).isEmpty());
         const auto dir = QFileInfo(f.paths.config).absolutePath() + "/themes"; QVERIFY(QDir().mkpath(dir));
         QFile malicious(dir + "/Macintosh.qml"); QVERIFY(malicious.open(QIODevice::WriteOnly)); malicious.write("not QML - never evaluate me"); malicious.close();
         QTRY_VERIFY(catalog->rows().first().toMap().value("userCopy").toBool());
         const auto preview = [&] { return f.controller->themePreview("Macintosh.qml", QDateTime::currentDateTime()); };
         QVERIFY(preview().value("userTheme").toBool());
-        QCOMPARE(catalog->rows().size(), 5);
+        QCOMPARE(catalog->rows().size(), 6);
         f.controller->edit("randomTheme", true);
         QTRY_VERIFY(f.controller->controls().value("randomTheme").toMap().value("on").toBool());
         QVERIFY(preview().value("userTheme").toBool());
