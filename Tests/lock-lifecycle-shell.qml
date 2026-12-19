@@ -140,6 +140,16 @@ ShellRoot {
         }
         onLoaded: sequence.start()
     }
+    Loader {
+        id: captionLoader
+        active: fixture.lock !== null
+        sourceComponent: LockModule.AuthStatusCaption {
+            width: 420
+            context: fixture.lock.context
+            fieldFontPixelSize: 16
+            idleText: ""
+        }
+    }
     Timer {
         id: sequence
         interval: 20
@@ -189,9 +199,11 @@ ShellRoot {
                     check(false, "editor rejection callback exists")
                 }
                 draft("")
+                const caption = captionLoader.item as Text
                 const idleStatus = lock.context.auth.status
                 const revision = lock.context.auth.input.revision
                 lock.context.auth.submit()
+                check(caption.text === "" && caption.opacity === 0, "synthetic idle prompt is hidden")
                 check(endpoint.starts === 0 && endpoint.responses === 0, "empty initial does not start PAM")
                 check(lock.authState === lock.authPrompting && !lock.unlockInProgress, "empty initial leaves auth state unchanged")
                 check(lock.context.auth.status === idleStatus && lock.context.auth.input.revision === revision,
@@ -202,6 +214,8 @@ ShellRoot {
                 check(lock.acceptedResponse === null, "queued answer removed before respond")
                 check(lock.authState === lock.authPrompting && !lock.unlockInProgress, "synchronous next prompt not overwritten in queued respond")
                 check(lock.statusMessage === lock.context.labels.prompt, "empty second PAM message uses translated fallback")
+                check(caption.text === lock.context.labels.prompt && caption.opacity > 0,
+                      "empty second PAM prompt is visible")
                 check(lock.context.auth.input.text === "", "accepted draft consumed exactly once")
                 lock.context.auth.submit() // active empty answer is meaningful
                 check(endpoint.responses === 2 && endpoint.lastResponse === "", "active empty answer sent unchanged")
@@ -210,6 +224,7 @@ ShellRoot {
                 draft("synthetic-completion")
                 lock.context.auth.submit()
                 check(lock.authState === lock.authSuccess && !lock.unlockInProgress, "synchronous direct completion not overwritten")
+                check(caption.text === lock.context.labels.unlocked, "completion replaces the active prompt")
                 check(lock.context.auth.input.text === "", "completed consumed draft cannot reappear")
                 endpoint.abort()
                 endpoint.startMode = "inline"

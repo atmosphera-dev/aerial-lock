@@ -16,7 +16,8 @@ FocusScope {
         textLength: root.context.auth.input.text.length,
         composing: root.context.auth.input.compositionActive
     })
-    readonly property list<Item> detailsOccupied: [fieldFrame]
+    readonly property list<Item> detailsOccupied: statusCaption.opacity > 0
+        ? [fieldFrame, statusCaption] : [fieldFrame]
     readonly property var detailsStyle: ({
         family: LockModule.ClockFonts.dateFamily,
         pixelSize: Math.max(12, Math.round(vmin * 0.022))
@@ -86,6 +87,7 @@ FocusScope {
         }
 
         LockModule.AuthStatusCaption {
+            id: statusCaption
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(root.width * 0.8, 420)
             context: root.context

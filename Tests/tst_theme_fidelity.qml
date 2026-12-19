@@ -1258,6 +1258,28 @@ Item {
             compare(viewport.mapToItem(layer, 0, 0, viewport.width, viewport.height), before)
         }
 
+        function test_minimal_details_avoid_visible_status() {
+            load("Minimal.qml", 420, 1080)
+            const frame = region("minimalFieldFrame").obj
+            const caption = region("statusText").obj
+            ctx.video.hasVideo = true
+            ctx.poi.text = "A long video caption near the authentication status. ".repeat(12)
+            ctx.details.captionPosition = "bottom-left"
+            const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme,
+                width: theme.width, height: theme.height})
+            const viewport = detailsViewport(layer)
+            verifyDetailsClear(viewport, layer, [frame])
+            const idleViewport = viewport.mapToItem(layer, 0, 0, viewport.width, viewport.height)
+
+            ctx.auth.status = "Enter the code from your authentication device."
+            visibleMessage("statusText", ctx.auth.status)
+            verifyDetailsClear(viewport, layer, [frame, caption])
+
+            ctx.auth.status = ctx.labels.prompt
+            compare(caption.opacity, 0)
+            tryVerify(() => Qt.rect(viewport.x, viewport.y, viewport.width, viewport.height) === idleViewport)
+        }
+
         function test_minimal_composition_and_consumed_draft() {
             load("Minimal.qml")
             const field = region("authField").obj

@@ -167,8 +167,9 @@ Shared building blocks from `AerialLock.Lock`:
   Minimal uses this policy for the field's opacity and decoration; keep the
   editor visible to Qt so it can receive focus even when its opacity is zero.
   Its `AuthStatusCaption` omits the idle prompt and still shows checking,
-  failures, and PAM prompts. The details layer keeps the pill's space
-  reserved even when the pill is hidden.
+   failures, and PAM prompts, including the translated fallback when PAM
+   supplies no prompt text. The details layer always reserves the pill's
+   space and reserves the status caption while it is shown.
 - **`Avatar`** — local `$HOME/.face` when it loads, drawn
   initials/person fallback otherwise. Inputs: `source`, `loginName`,
   `diameter`, `fallbackFill`, `foreground`, and `cornerRadius` —
@@ -207,6 +208,7 @@ request. Reserve styled text for literal theme-owned markup only.
 | `status` | string | Current status message (prompt, "Authenticating…", failure) |
 | `inProgress` | bool | PAM is starting or processing a response; input is disabled. It clears when PAM requests the next response or the attempt ends. |
 | `isError` | bool | The last attempt failed / errored |
+| `awaitingResponse` | bool | PAM is waiting for the user to answer a live prompt, even if the status uses the same text as the idle prompt. |
 | `responseVisible` | bool | The active PAM prompt requests visible input. False outside a live response request, including retries after failure or timeout. |
 | `maxResponseSize` | int | PAM response limit; cap input at `maxResponseSize - 1` (AuthField does) |
 | `dismissAvailable` | bool | Debug dismiss is enabled in this build (build-gated) |

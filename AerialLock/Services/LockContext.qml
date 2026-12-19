@@ -65,6 +65,7 @@ QtObject {
         property string status: ""
         property bool inProgress: false
         property bool isError: false
+        property bool awaitingResponse: false
         property bool responseVisible: false
         property int maxResponseSize: 0
         // Build-gated debug dismiss availability (d40 projection) —
