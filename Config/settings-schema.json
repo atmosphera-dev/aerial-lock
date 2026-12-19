@@ -10,7 +10,8 @@
     "lockScreen": {"type": "object", "properties": {
       "video": {"type": "object", "properties": {
         "enabled": {"type": "boolean"},
-        "onBattery": {"type": "boolean"}
+        "onBattery": {"type": "boolean"},
+        "stillOnBattery": {"type": "boolean"}
       }},
       "matchDesktopAppearance": {"type": "boolean"},
       "clockFonts": {"type": "object", "additionalProperties": {"type": "string", "enum": [

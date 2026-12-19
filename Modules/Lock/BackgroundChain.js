@@ -10,6 +10,8 @@ function picturesFrom(start) {
 function videoState(facts) {
     if (!facts.videoEnabled)
         return "off"
+    if (facts.power === "battery" && facts.videoStillOnBattery)
+        return facts.clipsReady ? "battery-stills" : "no-clips"
     if (facts.power === "battery" && !facts.videoOnBattery)
         return "battery"
     return facts.clipsReady ? "plays" : "no-clips"
@@ -42,6 +44,7 @@ function nextPictureIndex(index, count, move) {
 
 function resolve(facts) {
     const video = videoState(facts)
+    const coverState = video === "plays" ? "until-video" : video === "battery-stills" ? "until-stills" : "shows"
     const candidates = picturesFrom(facts.start)
     let picture = ""
     const steps = pictureSteps.map(function(kind) {
@@ -53,7 +56,7 @@ function resolve(facts) {
         if (reason)
             return {kind, state: "skipped", reason}
         picture = kind
-        return {kind, state: video === "plays" ? "until-video" : "shows", reason: ""}
+        return {kind, state: coverState, reason: ""}
     })
     return {video, steps, picture}
 }

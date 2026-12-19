@@ -50,6 +50,28 @@ TestCase {
         compare(Chain.videoState(f), "off")
     }
 
+    function test_batteryStillsTakePrecedenceAndKeepThePictureChain() {
+        const f = {start: "still", videoEnabled: true, videoOnBattery: false,
+            videoStillOnBattery: true, power: "battery", clipsReady: true, stillReady: false,
+            wallpaperReady: true, imageReady: true, imagePath: "/photo.png"}
+        for (const videoOnBattery of [false, true]) {
+            f.videoOnBattery = videoOnBattery
+            const result = Chain.resolve(f)
+            compare(result.video, "battery-stills")
+            compare(result.picture, "desktop")
+            compare(result.steps.map(step => step.state), ["skipped", "until-stills", "ready", "ready"])
+        }
+        f.clipsReady = false
+        compare(Chain.resolve(f).video, "no-clips")
+        compare(Chain.resolve(f).steps[1].state, "shows")
+        f.clipsReady = true
+        f.power = "ac"
+        compare(Chain.resolve(f).video, "plays")
+        f.power = "battery"
+        f.videoEnabled = false
+        compare(Chain.resolve(f).video, "off")
+    }
+
     function test_previewAvailabilityAndNavigation() {
         const local = {local: true, path: "/local.mp4"}
         const older = {path: "/download.media", completedAt: 1, stillPath: "/saved.jpg"}

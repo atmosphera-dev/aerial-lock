@@ -36,7 +36,7 @@ test('video policy deactivates even a DPMS-paused player and composes with AC re
     assert.equal(playbackDemand(f), 'pause');
     f.power = 'on';
     assert.equal(playbackDemand(f), 'play');
-    for (const state of ['off', 'battery', 'no-clips']) {
+    for (const state of ['off', 'battery', 'battery-stills', 'no-clips']) {
         f.videoState = state;
         assert.equal(playbackDemand(f), 'stop');
     }

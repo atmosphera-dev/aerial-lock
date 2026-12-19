@@ -66,19 +66,23 @@ private slots:
         const auto video = [](const ConfigDocument &document) {
             return document.effective.value("lockScreen").toObject().value("video").toObject();
         };
-        const QJsonObject defaults{{"enabled", true}, {"onBattery", true}};
+        const QJsonObject defaults{{"enabled", true}, {"onBattery", true}, {"stillOnBattery", false}};
         QCOMPARE(video(readConfig(paths)), defaults);
         const QByteArray user = R"({"lockScreen":{"video":{"onBattery":false},"matchDesktopAppearance":true}})";
         writeFile(paths.config, user);
         ConfigRepository repository(paths);
-        const QJsonObject effective{{"enabled", true}, {"onBattery", false}};
+        const QJsonObject effective{{"enabled", true}, {"onBattery", false}, {"stillOnBattery", false}};
         QCOMPARE(video(repository.document()), effective);
         const QJsonObject patch{{"lockScreen", QJsonObject{{"video", QJsonObject{{"enabled", false}}}}}};
         QVERIFY(repository.update(repository.document().revision, patch).ok());
         const auto saved = readConfig(paths);
-        const QJsonObject bothOff{{"enabled", false}, {"onBattery", false}};
+        const QJsonObject bothOff{{"enabled", false}, {"onBattery", false}, {"stillOnBattery", false}};
         QCOMPARE(video(saved), bothOff);
         QVERIFY(saved.effective.value("lockScreen").toObject().value("matchDesktopAppearance").toBool());
+        const QJsonObject stillPatch{{"lockScreen", QJsonObject{{"video", QJsonObject{{"stillOnBattery", true}}}}}};
+        QVERIFY(repository.update(repository.document().revision, stillPatch).ok());
+        const QJsonObject stillOn{{"enabled", false}, {"onBattery", false}, {"stillOnBattery", true}};
+        QCOMPARE(video(readConfig(paths)), stillOn);
     }
 
     void themeClockFontRoundTrip()
