@@ -977,6 +977,28 @@ private slots:
         QTRY_VERIFY(!fixture.control("automatic").value("pending").toBool());
         QCOMPARE(fixture.service->snapshot().effective["acquisition"].toObject()["automatic"].toObject()["enabled"].toBool(), true);
     }
+    void batteryStillsPreserveSavedVideoPreference()
+    {
+        Fixture fixture; QVERIFY(fixture.start());
+        const auto battery = QStringLiteral("lockScreen.video.onBattery");
+        const auto stills = QStringLiteral("lockScreen.video.stillOnBattery");
+        QVERIFY(!fixture.control(stills).value("on").toBool());
+        QVERIFY(fixture.control(stills).value("inherited").toBool());
+        for (bool playVideoOnBattery : {false, true}) {
+            fixture.controller->edit(battery, playVideoOnBattery);
+            QTRY_VERIFY(!fixture.control(battery).value("pending").toBool());
+            for (bool showStills : {true, false}) {
+                fixture.controller->edit(stills, showStills);
+                QTRY_VERIFY(!fixture.control(stills).value("pending").toBool());
+                QCOMPARE(fixture.control(stills).value("on").toBool(), showStills);
+                QCOMPARE(fixture.control(stills).value("error").toString(), QString());
+                const auto saved = fixture.service->snapshot().user.value("lockScreen").toObject().value("video").toObject();
+                QCOMPARE(saved.value("stillOnBattery"), QJsonValue(showStills));
+                QCOMPARE(saved.value("onBattery"), QJsonValue(playVideoOnBattery));
+            }
+        }
+    }
+
     void customAndExternal()
     {
         Fixture fixture; QVERIFY(fixture.start());

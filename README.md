@@ -454,6 +454,11 @@ ready. If it fails to load or needs more time, the built-in prompt takes over.
 
 In **Lock screen > Background**, choose whether videos play, whether they play
 on battery, and whether to prefer videos that match desktop light or dark mode.
+**Show video stills on battery** keeps video playback off on battery. It shows
+one still for each caption segment, for that segment's duration, or one still
+for the full clip if it has no timed captions. Stills pause while all displays
+are off. The switch overrides **Play video on battery** without changing its
+saved value.
 When video is off, unavailable, or getting ready, Aerial uses the first
 available picture from your selected starting point: **Video still**,
 **Desktop wallpaper**, **Image**, then **Color**. The default start is
@@ -471,6 +476,7 @@ itself to make it the starting point.
 ```sh
 aerialctl config set lockScreen.video.enabled false
 aerialctl config set lockScreen.video.onBattery false
+aerialctl config set lockScreen.video.stillOnBattery true
 aerialctl config set fallbackBackground.mode '"still"'
 aerialctl config set fallbackBackground.mode '"desktop"'
 aerialctl config set fallbackBackground '{"mode":"image","imagePath":"/home/me/Pictures/Lock.png"}'

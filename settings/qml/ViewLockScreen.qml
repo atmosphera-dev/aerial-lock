@@ -45,13 +45,17 @@ ViewPage {
     readonly property var videoFacts: Chain.previewVideoFacts(controller.videoInventory)
     readonly property bool playVideo: controls["lockScreen.video.enabled"]?.on ?? true
     readonly property bool playOnBattery: controls["lockScreen.video.onBattery"]?.on ?? true
+    readonly property bool stillOnBattery: controls["lockScreen.video.stillOnBattery"]?.on ?? false
     readonly property var chain: Chain.resolve({start: fallbackMode, videoEnabled: playVideo, videoOnBattery: playOnBattery,
+        videoStillOnBattery: stillOnBattery,
         power: controller.backgroundPower, clipsReady: videoFacts.clipsReady, localOnly: videoFacts.localOnly,
         stillReady: !!videoFacts.still.stillPath, wallpaperReady: !!String(backgroundFacts.wallpaperUrl ?? ""),
         imageReady: !!String(backgroundFacts.imageUrl ?? ""), imagePath: backgroundFacts.value?.imagePath ?? ""})
+    readonly property bool usesVideoPreview: chain.video === "plays" || chain.video === "battery-stills"
     readonly property bool backgroundWritable: controller.panel === "settings" && !controller.reconnecting
         && !backgroundFacts.pending && !controls.backgroundColor?.pending && !controls["lockScreen.video.enabled"]?.pending
-        && !controls["lockScreen.video.onBattery"]?.pending && !controls["lockScreen.matchDesktopAppearance"]?.pending
+        && !controls["lockScreen.video.onBattery"]?.pending && !controls["lockScreen.video.stillOnBattery"]?.pending
+        && !controls["lockScreen.matchDesktopAppearance"]?.pending
     readonly property var videoSample: controller.videoPreviewClip(videoFacts.video.assetKey ?? "")
     readonly property var stillSample: controller.videoPreviewClip(videoFacts.still.assetKey ?? "")
     readonly property var pictureKinds: ["still", "desktop", "image", "solid"]
@@ -67,7 +71,7 @@ ViewPage {
         return ""
     }
     function perspective(fixture: var): var {
-        const video = chain.video === "plays"
+        const video = root.usesVideoPreview
         const showsStill = chain.picture === "still"
         const chosen = video ? videoFacts.video : showsStill ? videoFacts.still : ({})
         const detail = video ? videoSample : showsStill ? stillSample : ({})
@@ -98,6 +102,7 @@ ViewPage {
         switch (step.state) {
         case "shows": return qsTr("Shows now") + value
         case "until-video": return qsTr("Until the video starts")
+        case "until-stills": return qsTr("Until video stills load")
         case "not-used": return qsTr("Not used") + value
         case "skipped": return skipCopy(step.reason)
         default: return detail
@@ -413,11 +418,19 @@ ViewPage {
             }
             VF.SwitchCell {
                 objectName: "viewPlayVideoOnBattery"; Layout.fillWidth: true; divider: false
-                enabled: root.playVideo; glyph: "battery-medium"; title: qsTr("Play video on battery")
-                detail: root.controller.backgroundPower === "battery" ? qsTr("Now: on battery")
+                enabled: root.playVideo && !root.stillOnBattery; glyph: "battery-medium"; title: qsTr("Play video on battery")
+                detail: root.stillOnBattery ? qsTr("Video stills are used on battery")
+                    : root.controller.backgroundPower === "battery" ? qsTr("Now: on battery")
                     : root.controller.backgroundPower === "ac" ? qsTr("Now: AC power") : qsTr("Power source unknown")
                 checked: root.playOnBattery
                 onToggled: checked => root.controller.edit("lockScreen.video.onBattery", checked)
+            }
+            VF.SwitchCell {
+                objectName: "viewStillOnBattery"; Layout.fillWidth: true; divider: false
+                enabled: root.playVideo; glyph: "image"; title: qsTr("Show video stills on battery")
+                detail: qsTr("Step through a still frame for each caption segment on battery")
+                checked: root.stillOnBattery
+                onToggled: checked => root.controller.edit("lockScreen.video.stillOnBattery", checked)
             }
             VF.SwitchCell {
                 objectName: "viewMatchDesktopAppearance"; Layout.fillWidth: true; divider: true
@@ -433,7 +446,8 @@ ViewPage {
                 divider: false; glyph: "image"; title: qsTr("What the lock shows")
                 detail: qsTr("The first step that can show is used. Pick the first picture.")
                 error: root.backgroundFacts.error || root.controls.backgroundColor?.error || root.controls["lockScreen.video.enabled"]?.error
-                    || root.controls["lockScreen.video.onBattery"]?.error || root.controls["lockScreen.matchDesktopAppearance"]?.error || ""
+                    || root.controls["lockScreen.video.onBattery"]?.error || root.controls["lockScreen.video.stillOnBattery"]?.error
+                    || root.controls["lockScreen.matchDesktopAppearance"]?.error || ""
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -444,12 +458,13 @@ ViewPage {
                     Layout.fillWidth: true
                     step: "video"; title: qsTr("Video"); glyph: "film"; selectable: false; first: true
                     laneInset: chainHeading.laneInset; laneGap: chainHeading.laneGap; iconWidth: chainHeading.iconWidth
-                    showing: root.chain.video === "plays"
+                    showing: root.usesVideoPreview
                     dimmed: root.chain.video === "off" || root.chain.video === "battery"
                     skipped: root.chain.video === "no-clips"
                     lineAfter: !showing
                     thumbnail: root.videoSample.poster ?? ""
-                    status: showing ? qsTr("Shows now") : root.chain.video === "off" ? qsTr("Off")
+                    status: root.chain.video === "battery-stills" ? qsTr("Stills on battery")
+                        : showing ? qsTr("Shows now") : root.chain.video === "off" ? qsTr("Off")
                         : root.chain.video === "battery" ? qsTr("Off on battery") : qsTr("No clips downloaded yet")
                 }
                 Repeater {
@@ -467,10 +482,11 @@ ViewPage {
                         laneInset: chainHeading.laneInset; laneGap: chainHeading.laneGap; iconWidth: chainHeading.iconWidth
                         selected: root.fallbackMode === modelData
                         tabStop: selected; dimmed: stateFact.state === "not-used"; skipped: stateFact.state === "skipped"
-                        showing: stateFact.state === "shows"; untilVideo: stateFact.state === "until-video"
+                        showing: stateFact.state === "shows"
+                        untilVideo: stateFact.state === "until-video" || stateFact.state === "until-stills"
                         last: index === root.pictureKinds.length - 1
-                        lineBefore: root.chain.video !== "plays" && index <= visibleIndex
-                        lineAfter: root.chain.video !== "plays" && index < visibleIndex
+                        lineBefore: !root.usesVideoPreview && index <= visibleIndex
+                        lineAfter: !root.usesVideoPreview && index < visibleIndex
                         thumbnail: modelData === "still" ? (root.stillSample.poster ?? "") : root.pictureUrl(modelData)
                         swatch: modelData === "solid" ? root.backgroundColor : "transparent"
                         status: root.stepStatus(stateFact)

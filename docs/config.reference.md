@@ -347,6 +347,7 @@ settings. A masked service cannot be activated; unmask before manual use.
 | `lockScreen.matchDesktopAppearance` | Prefer night and mixed videos in dark mode, or day and mixed videos in light mode (default `false`). |
 | `lockScreen.video.enabled` | Play video on the lock screen (default `true`). When disabled, the picture chain takes over without starting a player. |
 | `lockScreen.video.onBattery` | Allow lock screen video on battery (default `true`). When `false`, video is held on known battery power and can resume on AC. Unknown power does not suppress playback. |
+| `lockScreen.video.stillOnBattery` | Show timed video stills on known battery power (default `false`). Requires `lockScreen.video.enabled` and takes precedence over `onBattery` without changing its saved value. Each caption segment holds its own still for its duration; a clip with no timed captions holds one still for the full clip. The picture chain shows while the first frame loads or if no frames can be read. |
 | `lockScreen.details.enabled` | Show video details (default `true`). |
 | `lockScreen.details.name.show` | Show the resolved title (default `true`). |
 | `lockScreen.details.caption.show` | Show timed captions when the catalogue provides them (default `true`). |

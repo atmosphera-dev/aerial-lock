@@ -259,6 +259,7 @@ Item {
                 mouseClick(video.actions[0])
                 tryVerify(() => Harness.saved("lockScreen.video.enabled") === false)
                 tryCompare(battery, "enabled", false)
+                tryCompare(findChild(panel, "viewStillOnBattery"), "enabled", false)
                 compare(findChild(panel, "chainTile_video").Accessible.description, "Off")
                 tryVerify(() => !Harness.controls["lockScreen.video.enabled"].pending && !Harness.hasUnsavedEdits,
                           5000, "Settings must confirm its own revision before the fixture writes another")
@@ -268,6 +269,73 @@ Item {
                 tryVerify(() => Harness.controls["lockScreen.video.enabled"].on
                     && !Harness.controls["lockScreen.video.enabled"].inherited
                     && Harness.controls.fallbackBackground.value.mode === mode && !Harness.hasUnsavedEdits)
+            }
+        }
+
+        function test_battery_still_switch_and_background_chain() {
+            const panel = findChild(lock, "backgroundPanel")
+            const stills = findChild(panel, "viewStillOnBattery")
+            const battery = findChild(panel, "viewPlayVideoOnBattery")
+            const videoRow = findChild(panel, "chainTile_video")
+            const originalSources = Harness.saved("sources") ?? []
+            const originalFallback = Harness.saved("fallbackBackground") ?? {mode: "desktop", imagePath: ""}
+            const originalBattery = Harness.saved("lockScreen.video.onBattery") ?? true
+            const originalStills = Harness.saved("lockScreen.video.stillOnBattery") ?? false
+            const image = Harness.makePreviewImage()
+            const local = [{id: "local-battery", type: "file", name: "Local fixture", source: image}]
+            try {
+                Harness.externalEdit("lockScreen.video.onBattery", "false")
+                Harness.externalEdit("lockScreen.video.stillOnBattery", "false")
+                tryCompare(stills, "checked", false)
+                tryCompare(battery, "checked", false)
+                reveal(stills)
+                mouseClick(stills.actions[0])
+                tryVerify(() => Harness.saved("lockScreen.video.stillOnBattery") === true && !Harness.hasUnsavedEdits)
+                compare(battery.enabled, false)
+                compare(battery.detail, "Video stills are used on battery")
+                compare(Harness.saved("lockScreen.video.onBattery"), false)
+
+                Harness.externalEdit("sources", JSON.stringify(local))
+                tryVerify(() => lock.videoFacts.localOnly)
+                for (const mode of ["still", "desktop", "image", "solid"]) {
+                    Harness.restoreOverviewFixture()
+                    Harness.externalEdit("fallbackBackground", JSON.stringify({mode, imagePath: image}))
+                    tryCompare(lock, "fallbackMode", mode)
+                    if (mode === "image")
+                        tryVerify(() => !!String(lock.backgroundFacts.imageUrl ?? ""))
+                    Harness.publishOverviewFixture({Observations: {power: "battery"}}, [], [], false)
+                    compare(lock.chain.video, "battery-stills")
+                    compare(videoRow.Accessible.description, "Stills on battery")
+                    const cover = findChild(panel, "chainTile_" + lock.chain.picture)
+                    compare(cover.Accessible.description, "Until video stills load")
+                    if (mode === "still")
+                        compare(findChild(panel, "chainTile_still").Accessible.description, "Skipped: Local videos do not have saved stills")
+                    if (mode === "image" || mode === "solid")
+                        compare(lock.chain.picture, mode)
+                }
+
+                Harness.restoreOverviewFixture()
+                Harness.externalEdit("sources", "[]")
+                tryVerify(() => !lock.videoFacts.clipsReady)
+                Harness.publishOverviewFixture({Observations: {power: "battery"}}, [], [], false)
+                compare(lock.chain.video, "no-clips")
+                compare(videoRow.Accessible.description, "Skipped: No clips downloaded yet")
+                verify(findChild(panel, "chainTile_solid").Accessible.description.startsWith("Shows now"))
+                Harness.restoreOverviewFixture()
+
+                reveal(stills)
+                mouseClick(stills.actions[0])
+                tryVerify(() => Harness.saved("lockScreen.video.stillOnBattery") === false && !Harness.hasUnsavedEdits)
+                tryCompare(battery, "enabled", true)
+                compare(battery.checked, false)
+            } finally {
+                Harness.restoreOverviewFixture()
+                Harness.externalEdit("sources", JSON.stringify(originalSources))
+                Harness.externalEdit("fallbackBackground", JSON.stringify(originalFallback))
+                Harness.externalEdit("lockScreen.video.onBattery", JSON.stringify(originalBattery))
+                Harness.externalEdit("lockScreen.video.stillOnBattery", JSON.stringify(originalStills))
+                tryCompare(stills, "checked", originalStills)
+                tryCompare(battery, "checked", originalBattery)
             }
         }
 

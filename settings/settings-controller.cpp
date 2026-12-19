@@ -704,7 +704,7 @@ QVariantMap SettingsController::controls() const
         "theme", "randomTheme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock",
         "lockScreen.details.enabled", "lockScreen.details.name.show", "lockScreen.details.name.position",
         "lockScreen.details.caption.show", "lockScreen.details.caption.position", "lockScreen.details.source",
-         "lockScreen.matchDesktopAppearance", "lockScreen.video.enabled", "lockScreen.video.onBattery",
+        "lockScreen.matchDesktopAppearance", "lockScreen.video.enabled", "lockScreen.video.onBattery", "lockScreen.video.stillOnBattery",
         "formats.region", "formats.clock", "formats.sizes"};
     for (const auto &key : keys) {
         const auto path = settingPath(key);
