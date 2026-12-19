@@ -556,6 +556,9 @@ pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
 add_library(full-caller-faults SHARED full-caller-faults.c)
 target_link_libraries(full-caller-faults PRIVATE PkgConfig::MPV pthread ${CMAKE_DL_LIBS})
 find_program(QMLTESTRUNNER qmltestrunner PATHS /usr/lib/qt6/bin /usr/lib64/qt6/bin REQUIRED)
+add_test(NAME still-slideshow
+    COMMAND "${QMLTESTRUNNER}" -input "${AERIAL_LOCK_SOURCE}/Tests/tst_still_slideshow.qml")
+set_tests_properties(still-slideshow PROPERTIES FAIL_REGULAR_EXPRESSION "QWARN[ \t]*:")
 add_test(NAME media-fallback
     COMMAND "${QMLTESTRUNNER}" -input "${AERIAL_LOCK_SOURCE}/Tests/media-fallback-fault.qml"
             MediaFallbackFault::test_core_failure_keeps_solid_scenery_and_reports_once)

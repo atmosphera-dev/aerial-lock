@@ -56,18 +56,22 @@ test('only the opener displayed as a still gets a presentation offset', () => {
 test('the lock defers creating a player but keeps an existing player during a still refresh', () => {
     const lock = fs.readFileSync(path.join(__dirname, '../Modules/Lock/Lock.qml'), 'utf8');
     const binding = lock.match(/id: bgLoader[\s\S]*?^\s*active: (.+)$/m)[1];
-    const active = new vm.Script(binding);
-    const surface = vm.createContext({demand: 'play', root: {stillPath: 'lock.jpg'},
-        stillImages: {pending: true}, background: null, PlaybackDemand: playback});
-    assert.equal(active.runInContext(surface), false);
-    surface.stillImages.pending = false;
-    assert.equal(active.runInContext(surface), true);
-    surface.background = {};
-    surface.stillImages.pending = true;
+    assert.equal(binding, 'bgLoader.admitted');
+    const reconcile = lock.match(/function reconcileAdmission\(\): void \{([\s\S]*?)\n\s*\}/)[1];
+    const reconcileAdmission = new vm.Script(reconcile);
+    const surface = vm.createContext({demand: 'play', waitingForStill: true, admitted: false, PlaybackDemand: playback});
+    function admission() {
+        reconcileAdmission.runInContext(surface);
+        return surface.admitted;
+    }
+    assert.equal(admission(), false);
+    surface.waitingForStill = false;
+    assert.equal(admission(), true);
+    surface.waitingForStill = true;
     for (const demand of ['play', 'pause']) {
         surface.demand = demand;
-        assert.equal(active.runInContext(surface), true);
+        assert.equal(admission(), true);
     }
     surface.demand = 'stop';
-    assert.equal(active.runInContext(surface), false);
+    assert.equal(admission(), false);
 });

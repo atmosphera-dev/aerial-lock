@@ -1,6 +1,7 @@
 Lock Lock.qml
 LockContent LockContent.qml
 LockBackground LockBackground.qml
+StillSlideshow StillSlideshow.qml
 AccentSampler AccentSampler.qml
 AccentTone AccentTone.js
 ThemeHost ThemeHost.qml

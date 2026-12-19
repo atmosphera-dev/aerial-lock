@@ -164,21 +164,33 @@ Scope {
     readonly property string chosenImagePath: root.config.data.fallbackBackground?.imagePath ?? ""
     readonly property var stillClip: pictureStart === "still" ? sourceCache.firstStill(bgItems) : ({})
     readonly property string stillPath: stillClip.path ?? ""
+    readonly property bool stillsOnBattery: root.config.data.lockScreen?.video?.stillOnBattery ?? false
+    property string lastKnownPower: "unknown"
+    property var lastPresentedMedia: null
+    property var videoResume: ({})
+    readonly property var presentationItems: rotateForVideoResume(bgItems, videoResume.clip ?? "")
     readonly property string videoState: BackgroundChain.videoState({
         videoEnabled: root.config.data.lockScreen?.video?.enabled ?? true,
         videoOnBattery: root.config.data.lockScreen?.video?.onBattery ?? true,
-        power: companion.power, clipsReady: root.hasBackground
+        videoStillOnBattery: root.stillsOnBattery,
+        power: companion.power === "unknown" && root.stillsOnBattery && root.lastKnownPower === "battery"
+            ? "battery" : companion.power,
+        clipsReady: root.hasBackground
     })
+    readonly property var stillDetails: selectedBackground?.presented ? null : stillSlideshow.currentFrame
     readonly property string videoDetailsPath: selectedBackground?.presented ? (selectedBackground.currentFilename || "")
+        : stillDetails ? stillDetails.path
         : pictureKindForScreen(selectedSurface?.screen) === "still" ? (stillClip.clip ?? "") : ""
     readonly property real videoDetailsPosition: selectedBackground?.presented ? selectedBackground.position
-        : videoDetailsPath ? (stillClip.time ?? 0) : 0
+        : stillDetails ? stillDetails.captionAt : videoDetailsPath ? (stillClip.time ?? 0) : 0
     onVideoDetailsPathChanged: updateVideoInfo(videoDetailsPath)
     onVideoDetailsPositionChanged: updatePoi(videoDetailsPosition)
+    onStillDetailsChanged: updatePoi(videoDetailsPosition)
     onStillPathChanged: refreshStillImages()
     onVideoStateChanged: {
         if (videoState !== "plays" && sourceCache.resolved)
             logger.i("playback", "video off reason=" + (videoState === "off" ? "setting" : videoState))
+        Qt.callLater(root.retireStillHandoff)
     }
     readonly property var selectedSurface: {
         var usable = root.usableSurfaces()
@@ -190,6 +202,13 @@ Scope {
     }
     // The one producer of the shared video/accent presentation.
     readonly property LockBackground selectedBackground: selectedSurface ? selectedSurface.background : null
+    readonly property var surfacePower: collectSurfacePower(usableSurfaces())
+    readonly property bool allOutputsOff: Object.values(surfacePower).every(power => power === "off")
+    readonly property bool videoHandoffReady: {
+        const surfaces = usableSurfaces()
+        return surfaces.length > 0 && surfaces.every(record => record.background?.presented)
+    }
+    onVideoHandoffReadyChanged: Qt.callLater(root.retireStillHandoff)
     // Private per-locker runtime directory created by the launch wrapper
     // (Scripts/aerial-lock-run). Frame grabs never fall back to /tmp:
     // without it, accent sensing is simply off.
@@ -198,6 +217,88 @@ Scope {
     SourceCache {
         id: sourceCache
         config: root.config
+    }
+    readonly property alias slideshowSources: sourceCache
+
+    SegmentStillExtractor { id: stillExtractor }
+    StillSlideshow {
+        id: stillSlideshow
+        extractor: stillExtractor
+        sourceCache: root.slideshowSources
+        playlist: root.bgItems
+        active: root.locked && root.videoState === "battery-stills"
+        dpmsPaused: root.allOutputsOff
+        initialMedia: root.lastPresentedMedia
+        onClipDisplayed: path => root.reportPlayedClip(path)
+        onCurrentFrameChanged: {
+            if (!currentFrame)
+                return
+            // If power changes again before video presents, this is still
+            // the last visible position. A decoded video alone cannot replace it.
+            root.rememberPresentedMedia(currentFrame.path, currentFrame.position)
+            root.videoResume = {clip: currentFrame.path, time: currentFrame.actualAt}
+            root.logger.d("StillSlideshow", "presented " + JSON.stringify({
+                path: currentFrame.path, at: currentFrame.actualAt, start: currentFrame.start, end: currentFrame.end,
+                caption: currentFrame.caption, accent: String(currentFrame.accent)
+            }))
+        }
+        onCandidateFrameChanged: Qt.callLater(root.checkStillReadiness)
+        onDpmsPausedChanged: if (active) root.logger.d("StillSlideshow", dpmsPaused ? "DPMS paused" : "DPMS resumed")
+    }
+
+    Connections {
+        target: root.selectedBackground
+        function onPresentedChanged() { root.rememberPresentedVideo() }
+        function onPositionChanged() { root.rememberPresentedVideo() }
+    }
+
+    function rememberPresentedMedia(path: string, position: real): void {
+        lastPresentedMedia = {path, position}
+    }
+
+    function rememberPresentedVideo(): void {
+        const video = selectedBackground
+        if (root.videoState === "plays" && video?.presented && video.currentFilename)
+            rememberPresentedMedia(video.currentFilename, video.position)
+    }
+
+    function rotateForVideoResume(items: var, path: string): var {
+        const index = items.findIndex(item => item.path === path)
+        return index > 0 ? items.slice(index).concat(items.slice(0, index)) : items
+    }
+
+    function collectSurfacePower(surfaces: var): var {
+        const result = ({})
+        for (const record of surfaces)
+            result[record.screen.name] = record.observer?.power ?? "unknown"
+        return result
+    }
+
+    function retireStillHandoff(): void {
+        if (stillSlideshow.currentFrame && !stillSlideshow.active
+                && (root.videoState !== "plays" || root.videoHandoffReady)) {
+            if (root.videoState === "plays")
+                root.logger.d("StillSlideshow", "video presented on all outputs")
+            stillSlideshow.videoPresented()
+        }
+    }
+
+    function checkStillReadiness(): void {
+        const frame = stillSlideshow.candidateFrame
+        const surfaces = usableSurfaces()
+        if (!frame || surfaces.length === 0)
+            return
+        if (surfaces.some(record => record.surface.stillStatus === Image.Error))
+            stillSlideshow.imageFailed(frame.token)
+        else if (surfaces.every(record => record.surface.stillStatus === Image.Ready))
+            stillSlideshow.imageReady(frame.token)
+    }
+
+    function reportPlayedClip(path: string): void {
+        sourceCache.reportPlayback(path)
+        const info = sourceCache.lookup(path)
+        if (info && info.assetKey)
+            companion.reportPlayback(root.config.profile, info.assetKey)
     }
 
     function refreshStillImages() {
@@ -219,7 +320,10 @@ Scope {
         function onScreensChanged() { root.refreshStillImages() }
     }
 
-    CompanionClient { id: companion }
+    CompanionClient {
+        id: companion
+        onPowerChanged: if (power !== "unknown") root.lastKnownPower = power
+    }
 
     // d38: the one context object the panel (and future themes) consume.
     // Lock.qml owns every binding into it; LockContext itself knows no
@@ -484,13 +588,14 @@ Scope {
     Binding { target: lockContext.labels; property: "powerCancelled"; value: i18n.powerCancelled || "The system cancelled this action." }
     Binding { target: lockContext.labels; property: "powerAlreadyInProgress"; value: i18n.powerAlreadyInProgress || "A system action is already in progress." }
 
-    // Video playback export for LockContext — exactly one producer, the
-    // selected surface's background (null when there is none).
-    Binding { target: lockContext.video; property: "position"; value: root.selectedBackground ? root.selectedBackground.position : 0 }
-    Binding { target: lockContext.video; property: "duration"; value: root.selectedBackground ? root.selectedBackground.duration : 0 }
-    Binding { target: lockContext.video; property: "hasVideo"; value: root.selectedBackground ? root.selectedBackground.hasVideo : false }
-    Binding { target: lockContext.video; property: "path"; value: root.selectedBackground ? root.selectedBackground.currentFilename : "" }
-    Binding { target: lockContext.video; property: "accent"; value: root.selectedBackground ? root.selectedBackground.accentColor : "transparent" }
+    // Theme consumers use hasVideo to mean a frame is on screen, including
+    // a committed slideshow still. A pending extraction is not visible yet.
+    Binding { target: lockContext.video; property: "position"; value: root.stillDetails?.captionAt ?? root.selectedBackground?.position ?? 0 }
+    Binding { target: lockContext.video; property: "duration"; value: root.stillDetails?.duration ?? root.selectedBackground?.duration ?? 0 }
+    Binding { target: lockContext.video; property: "hasVideo"; value: !!root.stillDetails || (root.selectedBackground?.hasVideo ?? false) }
+    Binding { target: lockContext.video; property: "path"; value: root.stillDetails?.path ?? root.selectedBackground?.currentFilename ?? "" }
+    Binding { target: lockContext.video; property: "accent"; value: stillSlideshow.currentFrame ? stillSlideshow.accentColor
+            : root.selectedBackground ? root.selectedBackground.accentColor : "transparent" }
 
     function dismissRequested() {
         logger.d("Lock", "dismissRequested received")
@@ -530,7 +635,11 @@ Scope {
     }
 
     function updatePoi(position) {
-        if (ClipCaptions.updatePoi(lockContext.poi, position)) {
+        const frame = root.stillDetails
+        if (frame && (lockContext.poi.text !== frame.caption || lockContext.poi.at !== frame.captionAt)) {
+            lockContext.poi.text = frame.caption
+            lockContext.poi.at = frame.captionAt
+        } else if (!frame && ClipCaptions.updatePoi(lockContext.poi, position)) {
             logger.d("LockContext", "poi: text=\"" + lockContext.poi.text + "\" at=" + lockContext.poi.at
                      + " position=" + position.toFixed(1))
         }
@@ -637,13 +746,14 @@ Scope {
         return result
     }
 
-    function registerSurface(surface, screen, attachment, background) {
+    function registerSurface(surface, screen, attachment, background, observer) {
         if (root.tearingDown)
             return
         var records = root.surfaceRecords.filter(function (record) { return record.surface !== surface })
-        records.push({ surface: surface, screen: screen, attachment: attachment, background: background })
+        records.push({ surface: surface, screen: screen, attachment: attachment, background: background, observer: observer })
         root.surfaceRecords = records
         root.tryResolvePanel()
+        Qt.callLater(root.checkStillReadiness)
     }
 
     function unregisterSurface(surface) {
@@ -651,6 +761,7 @@ Scope {
             return
         root.surfaceRecords = root.surfaceRecords.filter(function (record) { return record.surface !== surface })
         root.reconcilePanel(true)
+        Qt.callLater(root.checkStillReadiness)
     }
 
     // The compositor's focused output when it is a usable surface, else the
@@ -727,6 +838,20 @@ Scope {
         }
     }
 
+    component SlideshowImage: Image {
+        required property StillSlideshow slideshow
+        required property int slot
+        readonly property var frame: slideshow.frameInSlot(slot)
+        readonly property bool front: slideshow.currentFrame?.slot === slot
+        anchors.fill: parent
+        source: frame?.url ?? ""
+        asynchronous: true
+        cache: false
+        fillMode: Image.PreserveAspectCrop
+        z: front ? 1 : 0
+        opacity: front ? slideshow.blend : slideshow.previousFrame?.slot === slot ? 1 : 0
+    }
+
     WlSessionLock {
         id: sessionLock
         locked: root.sessionLockOverride === null && root.locked
@@ -741,7 +866,7 @@ Scope {
             property bool complete: false
             function register() {
                 if (complete)
-                    root.registerSurface(lockSurface, lockSurface.screen, lockKeys, bgLoader.background)
+                    root.registerSurface(lockSurface, lockSurface.screen, lockKeys, bgLoader.background, outputPower)
             }
             function reportPictureKind(targetScreen: var): void {
                 if (complete && targetScreen)
@@ -778,9 +903,25 @@ Scope {
                 }
             }
 
+            readonly property int stillStatus: {
+                const pending = stillSlideshow.candidateFrame
+                if (!pending)
+                    return Image.Null
+                const slot = pending.slot === 0 ? stillA : stillB
+                return slot.frame?.token === pending.token ? slot.status : Image.Loading
+            }
+            onStillStatusChanged: Qt.callLater(root.checkStillReadiness)
+            Item {
+                anchors.fill: parent
+                clip: true
+                z: -0.5
+                SlideshowImage { id: stillA; slideshow: stillSlideshow; slot: 0 }
+                SlideshowImage { id: stillB; slideshow: stillSlideshow; slot: 1 }
+            }
+
             OutputPower {
                 id: outputPower
-                window: bgLoader.Window.window
+                window: lockSurface.inputWindow
                 onWindowChanged: bgLoader.reportPowerSource(lockSurface.screen)
             }
 
@@ -794,11 +935,22 @@ Scope {
                 z: background && background.presented ? 0 : -2
                 readonly property string demand: PlaybackDemand.playbackDemand({released: !root.locked,
                     terminalFailure: false, power: outputPower.power, videoState: root.videoState})
-                active: PlaybackDemand.playerActive(demand, background !== null, !!root.stillPath && stillImages.pending)
+                readonly property bool waitingForStill: !!root.stillPath && stillImages.pending
+                property bool admitted: false
+                active: bgLoader.admitted
                 source: "LockBackground.qml"
                 readonly property LockBackground background: item as LockBackground
                 property string reportedTrack: ""
                 property bool powerSourceLogged: false
+
+                function reconcileAdmission(): void {
+                    // The admission decision cannot depend on Loader.item:
+                    // changing active creates or destroys that item inline.
+                    admitted = PlaybackDemand.playerActive(demand, admitted, waitingForStill)
+                }
+                onDemandChanged: reconcileAdmission()
+                onWaitingForStillChanged: reconcileAdmission()
+                Component.onCompleted: reconcileAdmission()
 
                 function reportPowerSource(screen: var): void {
                     if (powerSourceLogged || !background || !outputPower.window || !screen)
@@ -822,15 +974,17 @@ Scope {
                 }
 
                 onLoaded: {
-                    background.playbackDemand = Qt.binding(function () {
-                        return PlaybackDemand.playbackDemand({released: !root.locked || background.stopped,
-                            terminalFailure: background.mediaFailed, power: outputPower.power, videoState: root.videoState})
+                    const player = background
+                    player.playbackDemand = Qt.binding(function () {
+                        return PlaybackDemand.playbackDemand({released: !root.locked || player.stopped,
+                            terminalFailure: player.mediaFailed, power: outputPower.power, videoState: root.videoState})
                     })
                     bgLoader.reportPowerSource(lockSurface.screen)
                     // LockBackground.applySource() runs on the items change;
                     // the list is final by the time the Loader activates.
-                    background.initialStill = lockSurface.pictureKind === "still" ? root.stillClip : ({})
-                    background.items = Qt.binding(function () { return root.bgItems })
+                    background.initialStill = root.videoResume.clip ? root.videoResume
+                        : lockSurface.pictureKind === "still" ? root.stillClip : ({})
+                    background.items = Qt.binding(function () { return root.presentationItems })
                     background.playbackFailed.connect(function (path) {
                         sourceCache.playbackFailed(path)
                     })
@@ -841,12 +995,7 @@ Scope {
                         // The guarded runner pins the locker's scene graph to OpenGL.
                         episodeContent.reportDecoder(sourceCache.stateBase, codec, decoder, option, "opengl")
                     })
-                    background.frameObserved.connect(function (path) {
-                        sourceCache.reportPlayback(path)
-                        var info = sourceCache.lookup(path)
-                        if (info && info.assetKey)
-                            companion.reportPlayback(root.config.profile, info.assetKey)
-                    })
+                    background.frameObserved.connect(root.reportPlayedClip)
                     // Only the consumed (selected) background samples accents.
                     background.frameDirectory = root.frameDirectory
                     background.samplingActive = Qt.binding(function () {
@@ -894,7 +1043,7 @@ Scope {
                 anchors.fill: parent
                 z: 1
                 context: lockContext
-                showingVideoOrStill: bgLoader.background?.presented || lockSurface.pictureKind === "still"
+                showingVideoOrStill: bgLoader.background?.presented || !!stillSlideshow.currentFrame || lockSurface.pictureKind === "still"
                 theme: root.selectedSurface?.surface === lockSurface ? themeHost.detailsTheme : null
             }
 
