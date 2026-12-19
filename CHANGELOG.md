@@ -3,6 +3,38 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.3] - 2026-12-18
+
+[Compare v0.5.2 and v0.5.3](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.2...v0.5.3)
+
+### Added
+
+- Enable `aerial-locker.service` to use Aerial as Atmosphera's locker.
+  It implements `app.atmosphera.Locker1` v2 so Atmosphera can confirm the
+  lock before suspend and observe an authenticated unlock.
+- The bundled **Minimal** theme shows only the background and optional video
+  details until you type. The password field hides again when empty.
+- **Lock screen > Background > Show video stills on battery** replaces
+  continuous video playback with one still per timed caption segment, or
+  one still for the whole clip if it has no timed captions.
+
+### Fixed
+
+- Respect the free-space reserve during cache publication and retry deferred
+  poster, still, and brightness backfill once space is available.
+- Keep loaded Activity pages current as history changes. Preserve color
+  drafts when Settings cannot save, and keep concurrent edits to other
+  settings intact.
+- Preserve Wayland environment values in detached lock launches and cover
+  smaller password limits in authentication and emergency-lock tests.
+- Keep `aerialctl` and the content service on the same API version, and prefer
+  caption positions with enough room for a full line.
+
+### Changed
+
+- Failed `vm-acceptance` slices can be rerun without rerunning the passing
+  slices.
+
 ## [0.5.2] - 2026-12-16
 
 [Compare v0.5.1 and v0.5.2](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.1...v0.5.2)
@@ -427,3 +459,5 @@ implemented. Editable responses remain QML strings on the JS heap and cannot
 be reliably zeroed. See [README](README.md#known-limitations) and the
 [configuration reference](docs/config.reference.md#known-limitations) for
 details and recovery guidance.
+
+[0.5.3]: https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.2...v0.5.3
