@@ -386,6 +386,12 @@ Scope {
     Binding { target: lockContext.auth; property: "status"; value: root.statusMessage }
     Binding { target: lockContext.auth; property: "inProgress"; value: root.unlockInProgress }
     Binding { target: lockContext.auth; property: "isError"; value: root.authIsError }
+    Binding {
+        target: lockContext.auth
+        property: "awaitingResponse"
+        value: root.authState === root.authPrompting
+            && root.pamEndpoint.active && root.pamEndpoint.responseRequired
+    }
     // PAM retains the previous echo mode after completion/abort. It is
     // meaningful only for a response requested by the active conversation.
     Binding { target: lockContext.auth; property: "responseVisible"; value: root.pamEndpoint.active && root.pamEndpoint.responseRequired && root.pamEndpoint.responseVisible }

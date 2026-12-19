@@ -553,7 +553,7 @@ install: all installed-wrappers
 	install -m 644 Modules/Lock/AuthResponseBytes.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/LockEscapeHandler.qml Modules/Lock/LockEscapePolicy.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/Avatar.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
-	install -m 644 $(addprefix Modules/Lock/,MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml FontFile.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js) "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 $(addprefix Modules/Lock/,MacintoshFonts.qml ClockFonts.qml ClockFonts.js ClockFontFace.qml FontFile.qml VideoDetails.qml DetailsLayer.qml DetailsPlacement.js MinimalPolicy.js) "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionControls.qml Modules/Lock/PowerActionButton.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/PowerActionMaterial.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes"
@@ -562,6 +562,7 @@ install: all installed-wrappers
 	install -m 644 Themes/MaterialYou.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -m 644 Themes/Enfield.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -m 644 Themes/Clockwork.qml "$(DESTDIR)$(DATADIR)/Themes/"
+	install -m 644 Themes/Minimal.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes/preview"
 	install -m 644 Themes/preview/Scene.qml Themes/preview/PreviewContext.qml Themes/preview/PreviewContents.qml "$(DESTDIR)$(DATADIR)/Themes/preview/"
 	# d44 font bundles + attribution/notices (OFL 1.1; see Themes/ATTRIBUTION.md)

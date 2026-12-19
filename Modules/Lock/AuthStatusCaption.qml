@@ -16,7 +16,7 @@ Text {
 
     function isIdleStatus(): bool {
         const auth = root.context.auth
-        return !auth.inProgress && !auth.isError
+        return !auth.inProgress && !auth.isError && !auth.awaitingResponse
             && (auth.status.length === 0 || auth.status === root.context.labels.prompt)
     }
 

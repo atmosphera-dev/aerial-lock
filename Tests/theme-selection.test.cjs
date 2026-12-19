@@ -10,7 +10,17 @@ const src = fs.readFileSync(path.join(__dirname, '../Services/ThemeSelection.js'
 globalThis.eval(src)
 const { chooseEpisodeTheme, normalizeWords, selectPlaylist } = globalThis
 
-const themes = ['Additional.qml', 'Clockwork.qml', 'Custom.qml', 'Enfield.qml', 'Macintosh.qml', 'MaterialYou.qml', 'Windows7.qml']
+const themes = ['Additional.qml', 'Clockwork.qml', 'Custom.qml', 'Enfield.qml', 'Macintosh.qml', 'MaterialYou.qml',
+    'Minimal.qml', 'Windows7.qml']
+const fonts = fs.readFileSync(require.resolve('../Modules/Lock/ClockFonts.js'), 'utf8').replace(/^\.pragma library/, '')
+
+test('Minimal has no clock font picker, with or without a filename suffix', () => {
+    const themeHasClock = vm.runInNewContext(fonts + '\nthemeHasClock')
+    assert.equal(themeHasClock('Minimal'), false)
+    assert.equal(themeHasClock('Minimal.qml'), false)
+    for (const theme of themes.filter(name => name !== 'Minimal.qml'))
+        assert.equal(themeHasClock(theme), true)
+})
 
 test('episode theme gives the seeded draw all bundled and user candidates', () => {
     let calls = 0
@@ -35,7 +45,6 @@ test('episode theme reuses a valid receipt; new episodes and invalid receipts dr
 
 test('the lock latches the episode theme and projects its clock face and loaded topics', () => {
     const lock = fs.readFileSync(require.resolve('../Modules/Lock/Lock.qml'), 'utf8')
-    const fonts = fs.readFileSync(require.resolve('../Modules/Lock/ClockFonts.js'), 'utf8').replace(/^\.pragma library/, '')
     const overrides = { Macintosh: 'Rubik', Enfield: 'Inter' }
     const clockFontCatalogue = JSON.parse(fs.readFileSync(require.resolve('../Themes/fonts/catalog.json'), 'utf8'))
     let draws = 0, writes = 0, begins = 0

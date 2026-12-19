@@ -4,6 +4,7 @@ LockBackground LockBackground.qml
 StillSlideshow StillSlideshow.qml
 AccentSampler AccentSampler.qml
 AccentTone AccentTone.js
+MinimalPolicy MinimalPolicy.js
 ThemeHost ThemeHost.qml
 AuthField AuthField.qml
 AuthStatusCaption AuthStatusCaption.qml

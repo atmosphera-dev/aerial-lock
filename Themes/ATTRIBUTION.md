@@ -1,6 +1,7 @@
 # Attribution for bundled themes
 
-The whole-surface themes in this directory are adapted from the
+`Macintosh.qml` and `Minimal.qml` are original Aerial compositions.
+The other whole-surface themes in this directory are adapted from the
 `Darkkal44/qylock` collection:
 
 - **Source:** https://github.com/Darkkal44/qylock

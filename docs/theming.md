@@ -1,6 +1,6 @@
 # Theming
 
-Aerial's lock surface is a full-surface QML theme. Five ship in the bundle;
+Aerial's lock surface is a full-surface QML theme. Six ship in the bundle;
 users may drop their own into `~/.config/aerial-lock/themes/`.
 
 ## Selecting a theme
@@ -46,6 +46,7 @@ Bundled themes:
 | `MaterialYou.qml` | qylock `material-you` light-variant composition: stacked clock + date pill, QUICK SETTINGS grid, notification-style auth card. The tonal palette follows the video's sensed accent hue (static lavender when unsensed) | none |
 | `Enfield.qml` | qylock `enfield`: Orbitron clock top-left, line-dot divider, password pill with star mask + glowing star caret, footer. The sakura accent tier follows the video's sensed accent hue | `mountain`, `mountains` |
 | `Clockwork.qml` | qylock `orbital`: two numbered minute/second scales cropped at the left edge, reading pill + hour + date, top-right actions, right-aligned auth. Brighter grays and text shadows improve contrast over video | none |
+| `Minimal.qml` | Background and optional video details at idle; a bottom-centered password pill appears while typing or composing and hides when the draft is empty | none |
 
 The four qylock-derived themes adapt `Darkkal44/qylock` @ `f6561e2` (GPLv3;
 `material-you`'s metadata separately declares MIT) — see
@@ -70,8 +71,9 @@ update the image. If a file fails to load or reports an error, its preview
 shows the theme name and first error line. Save a correction and the preview
 reloads. The old `themes/previews/*.png` sidecars are no longer read.
 
-Selecting a tile in random mode changes only which theme to preview and
-which clock font to edit, not which theme the next lock will draw.
+Selecting a tile in random mode changes only which theme to preview and,
+for themes with a clock, which font to edit. It leaves the next lock's
+random draw unchanged. Minimal has no Clock font panel in either mode.
 
 ## Writing a theme
 
@@ -157,8 +159,17 @@ Shared building blocks from `AerialLock.Lock`:
   `initialSpacePolicy`, `initialSpaceScope` (see "Initial-space tunings").
    Public methods: `submit()`, `focusField()`; `hasActiveFocus` and
    `inputMethodComposing` are read-only presentation state.
-  A themed submit *button* calls `field.submit()` — the exact path Return
-  takes. Never reach into its internal TextInput.
+   A themed submit *button* calls `field.submit()` — the exact path Return
+   takes. Never reach into its internal TextInput.
+- **`MinimalPolicy.fieldVisible({textLength, composing})`** returns true when
+  the shared draft contains text or its active editor is composing. Pass
+  `context.auth.input.text.length` and `context.auth.input.compositionActive`.
+  Minimal uses this policy for the field's opacity and decoration; keep the
+  editor visible to Qt so it can receive focus even when its opacity is zero.
+  Its `AuthStatusCaption` omits the idle prompt and still shows checking,
+   failures, and PAM prompts, including the translated fallback when PAM
+   supplies no prompt text. The details layer always reserves the pill's
+   space and reserves the status caption while it is shown.
 - **`Avatar`** — local `$HOME/.face` when it loads, drawn
   initials/person fallback otherwise. Inputs: `source`, `loginName`,
   `diameter`, `fallbackFill`, `foreground`, and `cornerRadius` —
@@ -197,6 +208,7 @@ request. Reserve styled text for literal theme-owned markup only.
 | `status` | string | Current status message (prompt, "Authenticating…", failure) |
 | `inProgress` | bool | PAM is starting or processing a response; input is disabled. It clears when PAM requests the next response or the attempt ends. |
 | `isError` | bool | The last attempt failed / errored |
+| `awaitingResponse` | bool | PAM is waiting for the user to answer a live prompt, even if the status uses the same text as the idle prompt. |
 | `responseVisible` | bool | The active PAM prompt requests visible input. False outside a live response request, including retries after failure or timeout. |
 | `maxResponseSize` | int | PAM response limit; cap input at `maxResponseSize - 1` (AuthField does) |
 | `dismissAvailable` | bool | Debug dismiss is enabled in this build (build-gated) |
@@ -214,6 +226,7 @@ properties directly and never log, serialize or transmit them.
 | Member | Type | Meaning |
 |---|---|---|
 | `text` | string | Committed response draft (never display-mask characters) |
+| `compositionActive` | bool | The authoritative editor is composing in native focus |
 | `cursorPosition`, `anchorPosition` | int | Caret and the selection's fixed end (UTF-16 offsets); `selectionStart`/`selectionEnd` derive the ordered bounds |
 | `revision` | int | Bumped on every authoritative change; the coherence signal for the draft record |
 | `effectivePolicy`, `effectiveScope` | int | The latched initial-space tuning profile |
@@ -334,7 +347,7 @@ Use `Text.PlainText` for every label/message, especially application inhibitor
 data. The translated `power*` label families live in `context.labels` and follow
 the same user/bundle/English fallback as authentication labels. No bundled
 theme adds a hibernate control, but custom themes may use its callback when
-`canHibernate` is true. Macintosh and the fallback have no power controls.
+`canHibernate` is true. Macintosh, Minimal, and the fallback have no power controls.
 
 ### `context.clock`
 

@@ -599,6 +599,7 @@ ViewPage {
     }
     LockPanel {
         Layout.fillWidth: true
+        visible: Fonts.themeHasClock(root.selectedTheme)
         VF.Readout { Layout.fillWidth: true; text: "Clock font for " + root.selectedTitle }
         GridLayout {
             id: fontGrid

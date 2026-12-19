@@ -58,8 +58,9 @@ Item {
         property var ctx: null
         property var theme: null
 
-        readonly property var bundledThemes: ["Macintosh.qml", "Windows7.qml", "MaterialYou.qml",
-                                              "Enfield.qml", "Clockwork.qml"]
+        readonly property var clockThemes: ["Macintosh.qml", "Windows7.qml", "MaterialYou.qml",
+                                            "Enfield.qml", "Clockwork.qml"]
+        readonly property var bundledThemes: clockThemes.concat("Minimal.qml")
 
         function test_default_clock_faces_data() {
             return [
@@ -114,7 +115,7 @@ Item {
 
         function test_clock_formats_and_details_data() {
             const rows = []
-            for (const filename of bundledThemes) {
+            for (const filename of clockThemes) {
                 rows.push({ tag: filename + "-12h", filename, twelve: true })
                 rows.push({ tag: filename + "-24h", filename, twelve: false })
             }
@@ -506,8 +507,8 @@ Item {
                 wait(16)
                 excursion = Math.max(excursion, Math.abs(position() - rest))
             }
-            if (data.filename === "Macintosh.qml")
-                close(excursion, 0, "Macintosh has no failure motion")
+            if (data.filename === "Macintosh.qml" || data.filename === "Minimal.qml")
+                close(excursion, 0, data.filename + " has no failure motion")
             else
                 verify(excursion > 1, data.filename + ": failure moves the mapped field in either layout")
             close(position(), rest, "failure motion returns to its resting position")
@@ -1193,6 +1194,116 @@ Item {
             var cores = []
             collectCores(theme, cores)
             compare(cores.length, 1, "macintosh embeds exactly one AuthField core")
+        }
+
+        function test_minimal_draft_and_material() {
+            ctx.auth.input.normalizeDraft = draft => draft.replace(/^ +/, "")
+            load("Minimal.qml")
+            const field = region("authField").obj
+            const frame = region("minimalFieldFrame").obj
+            const panel = region("minimalLogin").obj
+            const glass = region("minimalFieldGlass").obj
+            const fallback = region("minimalFieldFallback").obj
+            const caption = region("statusText").obj
+            const scenery = createTemporaryObject(sceneryComponent, root)
+            theme.backdrop = scenery
+            tryCompare(panel, "width", caption.width)
+            compare(theme.detailsOccupied.length, 1)
+            compare(theme.detailsOccupied[0], frame)
+            close(region("minimalFieldFrame").cx, theme.width / 2, "field on the surface centerline")
+            close(region("minimalLogin").bottom, theme.height - Math.round(theme.height * 0.08), "panel bottom")
+            compare(frame.pillRadius, frame.height / 2)
+            compare(field.x, Math.round(frame.pillRadius))
+            compare(frame.width - field.x - field.width, field.x)
+            verify(caption.visible && caption.height > 0)
+            compare(caption.text, "")
+            compare(caption.opacity, 0)
+
+            ctx.video.hasVideo = true
+            ctx.poi.text = "A long video caption near the password field. ".repeat(6)
+            ctx.details.captionPosition = "bottom-right"
+            const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme,
+                width: theme.width, height: theme.height})
+            const viewport = detailsViewport(layer)
+            verifyDetailsClear(viewport, layer, [frame])
+            const before = viewport.mapToItem(layer, 0, 0, viewport.width, viewport.height)
+
+            theme.focusInput()
+            tryCompare(field, "hasActiveFocus", true)
+            verify(field.visible)
+            compare(field.opacity, 0)
+            compare(glass.item, null)
+            verify(!fallback.visible)
+            keyClick(Qt.Key_Space)
+            compare(ctx.auth.input.text, "")
+            compare(field.opacity, 0)
+            compare(glass.item, null)
+
+            keyClick(Qt.Key_A)
+            tryCompare(ctx.auth.input, "text", "a")
+            compare(field.opacity, 1)
+            verify(glass.active && glass.item !== null && !fallback.visible)
+            compare(glass.item.radius, frame.height / 2)
+            compare(viewport.mapToItem(layer, 0, 0, viewport.width, viewport.height), before)
+
+            theme.backdrop = null
+            verify(!glass.active && glass.item === null && fallback.visible)
+            compare(fallback.radius, frame.height / 2)
+            keyClick(Qt.Key_Backspace)
+            tryCompare(ctx.auth.input, "text", "")
+            compare(field.opacity, 0)
+            verify(field.visible && !fallback.visible)
+            theme.backdrop = scenery
+            compare(glass.item, null)
+            compare(viewport.mapToItem(layer, 0, 0, viewport.width, viewport.height), before)
+        }
+
+        function test_minimal_details_avoid_visible_status() {
+            load("Minimal.qml", 420, 1080)
+            const frame = region("minimalFieldFrame").obj
+            const caption = region("statusText").obj
+            ctx.video.hasVideo = true
+            ctx.poi.text = "A long video caption near the authentication status. ".repeat(12)
+            ctx.details.captionPosition = "bottom-left"
+            const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme,
+                width: theme.width, height: theme.height})
+            const viewport = detailsViewport(layer)
+            verifyDetailsClear(viewport, layer, [frame])
+            const idleViewport = viewport.mapToItem(layer, 0, 0, viewport.width, viewport.height)
+
+            ctx.auth.status = "Enter the code from your authentication device."
+            visibleMessage("statusText", ctx.auth.status)
+            verifyDetailsClear(viewport, layer, [frame, caption])
+
+            ctx.auth.status = ctx.labels.prompt
+            compare(caption.opacity, 0)
+            tryVerify(() => Qt.rect(viewport.x, viewport.y, viewport.width, viewport.height) === idleViewport)
+        }
+
+        function test_minimal_composition_and_consumed_draft() {
+            load("Minimal.qml")
+            const field = region("authField").obj
+            const input = ctx.auth.input
+            theme.focusInput()
+            tryCompare(input, "activeWriter", theme.authWriterToken)
+            compare(field.opacity, 0)
+            input.setActivity(theme.authWriterToken, true, false)
+            compare(input.text, "")
+            compare(field.opacity, 1, "preedit reveals the field before a committed character")
+            input.setActivity(theme.authWriterToken, false, false)
+            compare(field.opacity, 0, "cancel hides an empty draft")
+            keyClick(Qt.Key_A)
+            tryCompare(input, "text", "a")
+            ctx.submitRequested.connect(() => {
+                input.consume()
+                ctx.auth.inProgress = true
+                ctx.auth.status = ctx.labels.authenticating
+            })
+            keyClick(Qt.Key_Return)
+            tryCompare(ctx.auth, "inProgress", true)
+            compare(input.text, "")
+            compare(field.opacity, 0, "checking state alone must not show the field")
+            visibleMessage("statusText", ctx.labels.authenticating)
         }
 
         function test_macintosh_bundled_clock_data() {

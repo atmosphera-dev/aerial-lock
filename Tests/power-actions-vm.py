@@ -163,7 +163,7 @@ class Acceptance:
         self.record(name, state=self.state())
 
     def themes(self):
-        for theme in (*THEMES, "Macintosh"):
+        for theme in (*THEMES, "Macintosh", "Minimal"):
             self.launch(theme)
             baseline = self.state(lambda state: state["canReboot"] and state["canPowerOff"])
             self.retained()
@@ -192,6 +192,8 @@ class Acceptance:
                 self.command("cancel")
                 self.state(lambda state: not state["confirming"] and not state["pending"])
                 assert len(self.dispatches()) == before
+            else:
+                assert not any(item["name"].startswith("power") for item in baseline["items"])
             self.record("cold-load-" + theme, state=baseline, lock_retained=True)
             self.unlock()
         self.launch(enabled=False)

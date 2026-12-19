@@ -1400,7 +1400,8 @@ private slots:
         });
         const QString bundle = QStringLiteral(AERIAL_TEST_SOURCE);
         LocalContent content;
-        const QStringList expected{"Clockwork.qml", "Enfield.qml", "Macintosh.qml", "MaterialYou.qml", "Windows7.qml"};
+        const QStringList expected{"Clockwork.qml", "Enfield.qml", "Macintosh.qml", "MaterialYou.qml",
+                                   "Minimal.qml", "Windows7.qml"};
         QCOMPARE(content.episodeThemeCandidates(bundle, {}), expected);
         QVERIFY(QDir(root.path()).mkdir("themes"));
         const OwnedDirectory user(root.filePath("themes"));
@@ -1411,7 +1412,8 @@ private slots:
         QVERIFY(user.replace("Upper.QML", "not a theme"));
         QVERIFY(QDir(root.filePath("themes")).mkdir("Directory.qml"));
         QCOMPARE(content.episodeThemeCandidates(bundle, root.path()),
-                 (QStringList{"Additional.qml", "Clockwork.qml", "Custom.qml", "Enfield.qml", "Macintosh.qml", "MaterialYou.qml", "Windows7.qml"}));
+                 (QStringList{"Additional.qml", "Clockwork.qml", "Custom.qml", "Enfield.qml", "Macintosh.qml",
+                              "MaterialYou.qml", "Minimal.qml", "Windows7.qml"}));
         QVERIFY(QDir(root.path()).mkdir("Themes"));
         const OwnedDirectory themes(root.filePath("Themes"));
         QVERIFY(themes.replace("Macintosh.qml", "bundled fixture"));

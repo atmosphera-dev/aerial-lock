@@ -270,7 +270,11 @@ Quickshell loading belong to the nested-shell camera gate.
 The accent-sampler suite writes its frame files into `TMPDIR`; point it at a
 disposable directory. Auth-input tests fail on warnings, and destroy consumers
 before their context. Theme fidelity includes a markup-bearing PAM message on
-all five themes and the fallback; glyph layout must match plain-text rendering.
+all six themes and the fallback; glyph layout must match plain-text rendering.
+Minimal coverage checks that typing or composition reveals the pill, ignored
+leading spaces and an empty draft keep it hidden, and video details stay put
+across edits. The native input probe covers composing, committing, and
+cancelling with an initially empty draft.
 
 Response-limit coverage spans `tst_auth_input.qml` (typing and exact-fit
 replacement), `native-input-probe` (whole-edit paste/IME rejection, exact-fit

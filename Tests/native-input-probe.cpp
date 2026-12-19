@@ -112,6 +112,24 @@ static void ime(const QString &preedit, const QString &commit,
     settle();
 }
 
+static void emptyDraftComposition() {
+    call("newRig", 0, 0);
+    auto *rig = rootObj->property("rig").value<QObject *>();
+    auto *context = rig->property("context").value<QObject *>();
+    auto *model = context->property("auth").value<QObject *>()->property("input").value<QObject *>();
+    const auto composing = [model] { return model->property("compositionActive").toBool(); };
+    const auto draft = [model] { return model->property("text").toString(); };
+
+    expect(draft().isEmpty() && !composing(), "empty IME: model starts idle");
+    ime(QStringLiteral("x"), QString());
+    expect(draft().isEmpty() && composing(), "empty IME: preedit activates without a committed draft");
+    ime(QString(), QString());
+    expect(draft().isEmpty() && !composing(), "empty IME: cancel restores idle");
+    ime(QStringLiteral("x"), QString());
+    ime(QString(), QStringLiteral("x"));
+    expect(draft() == QStringLiteral("x") && !composing(), "empty IME: commit replaces composition with a draft");
+}
+
 // Direct key event with explicit autorepeat flag (QTest cannot express it).
 static void keyDirect(QEvent::Type type, int key, const QString &text, bool autorep) {
     QObject *focus = focusInput();
@@ -383,6 +401,7 @@ int main(int argc, char **argv) {
     }
 
     // ---------------- Phase 1: IME lifecycle ----------------
+    emptyDraftComposition();
     call("newRig", 0, 0); // preserve / lock
     expect(focusInput() != nullptr, "p1: field focused");
     clicks("abc");
