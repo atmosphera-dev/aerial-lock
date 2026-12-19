@@ -2,6 +2,57 @@ import QtQuick.tooling 1.2
 
 Module {
     Component {
+        name: "Aerial::SegmentStillExtractor"
+        prototype: "QObject"
+        exports: ["AerialLock.Native/SegmentStillExtractor 1.0"]
+        Method {
+            name: "requestFrame"
+            Parameter { name: "requestId"; type: "int" }
+            Parameter { name: "filePath"; type: "QString" }
+            Parameter { name: "startSec"; type: "double" }
+            Parameter { name: "endSec"; type: "double" }
+        }
+        Method {
+            name: "requestDuration"
+            Parameter { name: "requestId"; type: "int" }
+            Parameter { name: "filePath"; type: "QString" }
+        }
+        Method {
+            name: "sampleFileAccent"
+            Parameter { name: "requestId"; type: "int" }
+            Parameter { name: "filePath"; type: "QString" }
+        }
+        Method {
+            name: "releaseGeneration"
+            Parameter { name: "generation"; type: "int" }
+        }
+        Method { name: "clearAll" }
+        Method { name: "cancel" }
+        Signal {
+            name: "frameReady"
+            Parameter { name: "requestId"; type: "int" }
+            Parameter { name: "imageUrl"; type: "QString" }
+            Parameter { name: "durationSec"; type: "double" }
+            Parameter { name: "actualAt"; type: "double" }
+            Parameter { name: "accent"; type: "QColor" }
+        }
+        Signal {
+            name: "durationReady"
+            Parameter { name: "requestId"; type: "int" }
+            Parameter { name: "durationSec"; type: "double" }
+        }
+        Signal {
+            name: "accentReady"
+            Parameter { name: "requestId"; type: "int" }
+            Parameter { name: "accent"; type: "QColor" }
+        }
+        Signal {
+            name: "frameFailed"
+            Parameter { name: "requestId"; type: "int" }
+            Parameter { name: "reason"; type: "QString" }
+        }
+    }
+    Component {
         name: "Aerial::DisplaySleep"
         prototype: "QObject"
         exports: ["AerialLock.Native/DisplaySleep 1.0"]

@@ -12,6 +12,7 @@
 #include "desktop-appearance.h"
 #include "formats.h"
 #include "companion-client.h"
+#include "segment-still.h"
 #include <QGenericPlugin>
 #include <qqml.h>
 #include <cstdlib>
@@ -55,6 +56,7 @@ public:
             qmlRegisterType<Aerial::DesktopAppearance>("AerialLock.Native", 1, 0, "DesktopAppearance");
             qmlRegisterType<Aerial::Formats>("AerialLock.Native", 1, 0, "Formats");
             qmlRegisterType<CompanionContentClient>("AerialLock.Native", 1, 0, "CompanionClient");
+            qmlRegisterType<Aerial::SegmentStillExtractor>("AerialLock.Native", 1, 0, "SegmentStillExtractor");
             new SurfaceInputFilter(qGuiApp);
             if (!qputenv("AERIAL_LOCK_SURFACE_INPUT_PID", QByteArray::number(getpid()))) ::_exit(72);
         }

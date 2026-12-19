@@ -21,7 +21,7 @@ if(AERIAL_BUILD_SETTINGS)
 else()
     set(aerial_settings_mode 0)
 endif()
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test DBus Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Test DBus Network Concurrent)
 enable_testing()
 add_subdirectory("${AERIAL_LOCK_SOURCE}/common/client" "${CMAKE_CURRENT_BINARY_DIR}/client")
 if(AERIAL_BUILD_SETTINGS)
@@ -430,6 +430,16 @@ target_compile_definitions(media-probe-frame-probe PRIVATE
     AERIAL_TEST_MEDIA_PROBE="${AERIAL_LOCK_SOURCE}/companion/aerial-media-probe")
 target_link_libraries(media-probe-frame-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
 add_test(NAME media-probe-frame-probe COMMAND media-probe-frame-probe)
+set_source_files_properties("${AERIAL_LOCK_SOURCE}/companion/local-probe.cpp" PROPERTIES SKIP_AUTOMOC ON)
+add_executable(segment-still-probe segment-still-probe.cpp
+    "${AERIAL_LOCK_SOURCE}/native/segment-still.cpp" "${AERIAL_LOCK_SOURCE}/native/segment-still.h"
+    "${AERIAL_LOCK_SOURCE}/companion/local-probe.cpp" "${CMAKE_CURRENT_BINARY_DIR}/local-probe.moc")
+set_target_properties(segment-still-probe PROPERTIES AUTOMOC ON)
+target_include_directories(segment-still-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(segment-still-probe PRIVATE
+    AERIAL_MEDIA_PROBE_PATH="${AERIAL_LOCK_SOURCE}/companion/aerial-media-probe")
+target_link_libraries(segment-still-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test Qt6::Concurrent)
+add_test(NAME segment-still-probe COMMAND segment-still-probe)
 add_test(NAME companion-queue COMMAND dbus-run-session -- "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-companion-queue.py"
     "${AERIAL_LOCK_SOURCE}/companion/aerial" "${AERIAL_LOCK_SOURCE}")
 add_test(NAME companion-owner COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-companion-owner.py"

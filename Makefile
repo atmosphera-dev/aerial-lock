@@ -6,6 +6,7 @@ BINDIR ?= $(PREFIX)/bin
 LIBEXECDIR ?= $(PREFIX)/libexec/aerial-lock
 AUTH_HELPER = $(LIBEXECDIR)/aerial-lock-auth
 EMERGENCY_CLIENT = $(LIBEXECDIR)/aerial-lock-emergency
+MEDIA_PROBE = $(LIBEXECDIR)/aerial-media-probe
 PLUGINROOT ?= $(PREFIX)/lib/aerial-lock/qt-plugins
 INTERACTIVE_ROOT ?= $(PREFIX)/lib/aerial-lock/interactive
 BUILD_SETTINGS ?= 1
@@ -95,6 +96,7 @@ INPUT_OBJS += $(OBJDIR)/format-settings.o $(OBJDIR)/formats.o
 INPUT_OBJS += $(OBJDIR)/appearance-portal.o $(OBJDIR)/desktop-appearance.o $(OBJDIR)/moc-appearance-portal.o $(OBJDIR)/moc-desktop-appearance.o
 INPUT_OBJS += $(OBJDIR)/output-power.o $(OBJDIR)/moc-output-power.o $(OBJDIR)/playable-videos.o
 INPUT_OBJS += $(OBJDIR)/display-sleep.o $(OBJDIR)/moc-display-sleep.o
+INPUT_OBJS += $(OBJDIR)/segment-still.o $(OBJDIR)/moc-segment-still.o $(OBJDIR)/local-probe.o
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
 
@@ -127,6 +129,7 @@ BINDIR=$(BINDIR)
 LIBEXECDIR=$(LIBEXECDIR)
 AUTH_HELPER=$(AUTH_HELPER)
 EMERGENCY_CLIENT=$(EMERGENCY_CLIENT)
+MEDIA_PROBE=$(MEDIA_PROBE)
 PLUGINROOT=$(PLUGINROOT)
 PAM_MAX_RESP_SIZE=$(AUTH_LIMIT_OVERRIDE)
 endef
@@ -221,7 +224,7 @@ supervisor/aerial-lock-supervisor: $(SUPERVISOR_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(SUPERVISOR_OBJS) \
 		$$(pkg-config --libs Qt6Core Qt6DBus wayland-client)
 
-native/surface-input.moc: native/surface-input.cpp native/surface-input.h native/surface-input.json native/auth-context.h native/power-actions.h native/local-config.h native/local-content.h native/companion-client.h native/formats.h
+native/surface-input.moc: native/surface-input.cpp native/surface-input.h native/surface-input.json native/auth-context.h native/power-actions.h native/local-config.h native/local-content.h native/companion-client.h native/formats.h native/segment-still.h
 	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Quick) $< -o $@
 
 $(OBJDIR)/surface-input.o: native/surface-input.cpp native/surface-input.h native/surface-input.moc native/power-actions.h native/output-power.h native/local-config.h native/local-content.h native/companion-client.h $(OBJDIR)/native-config
@@ -275,6 +278,16 @@ $(OBJDIR)/moc-display-sleep.o: $(OBJDIR)/moc-display-sleep.cpp $(OBJDIR)/native-
 $(filter %display-sleep.o,$(INPUT_OBJS)):
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $(filter %.cpp,$^) $$(pkg-config --cflags Qt6Network) -o $@
 
+$(OBJDIR)/moc-segment-still.cpp: native/segment-still.h | $(OBJDIR)
+	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Quick) $< -o $@
+
+$(OBJDIR)/segment-still.o: native/segment-still.cpp native/segment-still.h companion/local-probe.h common/still-record.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -DAERIAL_MEDIA_PROBE_PATH='"$(MEDIA_PROBE)"' \
+		-c $< $$(pkg-config --cflags Qt6Quick Qt6Concurrent) -o $@
+
+$(OBJDIR)/moc-segment-still.o: $(OBJDIR)/moc-segment-still.cpp
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Quick) -o $@
+
 native/aerial-lock-auth: $(AUTH_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< -lpam
 
@@ -298,7 +311,7 @@ emergency/aerial-lock-emergency: $(EMERGENCY_OBJS)
 
 $(INPUT_PLUGIN): $(INPUT_OBJS)
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -shared -o $@ $(INPUT_OBJS) $$(pkg-config --libs Qt6Quick Qt6DBus Qt6Network) -ldl
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -shared -o $@ $(INPUT_OBJS) $$(pkg-config --libs Qt6Quick Qt6DBus Qt6Network Qt6Concurrent) -ldl
 
 idle/ext-idle-notify-v1-client.h: $(IDLE_NOTIFY_XML)
 	wayland-scanner client-header $< $@
@@ -450,7 +463,7 @@ $(OBJDIR)/policy-monitor.o: companion/policy-monitor.cpp companion/policy-monito
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -I$(OBJDIR) -c companion/policy-monitor.cpp $$(pkg-config --cflags Qt6Core Qt6DBus) -o $@
 
 $(OBJDIR)/aerial-main.o: companion/main.cpp companion/config-repository.h companion/service.h companion/transfer-queue.h companion/policy-monitor.h common/config-document.h native/shell-dir.h
-	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -DAERIAL_COMPANION_DATADIR='"$(DATADIR)"' -DAERIAL_MEDIA_PROBE_PATH='"$(LIBEXECDIR)/aerial-media-probe"' -c $< $$(pkg-config --cflags Qt6Core Qt6DBus Qt6Network) -o $@
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -DAERIAL_COMPANION_DATADIR='"$(DATADIR)"' -DAERIAL_MEDIA_PROBE_PATH='"$(MEDIA_PROBE)"' -c $< $$(pkg-config --cflags Qt6Core Qt6DBus Qt6Network) -o $@
 
 companion/aerial: $(COMPANION_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(COMPANION_OBJS) $$(pkg-config --libs Qt6Core Qt6Gui Qt6DBus Qt6Network libarchive)
@@ -681,7 +694,7 @@ clean:
 	rm -f native/surface-input.moc $(INPUT_PLUGIN) $(OBJDIR)/surface-input.o
 	rm -f native/auth-context.moc native/aerial-lock-auth $(INPUT_OBJS) $(AUTH_OBJS)
 	rm -f native/power-actions.moc
-	rm -f $(OBJDIR)/moc-display-sleep.cpp
+	rm -f $(OBJDIR)/moc-display-sleep.cpp $(OBJDIR)/moc-segment-still.cpp
 	rm -f idle/aerial-idle idle/aerial-idle.moc idle/ext-idle-notify-v1-client.h idle/ext-idle-notify-v1-protocol.c
 	rm -f locker/aerial-locker locker/aerial-locker.moc
 	rm -f $(UNLOCK_OBJS) $(SUPERVISOR_OBJS) $(GUARD_OBJS) $(IDLE_OBJS) $(LOCKER_OBJS)
@@ -701,5 +714,6 @@ dev: DEBUG_DISMISS=1
 dev: DEBUG_VERBOSE=1
 dev: AUTH_HELPER=$(CURDIR)/native/aerial-lock-auth
 dev: EMERGENCY_CLIENT=$(CURDIR)/emergency/aerial-lock-emergency
+dev: MEDIA_PROBE=$(CURDIR)/companion/aerial-media-probe
 dev: all
 	bash Scripts/dev/run.sh

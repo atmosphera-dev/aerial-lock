@@ -234,6 +234,7 @@ def paths(fixture, runtime):
         "appearance-portal.o", "desktop-appearance.o", "moc-appearance-portal.o", "moc-desktop-appearance.o",
         "output-power.o", "moc-output-power.o",
         "display-sleep.o", "moc-display-sleep.o",
+        "segment-still.o", "moc-segment-still.o",
         "still-image.o", "still-image-resolver.o", "moc-still-image-resolver.o", "playable-videos.o",
         "aerial-main.o", "aerial-service.o", "companion_adaptor.o", "policy-monitor.o",
         "job-object.o", "job_adaptor.o", "aerialctl.o",
@@ -337,14 +338,18 @@ def dev(fixture, runtime):
     dev_helper = tree / "native/aerial-lock-auth"
     installed_emergency = b / "libexec/aerial-lock/aerial-lock-emergency"
     dev_emergency = tree / "emergency/aerial-lock-emergency"
+    installed_probe = b / "libexec/aerial-lock/aerial-media-probe"
+    dev_probe = tree / "companion/aerial-media-probe"
     emergency = b / "libexec/aerial-lock/aerial-lock-emergency"
     assert os.access(emergency, os.X_OK) and emergency.stat().st_mode & 0o777 == 0o755
     assert str(installed_helper).encode() in emergency.read_bytes()
     helper_path(plugin, installed_helper, dev_helper)
+    helper_path(plugin, installed_probe, dev_probe)
     helper_path(b / "bin/aerial-lock-supervisor", installed_emergency, dev_emergency)
     installed_stamp = auth_object.stat().st_mtime_ns
     assert "DEV_RUNNER_STUB" in make(b, "dev").stdout
     helper_path(plugin, dev_helper, installed_helper)
+    helper_path(plugin, dev_probe, installed_probe)
     helper_path(tree / "supervisor/aerial-lock-supervisor", dev_emergency, installed_emergency)
     dev_stamp = auth_object.stat().st_mtime_ns
     assert dev_stamp > installed_stamp, "dev helper-path selection reused auth-context.o"
@@ -353,6 +358,7 @@ def dev(fixture, runtime):
     assert auth_object.stat().st_mtime_ns == dev_stamp, "unchanged dev selection rebuilt auth-context.o"
     make(b, "install", "PAMDIR=" + str(root / "pam"))
     helper_path(b / "lib/aerial-lock/qt-plugins/generic/libAerialLockSurfaceInput.so", installed_helper, dev_helper)
+    helper_path(b / "lib/aerial-lock/qt-plugins/generic/libAerialLockSurfaceInput.so", installed_probe, dev_probe)
     helper_path(b / "bin/aerial-lock-supervisor", installed_emergency, dev_emergency)
     assert auth_object.stat().st_mtime_ns > dev_stamp, "install after dev reused auth-context.o"
     print("AUTH_HELPER_PATH_PASS installed dev dev_noop installed_again source_path_spaces", flush=True)
