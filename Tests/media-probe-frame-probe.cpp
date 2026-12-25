@@ -79,10 +79,38 @@ private slots:
         QVERIFY(rgb[(channel + 2) % 3] < 50);
     }
 
+    void longClipFramesFollowItsDuration()
+    {
+        // One frame every ten minutes: a day of red, then two hours of blue.
+        const auto path = directory.filePath("over-a-day.mp4");
+        QProcess encoder;
+        encoder.start("ffmpeg", {"-nostdin", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=red:s=96x64:r=1/600:d=86400",
+            "-f", "lavfi", "-i", "color=blue:s=96x64:r=1/600:d=7200",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+            "-c:v", "libx264", "-threads", "1", "-g", "1", "-movflags", "+faststart", path});
+        QVERIFY(encoder.waitForFinished(20000));
+        QVERIFY2(encoder.exitStatus() == QProcess::NormalExit && encoder.exitCode() == 0,
+                 encoder.readAllStandardError().constData());
+
+        LocalProbe length(AERIAL_TEST_MEDIA_PROBE);
+        runProbe(length, LocalProbe::Mode::Duration, 0., 0., path);
+        const double duration = length.result().value("duration").toDouble();
+        QVERIFY(duration > 86400.);
+        for (const double start : {0., 86400.}) {
+            LocalProbe frame(AERIAL_TEST_MEDIA_PROBE);
+            runProbe(frame, LocalProbe::Mode::Frame, start, duration, path);
+            QCOMPARE(frame.result().value("at").toDouble(-1.), start);
+            const auto pixel = QImage::fromData(frame.still(), "jpeg").pixelColor(48, 32);
+            QVERIFY((start > 0. ? pixel.blue() : pixel.red()) > 180);
+            QVERIFY((start > 0. ? pixel.red() : pixel.blue()) < 50);
+        }
+    }
+
     void invalidBounds()
     {
         for (const auto &bounds : {std::pair{-1., 1.}, std::pair{1., 1.},
-                                  std::pair{0., 86401.}, std::pair{qQNaN(), 1.}}) {
+                                  std::pair{0., qInf()}, std::pair{qQNaN(), 1.}}) {
             LocalProbe probe(AERIAL_TEST_MEDIA_PROBE);
             runProbe(probe, LocalProbe::Mode::Frame, bounds.first, bounds.second);
             QVERIFY(probe.result().isEmpty());
@@ -93,9 +121,10 @@ private slots:
 private:
     QString clipPath() const { return directory.filePath("three-bands.mp4"); }
 
-    void runProbe(LocalProbe &probe, LocalProbe::Mode mode, double start = 0., double end = 0.)
+    void runProbe(LocalProbe &probe, LocalProbe::Mode mode, double start = 0., double end = 0.,
+                  const QString &path = {})
     {
-        const int fd = open(QFile::encodeName(clipPath()).constData(), O_RDONLY | O_CLOEXEC);
+        const int fd = open(QFile::encodeName(path.isEmpty() ? clipPath() : path).constData(), O_RDONLY | O_CLOEXEC);
         QVERIFY(fd >= 0);
         QSignalSpy finished(&probe, &LocalProbe::finished);
         probe.start(fd, mode, start, end);

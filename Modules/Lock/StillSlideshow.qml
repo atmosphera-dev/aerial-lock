@@ -35,6 +35,7 @@ QtObject {
         property int firstClip: 0
         property bool displayedThisPass: false
         property bool exhausted: false
+        readonly property real longestInterval: 2147483647 // Timer.interval is a 32-bit int
         property bool timing: false
         property real remaining: 0
         property real deadline: 0
@@ -104,9 +105,17 @@ QtObject {
         state.deadline = 0
         if (active && !dpmsPaused) {
             state.deadline = Date.now() + state.remaining
-            timer.interval = Math.max(1, state.remaining)
+            timer.interval = Math.max(1, Math.min(state.remaining, state.longestInterval))
             timer.start()
         }
+    }
+
+    // A segment's hold starts at its outcome, never while its frame is pending:
+    // at the commit, or at the failure that leaves the previous still up. With
+    // no still up yet there is nothing to hold.
+    function startHold(step: var): void {
+        if (step === state.step && !state.timing)
+            armTimer(state.current ? remainingFor(step) : 0)
     }
 
     function stopTimer(): void {
@@ -122,8 +131,12 @@ QtObject {
     }
 
     function prepare(step: var): void {
-        if (!step || step.failed || !active || dpmsPaused)
+        if (!step || !active || dpmsPaused)
             return
+        if (step.failed) {
+            startHold(step)
+            return
+        }
         if (!step.plan.info) {
             failStep(step)
             return
@@ -235,8 +248,7 @@ QtObject {
 
     function failStep(step: var): void {
         step.failed = true
-        if (step === state.step && !state.timing && active && !dpmsPaused)
-            armTimer(state.current ? remainingFor(step) : 0)
+        startHold(step)
     }
 
     function prefetch(): void {
@@ -303,8 +315,7 @@ QtObject {
             state.reported.add(step.plan.path)
             clipDisplayed(step.plan.path)
         }
-        if (!state.timing)
-            armTimer(remainingFor(step))
+        startHold(step)
         prefetch()
     }
 
@@ -357,7 +368,8 @@ QtObject {
         }
         state.step = next
         state.next = null
-        armTimer(remainingFor(next))
+        stopTimer()
+        state.timing = false
         if (state.previous && next.frame)
             finishFade()
         prepare(next)
