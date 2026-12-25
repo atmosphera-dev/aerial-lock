@@ -47,8 +47,9 @@ public:
     bool stage(const QString &jobId, const QJsonArray &records);
     bool commitStaged(const QString &jobId);
     bool replay(bool *changed = nullptr);
-    // Settle batches left by an interrupted run, then replay the committed ones.
-    bool recoverStaged(const QJsonObject &jobs, bool *changed = nullptr);
+    // Settle every pending batch by the receipts, then store what is owed. The
+    // batch of a job that is ending now stays, for its next stage to replace.
+    bool recoverStaged(const QJsonObject &jobs, bool *changed = nullptr, const QString &ending = {});
     static qsizetype replayStart(const QJsonArray &records, const QSet<QString> &stored);
     static QJsonObject coalesceIncident(const QJsonObject &open, const QJsonObject &next);
     static QJsonArray fromJob(const QString &receipt, const QJsonObject &job, const QJsonObject &sourceNames = {},
@@ -72,6 +73,7 @@ private:
     bool appendRecord(const QJsonObject &record, State &state, bool *changed = nullptr);
     bool writeRecord(const QString &name, const QJsonObject &record, State &state, bool rewrite);
     bool removeOwned(const QString &name) const;
+    // What one finished job owes the log. Without a name it comes from a receipt.
     struct Batch {
         QString name, job;
         QJsonArray records;
@@ -81,9 +83,14 @@ private:
     QStringList batchNames(const QString &prefix) const;
     QStringList pendingNames() const;
     FileState readBatch(const QString &name, Batch &batch) const;
+    bool settlePending(const QJsonObject &jobs, const QString &ending, QList<Batch> &owed) const;
+    bool readCommitted(QList<Batch> &owed) const;
+    static void sortByCompletion(QList<Batch> &owed);
     QSet<QString> storedEvents(State &state) const;
+    bool storeBatch(const Batch &batch, State &state, QSet<QString> &stored, bool *changed);
+    bool retireBatch(const Batch &batch, bool *changed) const;
+    bool storeOwed(QList<Batch> owed, State &state, bool *changed);
     bool replayCommitted(State &state, bool *changed);
-    bool owesBatch(const QString &jobId) const;
     bool clearBatches() const;
     const QString root;
     mutable std::unique_ptr<OwnedDirectory> activity;

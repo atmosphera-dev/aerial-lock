@@ -694,6 +694,33 @@ private slots:
         QVERIFY(!settings.themes()->rows().first().toMap().value("userCopy").toBool());
         QVERIFY(!settings.removeUserTheme("Macintosh.qml", shown));
     }
+    void refusedResetRefreshesTheVersionDuringAnOutage()
+    {
+        Fixture f;
+        QVERIFY(f.start());
+        auto &settings = *f.controller;
+        const auto path = QFileInfo(f.paths.config).absolutePath() + "/themes/Macintosh.qml";
+        QVERIFY(settings.copyBuiltinTheme("Macintosh.qml"));
+        f.daemon.terminate();
+        QVERIFY(f.daemon.waitForFinished());
+        QTRY_VERIFY(!f.service->ready());
+        const auto version = [&settings] { return settings.themes()->rows().first().toMap().value("version").toString(); };
+        const auto preview = [&settings] {
+            return settings.themePreview("Macintosh.qml", QDateTime::currentDateTime()).value("themeUrl").toUrl();
+        };
+        const auto asked = version();
+        const auto shown = preview();
+        QVERIFY(!asked.isEmpty() && shown.hasQuery());
+        QSaveFile edit(path);
+        QVERIFY(edit.open(QIODevice::WriteOnly) && edit.write("edited") == 6 && edit.commit());
+        QVERIFY(!settings.removeUserTheme("Macintosh.qml", asked));
+        QVERIFY(QFileInfo::exists(path));
+        const auto current = version();
+        QVERIFY(current != asked);
+        QCOMPARE(preview(), shown);
+        QVERIFY(settings.removeUserTheme("Macintosh.qml", current));
+        QVERIFY(!QFileInfo::exists(path));
+    }
 };
 QTEST_GUILESS_MAIN(PagesTest)
 #include "pages.moc"

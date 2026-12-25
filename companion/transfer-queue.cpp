@@ -596,9 +596,11 @@ void TransferQueue::save(std::function<void()> continuation)
 void TransferQueue::retryPersistence()
 {
     if (!afterPersistence) return;
-    // Once its receipt expires, only this list still says that a job finished.
-    uncommittedBatches.removeIf([this](const QString &job) { return activity.commitStaged(job); });
     const bool ending = terminal(current);
+    bool replayed = false;
+    // Jobs that ended before this one come first, whatever has held them back.
+    if (ending) activity.recoverStaged(state.jobs(), &replayed, active);
+    if (replayed) emit activityChanged();
     const auto records = ending ? ActivityLog::fromJob(active, current, activitySourceNames()) : QJsonArray{};
     // Write the activity intent before the terminal receipt is visible. The
     // receipt is still the authority; on restart only a committed job replays.
@@ -633,10 +635,10 @@ void TransferQueue::retryPersistence()
     afterPersistence = {};
     if (ending) {
         const bool committed = !records.isEmpty() && staged && activity.commitStaged(active);
-        if (!records.isEmpty() && staged && !committed) uncommittedBatches.append(active);
-        bool replayed = false;
-        const bool stored = activity.replay(&replayed);
-        if (!records.isEmpty() && !(committed && stored)) qWarning("Could not record completed job in Activity");
+        replayed = false;
+        // When the commit is blocked, the saved receipt still proves the job ended.
+        const bool stored = committed ? activity.replay(&replayed) : activity.recoverStaged(state.jobs(), &replayed);
+        if (!records.isEmpty() && !(staged && stored)) qWarning("Could not record completed job in Activity");
         if (replayed) emit activityChanged();
     }
     emit jobChanged(active);

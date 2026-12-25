@@ -31,6 +31,7 @@ private:
     static FileRevision observeFile(const QString &path, const FileRevision &previous, bool notified,
                                     quint64 &nextRevision);
     bool isInstalledBuiltin(const QString &name) const;
+    void refreshVersion(const QString &name, const QString &version);
     void resample(const QString &path = {});
     void sample();
     Client::ServiceConnection &service;

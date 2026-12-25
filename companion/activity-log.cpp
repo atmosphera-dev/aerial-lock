@@ -111,6 +111,15 @@ QString batchName(const char *prefix, const QString &jobId)
     return prefix + contentDigest(jobId.toUtf8());
 }
 
+// Pending batch names of the jobs that have not ended.
+QSet<QString> unfinishedBatches(const QJsonObject &jobs)
+{
+    QSet<QString> names;
+    for (auto it = jobs.begin(); it != jobs.end(); ++it)
+        if (!it.value().toObject().contains("finishedAt")) names.insert(batchName(pendingPrefix, it.key()));
+    return names;
+}
+
 QJsonArray validRows(const QJsonArray &rows)
 {
     QJsonArray valid;
@@ -515,9 +524,9 @@ bool ActivityLog::stage(const QString &jobId, const QJsonArray &records)
     if (records.isEmpty()) return removeOwned(name);
     // Receipts have whole seconds. Keep the order of jobs that share one.
     qint64 order = 1;
-    for (const auto &prior : batchNames(committedPrefix)) {
+    for (const auto &prior : batchNames(committedPrefix) + batchNames(pendingPrefix)) {
         Batch batch;
-        if (readBatch(prior, batch) == FileState::Valid) order = std::max(order, batch.order + 1);
+        if (prior != name && readBatch(prior, batch) == FileState::Valid) order = std::max(order, batch.order + 1);
     }
     return activity->replace(name, QJsonDocument(QJsonObject{{"schema", 1}, {"job", jobId}, {"order", order},
         {"records", records}}).toJson(QJsonDocument::Compact));
@@ -556,13 +565,42 @@ qsizetype ActivityLog::replayStart(const QJsonArray &records, const QSet<QString
     return 0;
 }
 
-bool ActivityLog::replayCommitted(State &state, bool *changed)
+// The receipts decide which jobs ended. A batch whose commit is blocked is owed
+// all the same: were it left for later, newer recoveries would miss its rows.
+bool ActivityLog::settlePending(const QJsonObject &jobs, const QString &ending, QList<Batch> &owed) const
 {
-    QList<Batch> batches;
+    const auto unfinished = unfinishedBatches(jobs);
+    bool settled = true;
+    for (const auto &name : pendingNames()) {
+        if (!ending.isEmpty() && name == batchName(pendingPrefix, ending)) continue;
+        Batch batch;
+        const auto status = readBatch(name, batch);
+        if (status == FileState::Absent) continue;
+        if (status == FileState::Unsafe) { qWarning("Ignoring unsafe Activity batch %s", qPrintable(name)); continue; }
+        if (status == FileState::Damaged) { settled &= setAside(name, batch.identity); continue; }
+        const bool readable = status == FileState::Valid;
+        // Only its contents tell whose batch the old single file is.
+        if (name == legacyPending && !readable) { settled = false; continue; }
+        const auto own = name == legacyPending ? batchName(pendingPrefix, batch.job) : name;
+        if (unfinished.contains(own)) {
+            if (readable) settled &= activity->remove(name, batch.identity);
+            continue;
+        }
+        // Only finished receipts expire, so a missing one means the job ended.
+        activity->rename(name, committedPrefix + own.mid(QString(pendingPrefix).size()), &batch.identity);
+        if (activity->lastMutation() != OwnedDirectory::Mutation::NotApplied) continue; // Read with the committed ones.
+        if (readable) owed.append(batch);
+        else settled = false;
+    }
+    return settled;
+}
+
+bool ActivityLog::readCommitted(QList<Batch> &owed) const
+{
     for (const auto &name : batchNames(committedPrefix)) {
         Batch batch;
         switch (readBatch(name, batch)) {
-        case FileState::Valid: batches.append(batch); break;
+        case FileState::Valid: owed.append(batch); break;
         case FileState::Absent: break;
         case FileState::Damaged: if (!setAside(name, batch.identity)) return false; break;
         // It may hold older rows than any other batch, so the others wait.
@@ -571,22 +609,52 @@ bool ActivityLog::replayCommitted(State &state, bool *changed)
         case FileState::Unsafe: qWarning("Ignoring unsafe Activity batch %s", qPrintable(name)); break;
         }
     }
-    if (batches.isEmpty()) return true;
-    std::sort(batches.begin(), batches.end(), [](const Batch &a, const Batch &b) {
-        return a.at != b.at ? a.at < b.at : a.order != b.order ? a.order < b.order : a.name < b.name;
+    return true;
+}
+
+void ActivityLog::sortByCompletion(QList<Batch> &owed)
+{
+    std::sort(owed.begin(), owed.end(), [](const Batch &a, const Batch &b) {
+        return a.at != b.at ? a.at < b.at : a.order != b.order ? a.order < b.order : a.job < b.job;
     });
-    const auto stored = storedEvents(state);
-    for (const auto &batch : std::as_const(batches)) {
-        for (auto i = replayStart(batch.records, stored); i < batch.records.size(); ++i) {
-            const auto row = batch.records.at(i).toObject();
-            if (validBatchRow(row) && !appendRecord(row, state, changed)) return false;
-        }
-        const bool intact = std::all_of(batch.records.begin(), batch.records.end(),
-            [](const QJsonValue &row) { return validBatchRow(row.toObject()); });
-        if (!(intact ? activity->remove(batch.name, batch.identity) : setAside(batch.name, batch.identity))) return false;
-        if (changed) *changed = true;
+}
+
+bool ActivityLog::storeBatch(const Batch &batch, State &state, QSet<QString> &stored, bool *changed)
+{
+    for (auto i = replayStart(batch.records, stored); i < batch.records.size(); ++i) {
+        const auto row = batch.records.at(i).toObject();
+        // A batch file can hold a bad row. One from a receipt stops the import instead.
+        if (!batch.name.isEmpty() && !validBatchRow(row)) continue;
+        if (!appendRecord(row, state, changed)) return false;
+        for (const auto &event : strings(row.value("events"))) stored.insert(event);
     }
     return true;
+}
+
+bool ActivityLog::retireBatch(const Batch &batch, bool *changed) const
+{
+    if (batch.name.isEmpty()) return true;
+    const bool intact = std::all_of(batch.records.begin(), batch.records.end(),
+        [](const QJsonValue &row) { return validBatchRow(row.toObject()); });
+    if (!(intact ? activity->remove(batch.name, batch.identity) : setAside(batch.name, batch.identity))) return false;
+    if (changed) *changed = true;
+    return true;
+}
+
+bool ActivityLog::storeOwed(QList<Batch> owed, State &state, bool *changed)
+{
+    if (owed.isEmpty()) return true;
+    sortByCompletion(owed);
+    auto stored = storedEvents(state);
+    for (const auto &batch : std::as_const(owed))
+        if (!storeBatch(batch, state, stored, changed) || !retireBatch(batch, changed)) return false;
+    return true;
+}
+
+bool ActivityLog::replayCommitted(State &state, bool *changed)
+{
+    QList<Batch> owed;
+    return readCommitted(owed) && storeOwed(std::move(owed), state, changed);
 }
 
 bool ActivityLog::removeOwned(const QString &name) const
@@ -601,33 +669,13 @@ bool ActivityLog::removeOwned(const QString &name) const
     return false;
 }
 
-bool ActivityLog::recoverStaged(const QJsonObject &jobs, bool *changed)
+bool ActivityLog::recoverStaged(const QJsonObject &jobs, bool *changed, const QString &ending)
 {
     Session session(*this);
     if (session.fd < 0) return false;
-    bool settled = true;
-    for (const auto &name : pendingNames()) {
-        Batch batch;
-        const auto status = readBatch(name, batch);
-        if (status == FileState::Absent) continue;
-        if (status == FileState::Damaged) settled &= setAside(name, batch.identity);
-        else if (status != FileState::Valid) settled = false;
-        // Only finished receipts expire, so a missing one means the job ended.
-        else if (!jobs.contains(batch.job) || jobs.value(batch.job).toObject().contains("finishedAt"))
-            settled &= activity->rename(name, batchName(committedPrefix, batch.job), &batch.identity);
-        else settled &= activity->remove(name, batch.identity);
-    }
-    return session.state && replayCommitted(*session.state, changed) && settled;
-}
-
-bool ActivityLog::owesBatch(const QString &jobId) const
-{
-    Batch batch;
-    for (const auto *prefix : {pendingPrefix, committedPrefix}) {
-        const auto status = readBatch(batchName(prefix, jobId), batch);
-        if (status == FileState::Valid || status == FileState::Unavailable) return true;
-    }
-    return readBatch(legacyPending, batch) == FileState::Valid && batch.job == jobId;
+    QList<Batch> owed;
+    const bool settled = settlePending(jobs, ending, owed);
+    return session.state && readCommitted(owed) && storeOwed(std::move(owed), *session.state, changed) && settled;
 }
 
 bool ActivityLog::clearBatches() const
@@ -641,9 +689,7 @@ bool ActivityLog::clearBatches() const
     if (!known) {
         const auto document = QJsonDocument::fromJson(planner.read(receiptsFile, identity.st_size, &known)).object();
         known = known && !document.isEmpty();
-        const auto jobs = document.value("jobs").toObject();
-        for (auto it = jobs.begin(); it != jobs.end(); ++it)
-            if (!it.value().toObject().contains("finishedAt")) uncommitted.insert(batchName(pendingPrefix, it.key()));
+        uncommitted = unfinishedBatches(document.value("jobs").toObject());
     }
     bool cleared = true;
     for (const auto &name : batchNames(committedPrefix)) cleared &= removeOwned(name);
@@ -792,20 +838,28 @@ bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
     struct stat seeded{};
     if (activity->identity(marker, seeded)) return true;
     // Importing the job of a batch that cannot be read yet would hide its rows.
-    Batch unread;
-    if (readBatch(legacyPending, unread) == FileState::Unavailable) return false;
+    QList<Batch> owed;
+    if (!settlePending(jobs, {}, owed) || !readCommitted(owed)) return false;
     if (!jobs.isEmpty() && !advanceGeneration(*state)) return false;
-    auto ordered = jobs.keys();
-    std::stable_sort(ordered.begin(), ordered.end(), [&](const QString &a, const QString &b) {
-        return jobs.value(a).toObject().value("finishedAt").toInteger() < jobs.value(b).toObject().value("finishedAt").toInteger();
-    });
-    for (const auto &id : ordered) {
-        // A batch is complete, an import is not. Importing the job first would
-        // make its replay take the missing rows for stored ones.
-        if (owesBatch(id)) continue;
-        for (const auto &row : fromJob(id, jobs.value(id).toObject(), names, true))
-            if (!appendRecord(row.toObject(), *state)) return false;
+    // A batch is complete, an import is not, so an owed batch stands for its job.
+    QSet<QString> batched;
+    for (const auto &batch : std::as_const(owed)) batched.insert(batch.job);
+    for (auto it = jobs.begin(); it != jobs.end(); ++it) {
+        if (batched.contains(it.key())) continue;
+        const auto job = it.value().toObject();
+        Batch receipt;
+        receipt.job = it.key();
+        receipt.records = fromJob(it.key(), job, names, true);
+        receipt.at = job.value("finishedAt").toInteger();
+        owed.append(receipt);
     }
-    return activity->replace(marker, "1\n");
+    sortByCompletion(owed);
+    auto stored = storedEvents(*state);
+    for (const auto &batch : std::as_const(owed)) if (!storeBatch(batch, *state, stored, nullptr)) return false;
+    // Keep the batches until the import counts as done. Repeating it without
+    // them would import their jobs from receipts, which know less.
+    if (!activity->replace(marker, "1\n")) return false;
+    for (const auto &batch : std::as_const(owed)) if (!retireBatch(batch, nullptr)) return false;
+    return true;
 }
 }
