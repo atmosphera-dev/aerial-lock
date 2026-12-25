@@ -126,6 +126,25 @@ Item {
             compare(panelInput.cursorPosition, 2)
             tryVerify(function () { return panelInput.cursorVisible })
         }
+        function test_hidden_editor_takes_keys_without_a_caret() {
+            surfaces.sink.visible = true
+            activate(surfaces.sink)
+            const editor = nativeInput(surfaces.sink)
+            verify(!editor.cursorVisible)
+            keyClick(Qt.Key_A)
+            keyClick(Qt.Key_B)
+            keyClick(Qt.Key_Left)
+            wait(0)
+            verify(!editor.cursorVisible)
+            compare(context.auth.input.text, "ab")
+            compare(context.auth.input.cursorPosition, 1)
+            // Qt turns the caret on by itself when focus returns.
+            activate(surfaces.panel, surfaces.sink)
+            tryVerify(() => nativeInput(surfaces.panel).cursorVisible)
+            activate(surfaces.sink, surfaces.panel)
+            wait(0)
+            verify(!editor.cursorVisible)
+        }
         function test_selection_backspace_clear_and_submit() {
             activate(surfaces.panel)
             keyClick(Qt.Key_A)

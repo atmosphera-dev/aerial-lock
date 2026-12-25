@@ -39,6 +39,8 @@ Item {
     property bool powerConfirmation: false
     property bool displaySleepAllowed: true
     property bool responseVisible: false
+    // An editor nobody can see must not blink a caret: each blink is a frame.
+    property bool caretVisible: true
     property int maxResponseSize: 0
     // Sinks are not candidates for elective theme replacement.
     property bool themeEditor: true
@@ -133,8 +135,9 @@ Item {
     // Qt overwrites cursorVisible during focus events (documented by
     // TextInput). Restore the mirror caret after that native event settles.
     function updateCursorVisibility() {
-        field.cursorVisible = root.visible && !root.inputBusy
+        field.cursorVisible = root.visible && root.caretVisible && !root.inputBusy
     }
+    onCaretVisibleChanged: root.updateCursorVisibility()
     onHasActiveFocusChanged: {
         root.reportActivity()
         Qt.callLater(root.attemptRelease)
