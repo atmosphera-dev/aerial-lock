@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <sys/stat.h>
 
 namespace Aerial::Settings {
 namespace {
@@ -35,15 +34,26 @@ void ThemeCatalog::resample(const QString &path)
     sample();
 }
 
+ThemeCatalog::FileIdentity ThemeCatalog::fileIdentity(const struct stat &file)
+{
+    return {qint64(file.st_dev), qint64(file.st_ino), qint64(file.st_mode), file.st_size,
+            file.st_mtim.tv_sec, file.st_mtim.tv_nsec, file.st_ctim.tv_sec, file.st_ctim.tv_nsec};
+}
+
+// Unlike a revision, this does not change when a notification arrives late.
+QString ThemeCatalog::fileVersion(const FileIdentity &identity)
+{
+    QStringList parts;
+    for (const auto part : identity) parts << QString::number(part);
+    return parts.join('.');
+}
+
 ThemeCatalog::FileRevision ThemeCatalog::observeFile(const QString &path, const FileRevision &previous,
                                                      bool notified, quint64 &nextRevision)
 {
     FileRevision observed;
     struct stat file{};
-    if (::stat(QFile::encodeName(path).constData(), &file) == 0) {
-        observed.identity = {qint64(file.st_dev), qint64(file.st_ino), qint64(file.st_mode), file.st_size,
-                             file.st_mtim.tv_sec, file.st_mtim.tv_nsec, file.st_ctim.tv_sec, file.st_ctim.tv_nsec};
-    }
+    if (::stat(QFile::encodeName(path).constData(), &file) == 0) observed.identity = fileIdentity(file);
     // A parent-directory event requests discovery, but does not identify a
     // changed entry. Compare the file itself, including same-name replacement.
     observed.revision = notified || !previous.revision || observed.identity != previous.identity
@@ -71,12 +81,17 @@ bool ThemeCatalog::copyBuiltinTheme(const QString &name)
     return applied;
 }
 
-bool ThemeCatalog::removeUserTheme(const QString &name)
+bool ThemeCatalog::removeUserTheme(const QString &name, const QString &version)
 {
     if (!isInstalledBuiltin(name)) return false;
     OwnedDirectory themesDir(user);
     struct stat identity{};
     if (!themesDir.identity(name, identity)) return false;
+    // Edited or replaced since the user was asked: keep it.
+    if (version != fileVersion(fileIdentity(identity))) {
+        resample();
+        return false;
+    }
     themesDir.remove(name, identity);
     const bool applied = themesDir.lastMutation() != OwnedDirectory::Mutation::NotApplied;
     resample();
@@ -127,6 +142,7 @@ void ThemeCatalog::sample()
         const auto observed = observeFile(path, revisions.value(path), pendingFiles.contains(path), nextRevision);
         nextRevisions.insert(path, observed);
         row["revision"] = QString::number(observed.revision);
+        row["version"] = fileVersion(observed.identity);
         next << row;
         watches << path;
     }
