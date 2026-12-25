@@ -88,14 +88,30 @@ bool ThemeCatalog::removeUserTheme(const QString &name, const QString &version)
     struct stat identity{};
     if (!themesDir.identity(name, identity)) return false;
     // Edited or replaced since the user was asked: keep it.
-    if (version != fileVersion(fileIdentity(identity))) {
+    const auto current = fileVersion(fileIdentity(identity));
+    if (version != current) {
         resample();
+        refreshVersion(name, current);
         return false;
     }
     themesDir.remove(name, identity);
     const bool applied = themesDir.lastMutation() != OwnedDirectory::Mutation::NotApplied;
     resample();
     return applied;
+}
+
+// Asking again must cover the file that is there now, even while the service
+// cannot supply a snapshot. The revision, and so the preview, waits for one.
+void ThemeCatalog::refreshVersion(const QString &name, const QString &version)
+{
+    for (auto &theme : themes) {
+        auto row = theme.toMap();
+        if (row.value("name") != name || !row.contains("version") || row.value("version") == version) continue;
+        row["version"] = version;
+        theme = row;
+        emit changed();
+        return;
+    }
 }
 
 void ThemeCatalog::sample()
