@@ -431,7 +431,9 @@ private:
         // spawns a locker into a dead session.
         if (!waylandAlive(m_sessionSocket)) {
             log("compositor connection dead — session over, clearing state");
-            finishEpisode(0);
+            // Any exit code is expected from a locker that lost its compositor.
+            // It neither proves an unlock nor revokes one reported before.
+            finishEpisode(0, m_authenticatedUnlock);
             return;
         }
 
