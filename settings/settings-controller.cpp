@@ -304,6 +304,10 @@ void SettingsController::sampleActivity(const Client::ServiceConnection::Snapsho
         resetActivityPages();
     }
     if (!service.ready()) return;
+    // Only a new Activity read says anything about the history or its storage.
+    // One requested before a failed page is no evidence of recovery either.
+    if (snapshot.activityRead == sampledActivityRead || snapshot.activityRead < failedActivityRead) return;
+    sampledActivityRead = snapshot.activityRead;
     if (!snapshot.activityAvailable) {
         newestHistory.clear();
         resetActivityPages();
@@ -361,23 +365,39 @@ void SettingsController::resetActivityPages()
     activityExtended = false;
     activityPages = 1;
     activityReload.reset();
+    activityPageError.clear();
     revalidateActivity = false;
 }
 
 bool SettingsController::acceptsActivityPage(const Client::ServiceConnection::ActivityPage &page)
 {
     if (!page.error.isEmpty()) {
-        if (page.error == "org.aeriallock.Aerial1.Error.StorageError") activityReadError = page.error;
-        else activityError = "Couldn't load activity: " + page.error.section('.', -1);
+        if (page.error == "org.aeriallock.Aerial1.Error.StorageError") {
+            activityReadError = page.error;
+            failedActivityRead = page.read;
+        } else activityPageError = "Couldn't load activity: " + page.error.section('.', -1);
         return false;
     }
     if (page.historyId == historyId && page.generation == historyGeneration) {
         activityError.clear();
+        activityPageError.clear();
         return true;
     }
     revalidateActivity = true;
-    service.refresh();
+    service.refreshActivity();
     return false;
+}
+
+QString SettingsController::activityProblem() const
+{
+    if (!activityError.isEmpty()) return activityError;
+    if (!activityPageError.isEmpty()) return activityPageError;
+    return activityReadError.isEmpty() ? QString() : "Couldn't read activity: " + activityReadError.section('.', -1);
+}
+
+bool SettingsController::activityRetry() const
+{
+    return !loadingActivity && (!activityReadError.isEmpty() || (revalidateActivity && !activityPageError.isEmpty()));
 }
 
 void SettingsController::reloadActivityPages()
@@ -443,8 +463,7 @@ QVariantMap SettingsController::viewfinder() const
         {"storage", CacheController::storageFacts(facts, format)}, {"storageLimit", CacheController::limitFacts(chosenLimit, format)},
         {"compactStorageLimit", CacheController::limitFacts(chosenLimit, format, true)},
         {"storageDrive", cacheController.driveFacts(chosenLimit)},
-        {"recent", activity().value("recent")}, {"activityError", activityError.isEmpty() && !activityReadError.isEmpty()
-            ? "Couldn't read activity: " + activityReadError.section('.', -1) : activityError},
+        {"recent", activity().value("recent")}, {"activityError", activityProblem()},
         {"clearingActivity", clearingActivity != 0}};
 }
 
@@ -471,6 +490,12 @@ void SettingsController::loadMoreActivity()
         }
         emit changed();
     });
+}
+
+void SettingsController::retryActivity()
+{
+    // The new read restarts whatever is still owed: the reload, or older pages.
+    if (activityRetry()) service.refreshActivity();
 }
 
 void SettingsController::clearActivity()
@@ -600,6 +625,17 @@ QVariantMap SettingsController::themePreview(const QString &theme, const QDateTi
     }
     preview["title"] = entry.value("title");
     return preview;
+}
+
+bool SettingsController::themeDrawsClock(const QString &path) const
+{
+    QByteArray source;
+    if (!readRegularFile(path, source)) return true;
+    const QFileInfo file(path);
+    QStringList siblings;
+    for (const auto &entry : file.dir().entryInfoList({"*.qml"}, QDir::Files))
+        if (entry.fileName() != file.fileName()) siblings.append(entry.completeBaseName());
+    return ThemePreview::drawsClock(QString::fromUtf8(source), siblings);
 }
 
 FormatSettings SettingsController::previewFormats() const

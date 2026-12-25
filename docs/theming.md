@@ -76,7 +76,9 @@ reloads. The old `themes/previews/*.png` sidecars are no longer read.
 
 Selecting a tile in random mode changes only which theme to preview and,
 for themes with a clock, which font to edit. It leaves the next lock's
-random draw unchanged. Minimal has no Clock font panel in either mode.
+random draw unchanged. The Clock font panel is hidden in both modes for a
+theme that never uses the lock's clock, such as Minimal, and appears once
+your copy adds one.
 
 ## Writing a theme
 

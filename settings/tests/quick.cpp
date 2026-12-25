@@ -16,6 +16,7 @@
 #include <QTouchEvent>
 #include <QApplication>
 #include <future>
+#include <limits>
 using namespace Aerial::Settings;
 class QuickHarness : public SettingsController {
     Q_OBJECT
@@ -30,6 +31,7 @@ public:
     QPointer<QQuickWindow> touchWindow;
     QPointer<const QPointingDevice> touchDevice;
     std::optional<Aerial::Client::ServiceConnection::Snapshot> overviewFixtureBackup;
+    quint64 fixtureActivityReads = 0;
     SourceRows referenceRows{this};
     QAbstractItemModel *referenceSources() { return &referenceRows; }
     QString fixtureDirectory() const { return fixture.root.path(); }
@@ -221,6 +223,8 @@ public:
         snapshot.activity = records;
         snapshot.activityAvailable = activityAvailable;
         snapshot.activityError = activityError;
+        // Each substituted page is a read of its own, unlike any real one.
+        snapshot.activityRead = std::numeric_limits<quint64>::max() - ++fixtureActivityReads;
         emit fixture.service->changed();
     }
     Q_INVOKABLE void restoreOverviewFixture()
@@ -412,13 +416,15 @@ public:
     Q_INVOKABLE void writePreviewTheme(const QString &name, const QString &mode)
     {
         const auto directory = QFileInfo(fixture.paths.config).absolutePath() + "/themes";
-        if ((name != "Macintosh.qml" && name != "Custom.qml") || !QDir().mkpath(directory)) qFatal("preview directory failed");
+        if ((name != "Macintosh.qml" && name != "Minimal.qml" && name != "Custom.qml") || !QDir().mkpath(directory)) qFatal("preview directory failed");
         const auto theme = directory + '/' + name;
         if (mode.isEmpty()) { QFile::remove(theme); return; }
         QSaveFile file(theme);
         if (!file.open(QIODevice::WriteOnly)) qFatal("theme fixture failed");
         if (mode == "syntax") file.write("import QtQuick\nRectangle { color: }\n");
         else if (mode == "runtime") file.write("import QtQuick\nimport AerialLock.Services\nRectangle { required property LockContext context; Component.onCompleted: { throw new Error('Theme fixture runtime') } }\n");
+        else if (mode == "clock") file.write("import QtQuick\nimport AerialLock.Services\nRectangle { required property LockContext context; "
+            "Text { objectName: \"addedClock\"; text: context.clock.timeText; font.family: context.clock.fontFamily } }\n");
         else {
             const auto color = QColor(mode).name().toLatin1();
             file.write("import QtQuick\nimport AerialLock.Services\nRectangle { required property LockContext context; objectName: \"liveUserFixture\"; color: \"" + color + "\" }\n");

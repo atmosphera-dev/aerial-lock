@@ -390,6 +390,122 @@ private slots:
         QVERIFY(!settings.activityMore());
     }
 
+    void activityStorageErrorWaitsForANewerRead_data()
+    {
+        QTest::addColumn<bool>("earlierRead");
+        QTest::newRow("job-update") << false;
+        QTest::newRow("read-requested-before-the-failure") << true;
+    }
+
+    void activityStorageErrorWaitsForANewerRead()
+    {
+        QFETCH(bool, earlierRead);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"activityCount", 201}, {"activityHistoryId", "history"}, {"activityGeneration", 1}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(settings.activityMore());
+        const auto error = [&] { return settings.viewfinder().value("activityError").toString(); };
+        const QString storageError = "Couldn't read activity: StorageError";
+
+        peer.call("Configure", {{"olderActivityError", "org.aeriallock.Aerial1.Error.StorageError"}, {"holdSources", earlierRead}});
+        if (earlierRead) {
+            // This first page is read now, but published only with the sources.
+            const auto reads = peer.count("ListActivityPage");
+            service.refresh();
+            QTRY_COMPARE(peer.count("ListActivityPage"), reads + 1);
+        }
+        settings.loadMoreActivity();
+        QTRY_COMPARE(error(), storageError);
+        QVERIFY(!settings.activityMore());
+        const auto reads = peer.count("ListActivityPage");
+        if (earlierRead) {
+            QSignalSpy published(&service, &Client::ServiceConnection::changed);
+            peer.call("Configure", {{"holdSources", false}});
+            peer.call("Release");
+            QTRY_VERIFY(!published.isEmpty());
+        } else {
+            peer.call("Configure", {{"jobChanged", QVariantMap{{"ReceivedBytes", 100}}}});
+            peer.call("NotifyJob");
+            QTRY_COMPARE(service.snapshot().jobs.first().toMap().value("ReceivedBytes").toInt(), 100);
+        }
+        QCOMPARE(peer.count("ListActivityPage"), reads);
+        QCOMPARE(error(), storageError);
+        QVERIFY(!settings.activityMore());
+
+        peer.call("Configure", {{"olderActivityError", ""}});
+        QVERIFY(settings.property("activityRetry").toBool());
+        QVERIFY(QMetaObject::invokeMethod(&settings, "retryActivity"));
+        QTRY_VERIFY(error().isEmpty());
+        QVERIFY(!settings.property("activityRetry").toBool());
+        QVERIFY(settings.activityMore());
+        settings.loadMoreActivity();
+        QTRY_COMPARE(activityRowCount(settings), 201);
+    }
+
+    void activityFailedReloadBlocksPagingUntilRetried_data()
+    {
+        QTest::addColumn<int>("remaining");
+        QTest::addColumn<int>("rows");
+        QTest::newRow("same-history") << 401 << 400;
+        QTest::newRow("one-page-left") << 5 << 5; // Nothing older to reload.
+    }
+
+    void activityFailedReloadBlocksPagingUntilRetried()
+    {
+        QFETCH(int, remaining);
+        QFETCH(int, rows);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"activityCount", 401}, {"activityHistoryId", "history"}, {"activityGeneration", 1}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(settings.activityMore());
+        settings.loadMoreActivity();
+        QTRY_COMPARE(activityRowCount(settings), 400);
+        QVERIFY(settings.activityMore());
+        const auto error = [&] { return settings.viewfinder().value("activityError").toString(); };
+        const QString reloadError = "Couldn't load activity: NoReply";
+
+        // Older rows change while the first page stays the same, and their reload fails.
+        peer.call("Configure", {{"activityGeneration", 2}, {"olderActivityRepeats", 9},
+            {"olderActivityError", "org.freedesktop.DBus.Error.NoReply"}});
+        service.refresh();
+        QTRY_COMPARE(error(), reloadError);
+        QCOMPARE(activityIncidentCount(settings, "2"), 1u);
+        QVERIFY(!settings.activityMore());
+
+        // Neither ordinary paging nor a job update may pass over the stale rows.
+        peer.call("Configure", {{"olderActivityError", ""}, {"jobChanged", QVariantMap{{"ReceivedBytes", 100}}}});
+        const auto reads = peer.count("ListActivityPage");
+        settings.loadMoreActivity();
+        peer.call("NotifyJob");
+        QTRY_COMPARE(service.snapshot().jobs.first().toMap().value("ReceivedBytes").toInt(), 100);
+        QCOMPARE(peer.count("ListActivityPage"), reads);
+        QCOMPARE(error(), reloadError);
+        QVERIFY(!settings.activityMore());
+
+        peer.call("Configure", {{"activityCount", remaining}});
+        QVERIFY(settings.property("activityRetry").toBool());
+        QVERIFY(QMetaObject::invokeMethod(&settings, "retryActivity"));
+        QTRY_VERIFY(error().isEmpty());
+        QVERIFY(!settings.property("activityRetry").toBool());
+        QCOMPARE(activityRowCount(settings), rows);
+        QCOMPARE(activityIncidentCount(settings, "2"), remaining > 200 ? 9u : 1u);
+        QCOMPARE(settings.activityMore(), remaining > 400);
+    }
+
     void activityFallsBackOnlyWhenUnsupported()
     {
         QTemporaryDir root;

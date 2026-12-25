@@ -42,6 +42,8 @@ FocusScope {
             width: Math.round(Math.min(root.width * 0.5, 280))
             height: root.context.panel.fieldHeight
             readonly property real pillRadius: height / 2
+            // The round ends, but never more than half of the frame's width.
+            readonly property real textInset: Math.min(Math.round(pillRadius), Math.floor(width / 4))
 
             Loader {
                 objectName: "minimalFieldGlass"
@@ -77,8 +79,8 @@ FocusScope {
                 objectName: "authField"
                 anchors {
                     fill: parent
-                    leftMargin: Math.round(fieldFrame.pillRadius)
-                    rightMargin: Math.round(fieldFrame.pillRadius)
+                    leftMargin: fieldFrame.textInset
+                    rightMargin: fieldFrame.textInset
                 }
                 // Keep the native editor visible to Qt so it can take focus at idle.
                 opacity: root.fieldVisible ? 1 : 0

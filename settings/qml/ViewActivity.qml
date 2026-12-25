@@ -92,6 +92,7 @@ ViewPage {
         visible: root.controller.activityAvailable
         VF.Txt { Layout.fillWidth: true; text: root.activityError; color: VF.Viewfinder.rec }
         VF.Button { visible: root.controller.activityMore; text: "Load more"; small: true; onClicked: root.controller.loadMoreActivity() }
+        VF.Button { objectName: "retryViewActivity"; visible: root.controller.activityRetry; text: "Retry"; glyph: "rotate-ccw"; small: true; onClicked: root.controller.retryActivity() }
         VF.Button { objectName: "clearViewActivity"; text: "Clear activity"; glyph: "trash-2"; small: true; enabled: !root.controller.viewfinder.clearingActivity; onClicked: confirm.open() }
     }
     VF.Drawer {

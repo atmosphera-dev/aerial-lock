@@ -3,7 +3,6 @@
 const styles = ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"]
 // These are also usable without a picker catalogue (e.g. a standalone theme).
 const systemTile = "System font"
-const clocklessThemes = Object.freeze(["Minimal"])
 const themeDefaults = {
     Macintosh: { family: "Bebas Neue", file: "bebasneue/BebasNeue-Regular.ttf",
         weight: 400, style: "Regular", axes: {}, fallback: "Bebas Neue" },
@@ -17,10 +16,6 @@ const themeDefaults = {
         style: "", axes: {}, fallback: "Segoe UI, Ubuntu, sans-serif" }
 }
 const systemFace = { family: "sans-serif", tile: systemTile, file: "", weight: 400, style: "", axes: {}, fallback: "sans-serif" }
-
-function themeHasClock(themeId) {
-    return !clocklessThemes.includes(String(themeId || "").replace(/\.qml$/, ""))
-}
 
 function lookup(catalogue, family) {
     return catalogue.find(entry => entry.family === family) ?? null

@@ -400,8 +400,8 @@ is shown on its preview until corrected. Use **Edit** to copy a built-in
 without overwriting a file; **Reset** removes that copy after confirmation.
 Selecting a tile writes `theme` only in fixed mode. In random mode the tile
 chooses a preview, and a font entry for themes that show a clock. The
-choice leaves the next lock's random draw unchanged. Minimal hides the
-Clock font panel in both modes.
+choice leaves the next lock's random draw unchanged. The Clock font panel
+is hidden in both modes for themes that draw no clock, such as Minimal.
 
 New managed clips play only after successful transfer, size/checksum checks when
 available, isolated initial-frame decoding, immutable publication and indexing.

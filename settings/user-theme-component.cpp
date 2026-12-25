@@ -8,7 +8,6 @@
 #include <unistd.h>
 
 namespace Aerial::Settings {
-namespace {
 bool readRegularFile(const QString &path, QByteArray &bytes)
 {
     const auto fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -22,7 +21,6 @@ bool readRegularFile(const QString &path, QByteArray &bytes)
     }
     bytes = file.readAll();
     return file.error() == QFileDevice::NoError;
-}
 }
 
 bool UserThemeComponent::isAuthoredEntry(const QUrl &source)

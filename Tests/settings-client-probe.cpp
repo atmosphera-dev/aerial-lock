@@ -172,12 +172,14 @@ public:
         const auto args = message.arguments();
         const auto before = args.first().toULongLong();
         const auto limit = args.at(1).toUInt();
+        const auto olderError = flags.value("olderActivityError").toString();
+        if (before && !olderError.isEmpty()) return message.createErrorReply(olderError, "older rows not readable");
         const auto at = QDate::currentDate().startOfDay().toSecsSinceEpoch();
         SourceList rows;
         for (int i = flags.value("activityCount").toInt(); i > 0 && rows.size() < limit; --i) {
             if (before && quint64(i) >= before) continue;
             rows.append({{"id", QString::number(i)}, {"kind", "check"}, {"outcome", "catalogue-checked"},
-                {"firstAt", at}, {"lastAt", at}, {"count", 1}});
+                {"firstAt", at}, {"lastAt", at}, {"count", before ? flags.value("olderActivityRepeats", 1) : 1}});
         }
         QVariantList reply;
         if (paged) reply << flags.value("activityHistoryId") << QVariant::fromValue(flags.value("activityGeneration").toULongLong());

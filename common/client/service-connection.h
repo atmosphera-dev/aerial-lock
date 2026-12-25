@@ -19,6 +19,7 @@ public:
         QVariantList rows;
         QString historyId, error;
         quint64 generation = 0;
+        quint64 read = 0; // Activity reads are numbered in the order they were requested.
     };
     struct Snapshot {
         QJsonObject user, effective;
@@ -30,11 +31,15 @@ public:
         bool clipsAvailable = false, activityAvailable = false;
         QString activityHistoryId, activityError;
         quint64 activityGeneration = 0;
+        // The read these rows came from. Publications for other sections repeat it.
+        quint64 activityRead = 0;
     };
     ServiceConnection(QDBusConnection bus, ConfigPaths paths, QString installedBundle, QObject *parent = nullptr);
     ~ServiceConnection() override;
     void start();
     void refresh();
+    // Unlike refresh(), never dropped because another section is still loading.
+    void refreshActivity() { invalidate(Activity); }
     bool ready() const { return available; }
     bool hasSnapshot() const { return snapshotVerified; }
     bool coldOutage() const { return !snapshotVerified && graceChecked && consecutiveFailures >= 2; }
@@ -95,7 +100,7 @@ private:
     QMap<QString, QVariantMap> observedJobs;
     QMap<QString, QVariantMap> signaledJobs;
     QMap<QString, quint64> jobSignalSerials;
-    quint64 generation = 0, nextIntent = 0;
+    quint64 generation = 0, nextIntent = 0, activityReads = 0;
     QSet<quint64> intents;
     struct Settled { quint64 id; QVariant result; QString error; };
     QList<Settled> settling;

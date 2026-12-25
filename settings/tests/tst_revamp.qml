@@ -172,6 +172,23 @@ TestCase {
         compare(visibleText(overview, message)?.text, message);
         verify(find(overview, "activity-303").visible);
     }
+    function test_activityReadErrorOffersRetry() {
+        Harness.publishOverviewFixture({}, [], history(), true);
+        mouseClick(nav("activity"));
+        const retry = find(activity, "retryViewActivity");
+        verify(!retry.visible);
+        Harness.publishOverviewFixture({}, [], [], true, "org.aeriallock.Aerial1.Error.StorageError");
+        tryCompare(retry, "visible", true);
+        compare(activity.activityError, "Couldn't read activity: StorageError");
+        compare(retry.text, "Retry");
+        verify(retry.width >= retry.implicitWidth, "Error must not shrink its action");
+
+        // The private service's own history is readable.
+        expose(activity, retry);
+        mouseClick(retry);
+        tryCompare(activity, "activityError", "");
+        tryCompare(retry, "visible", false);
+    }
 
     function test_edgeSamplerDetectsPhysicalPixels_data() {
         return [{ tag: "1x", scale: 1 }, { tag: "1.5x", scale: 1.5 }, { tag: "2x", scale: 2 }];

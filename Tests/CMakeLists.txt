@@ -224,6 +224,7 @@ add_test(NAME settings-color-session COMMAND ${settings_test_wrapper} "$<TARGET_
 add_executable(settings-user-theme-probe "${AERIAL_LOCK_SOURCE}/settings/tests/user-theme.cpp")
 set_target_properties(settings-user-theme-probe PROPERTIES AUTOMOC ON)
 target_link_libraries(settings-user-theme-probe PRIVATE aerial-settings-core Qt6::Test)
+target_compile_definitions(settings-user-theme-probe PRIVATE AERIAL_SETTINGS_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
 add_test(NAME settings-user-theme COMMAND ${settings_test_wrapper} "$<TARGET_FILE:settings-user-theme-probe>")
 set_tests_properties(settings-user-theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_executable(settings-appearance-probe "${AERIAL_LOCK_SOURCE}/settings/tests/appearance.cpp"

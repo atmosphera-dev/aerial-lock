@@ -1339,6 +1339,36 @@ Item {
             compare(viewport.mapToItem(layer, 0, 0, viewport.width, viewport.height), before)
         }
 
+        function test_minimal_field_keeps_room_for_text_data() {
+            return [{tag: "normal", w: 1280, h: 800, fieldHeight: 40, frame: 280, inset: 20},
+                    {tag: "narrow", w: 320, h: 800, fieldHeight: 40, frame: 160, inset: 20},
+                    {tag: "tall field on 320px", w: 320, h: 800, fieldHeight: 160, frame: 160, inset: 40},
+                    {tag: "uneven quarter", w: 420, h: 800, fieldHeight: 160, frame: 210, inset: 52},
+                    {tag: "taller than its frame", w: 320, h: 800, fieldHeight: 200, frame: 160, inset: 40},
+                    {tag: "tall field on full width", w: 1920, h: 1080, fieldHeight: 280, frame: 280, inset: 70}]
+        }
+
+        function test_minimal_field_keeps_room_for_text(data) {
+            ctx.panel.fieldHeight = data.fieldHeight
+            load("Minimal.qml", data.w, data.h)
+            const field = region("authField").obj
+            const frame = region("minimalFieldFrame").obj
+            compare(frame.width, data.frame)
+            compare(frame.height, data.fieldHeight)
+            compare(frame.pillRadius, data.fieldHeight / 2)
+            compare(field.x, data.inset)
+            compare(field.width, data.frame - 2 * data.inset)
+            verify(field.width >= frame.width / 2, "editor keeps at least half of the frame")
+
+            theme.focusInput()
+            tryCompare(field, "hasActiveFocus", true)
+            keyClick(Qt.Key_A)
+            tryCompare(ctx.auth.input, "text", "a")
+            compare(field.opacity, 1)
+            const editor = region("authNativeInput").obj
+            verify(editor.contentWidth > 0 && editor.contentWidth <= editor.width, "the typed character fits the editor")
+        }
+
         function test_minimal_details_avoid_visible_status() {
             load("Minimal.qml", 420, 1080)
             const frame = region("minimalFieldFrame").obj

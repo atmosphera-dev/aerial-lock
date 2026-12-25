@@ -53,8 +53,10 @@ Module {
         Property { name: "clockFontChoices"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
         Property { name: "activityAvailable"; type: "bool"; isReadonly: true; notify: "changed" }
         Property { name: "activityMore"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "activityRetry"; type: "bool"; isReadonly: true; notify: "changed" }
         Method { name: "activity"; type: "QVariantMap"; Parameter { name: "filter"; type: "QString" } }
         Method { name: "loadMoreActivity" }
+        Method { name: "retryActivity" }
         Method { name: "clearActivity" }
         Method { name: "retryActivitySource"; Parameter { name: "source"; type: "QString" } }
         Method {
@@ -63,6 +65,7 @@ Module {
             Parameter { name: "scope"; type: "QStringList" }
         }
         Method { name: "themePreview"; type: "QVariantMap"; Parameter { name: "theme"; type: "QString" } Parameter { name: "at"; type: "QDateTime" } }
+        Method { name: "themeDrawsClock"; type: "bool"; Parameter { name: "path"; type: "QString" } }
         Method { name: "copyBuiltinTheme"; type: "bool"; Parameter { name: "name"; type: "QString" } }
         Method { name: "removeUserTheme"; type: "bool"; Parameter { name: "name"; type: "QString" } }
         Method { name: "clockFontFile"; type: "QUrl"; Parameter { name: "relative"; type: "QString" } }

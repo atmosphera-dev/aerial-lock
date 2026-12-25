@@ -708,6 +708,38 @@ Item {
             tryCompare(grid, "visible", true)
         }
 
+        function test_font_grid_follows_the_selected_themes_clock() {
+            const name = "Minimal.qml"
+            const grid = findChild(lock, "clockFontGrid")
+            const preview = findChild(lock, "lockLivePreview")
+            const row = () => lock.themes.find(theme => theme.name === name)
+            try {
+                chooseTheme("Macintosh.qml")
+                tryCompare(grid, "visible", true)
+                chooseTheme(name)
+                tryCompare(grid, "visible", false)
+
+                verify(Harness.copyBuiltinTheme(name))
+                tryVerify(() => row().userCopy)
+                verify(!grid.visible, "an unchanged copy draws no clock either")
+
+                Harness.writePreviewTheme(name, "clock")
+                tryCompare(grid, "visible", true)
+                pick("Inter")
+                tryVerify(() => preview.ready
+                    && findChild(preview.loadedScene.loadedTheme, "addedClock")?.font.family === "Inter")
+                pick("")
+
+                Harness.writePreviewTheme(name, "")
+                tryVerify(() => !row().userCopy)
+                tryCompare(grid, "visible", false)
+            } finally {
+                Harness.writePreviewTheme(name, "")
+                tryVerify(() => !row().userCopy)
+                chooseTheme("Macintosh.qml")
+            }
+        }
+
         function test_font_grid_shrinks_with_viewport() {
             const grid = findChild(lock, "clockFontGrid")
             const lastWidth = root.width
