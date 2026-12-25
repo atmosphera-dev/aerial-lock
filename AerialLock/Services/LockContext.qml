@@ -248,9 +248,13 @@ QtObject {
         clock.now = new Date()
     }
 
+    // The lock stops the clock while nobody can see it.
+    property bool clockActive: true
+    onClockActiveChanged: if (clockActive) updateClock()
+
     property Timer _clockTimer: Timer {
         interval: 1000
-        running: true
+        running: root.clockActive
         repeat: true
         onTriggered: root.updateClock()
     }

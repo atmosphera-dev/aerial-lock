@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const playback = vm.runInNewContext(fs.readFileSync(
     path.join(__dirname, '../Modules/Lock/PlaybackDemand.js'), 'utf8') + '\nthis');
-const {playbackDemand, handoffOffset} = playback;
+const {playbackDemand, panelPresented, handoffOffset} = playback;
 
 test('playbackDemand: all power and terminal states', () => {
     for (const [power, live] of [['on', 'play'], ['off', 'pause'], ['unknown', 'play']]) {
@@ -14,6 +14,16 @@ test('playbackDemand: all power and terminal states', () => {
         for (const [released, terminalFailure] of [[true, false], [false, true], [true, true]])
             assert.equal(playbackDemand({released, terminalFailure, power}), 'stop');
     }
+});
+
+test('panelPresented: hidden only for an exact off with nothing in progress', () => {
+    for (const power of ['on', 'off', 'unknown'])
+        for (const inputSinceOff of [false, true])
+            for (const settled of [false, true])
+                for (const composing of [false, true])
+                    assert.equal(panelPresented({power, inputSinceOff, settled, composing}),
+                        !(power === 'off' && !inputSinceOff && settled && !composing),
+                        JSON.stringify({power, inputSinceOff, settled, composing}));
 });
 
 test('playbackDemand: startup off, changing facts and late wake after release', () => {
@@ -51,6 +61,38 @@ test('only the opener displayed as a still gets a presentation offset', () => {
     assert.equal(handoffOffset([a], {}), 0);
     assert.equal(handoffOffset([a], {...still, time: -1}), 0);
     assert.equal(handoffOffset([a], {...still, time: Infinity}), 0);
+});
+
+test('the lock updates the clock and sink before it moves the panel, and parks without scenery', () => {
+    const lock = fs.readFileSync(path.join(__dirname, '../Modules/Lock/Lock.qml'), 'utf8');
+    const source = name => lock.match(new RegExp(`\\n    function ${name}\\(\\) \\{[\\s\\S]*?\\n    \\}`))[0];
+    const calls = [];
+    const root = {
+        tearingDown: false, panelWanted: true, selectedSurface: {attachment: 'surface'}, selectedBackground: 'video',
+        _presented: true,
+        get panelPresented() { return this._presented; },
+        set panelPresented(value) { this._presented = value; calls.push(['presented', value]); },
+        publishThemeTopics() {}
+    };
+    const themeHost = {attachTo: (...target) => calls.push(['attach', ...target]), focusInput: () => calls.push(['focus'])};
+    const context = vm.createContext({root, themeHost});
+    vm.runInContext(source('attachPanel') + source('reconcilePresentation'), context);
+    root.attachPanel = context.attachPanel;
+    const reconcile = wanted => {
+        calls.length = 0;
+        root.panelWanted = wanted;
+        context.reconcilePresentation();
+        return calls;
+    };
+    assert.deepEqual(reconcile(true), []);
+    assert.deepEqual(reconcile(false), [['presented', false], ['attach', null, null], ['focus']]);
+    // An output change while parked must not bring the panel back.
+    calls.length = 0;
+    context.attachPanel();
+    assert.deepEqual(calls, [['attach', null, null]]);
+    assert.deepEqual(reconcile(true), [['presented', true], ['attach', 'surface', 'video'], ['focus']]);
+    root.tearingDown = true;
+    assert.deepEqual(reconcile(false), []);
 });
 
 test('the lock defers creating a player but keeps an existing player during a still refresh', () => {

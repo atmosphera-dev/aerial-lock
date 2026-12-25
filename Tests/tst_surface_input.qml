@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import "../Services" as Services
 import "../Modules/Lock" as LockModule
+import "fixtures" as Fixtures
 
 Item {
     id: root
@@ -65,6 +66,8 @@ Item {
         }
     }
 
+    Component { id: parkingComponent; Fixtures.PanelParkingRig { anchors.fill: parent } }
+
     TestCase {
         id: tests
         name: "SurfaceInput"
@@ -125,6 +128,25 @@ Item {
             compare(panelInput.echoMode, TextInput.Password)
             compare(panelInput.cursorPosition, 2)
             tryVerify(function () { return panelInput.cursorVisible })
+        }
+        function test_hidden_editor_takes_keys_without_a_caret() {
+            surfaces.sink.visible = true
+            activate(surfaces.sink)
+            const editor = nativeInput(surfaces.sink)
+            verify(!editor.cursorVisible)
+            keyClick(Qt.Key_A)
+            keyClick(Qt.Key_B)
+            keyClick(Qt.Key_Left)
+            wait(0)
+            verify(!editor.cursorVisible)
+            compare(context.auth.input.text, "ab")
+            compare(context.auth.input.cursorPosition, 1)
+            // Qt turns the caret on by itself when focus returns.
+            activate(surfaces.panel, surfaces.sink)
+            tryVerify(() => nativeInput(surfaces.panel).cursorVisible)
+            activate(surfaces.sink, surfaces.panel)
+            wait(0)
+            verify(!editor.cursorVisible)
         }
         function test_selection_backspace_clear_and_submit() {
             activate(surfaces.panel)
@@ -363,6 +385,142 @@ Item {
             compare(model.text, "a")
             keyClick(Qt.Key_B)
             compare(model.text, "ab")
+        }
+    }
+
+    TestCase {
+        id: parking
+        name: "PanelParking"
+        when: windowShown
+        property var context: null
+        property var rig: null
+        property var accepted: []
+
+        Connections {
+            target: parking.context
+            function onSubmitRequested() {
+                parking.accepted.push(parking.context.auth.input.consume())
+            }
+        }
+
+        function init() {
+            failOnWarning(/.*/)
+            context = contextComponent.createObject(root)
+            accepted = []
+        }
+        function cleanup() {
+            rig.destroy()
+            wait(0)
+            context.destroy()
+            wait(0)
+        }
+        function load(filename) {
+            rig = parkingComponent.createObject(root, {context: context})
+            rig.load(filename)
+            tryCompare(rig.host, "settled", true)
+            tryVerify(() => context.auth.input.activeWriter === context.auth.input.themeWriter
+                && root.Window.window.activeFocusItem?.objectName === "authNativeInput")
+        }
+        function turnOff() {
+            rig.inputSinceOff = false
+            rig.power = "off"
+            tryCompare(rig, "panelPresented", false)
+            compare(rig.host.parent, null)
+        }
+        function test_draft_and_waking_key_survive_data() {
+            return [{tag: "Minimal.qml"}, {tag: "Macintosh.qml"}, {tag: "fallback"}]
+        }
+        function test_draft_and_waking_key_survive(data) {
+            const model = context.auth.input
+            load(data.tag)
+            keyClick(Qt.Key_A)
+            keyClick(Qt.Key_B)
+            keyClick(Qt.Key_C)
+            keyClick(Qt.Key_Left, Qt.ShiftModifier)
+            tryCompare(model, "cursorPosition", 2)
+            compare(model.anchorPosition, 3)
+
+            turnOff()
+            compare(model.text, "abc")
+            compare(model.cursorPosition, 2)
+            compare(model.anchorPosition, 3)
+            compare(model.activeWriter, rig.sink.writerToken)
+            verify(rig.sink.hasActiveFocus)
+            verify(!context._clockTimer.running)
+
+            // The observer reports a key before the window delivers it. That
+            // report alone must move nothing: the hidden editor gets the key.
+            rig.inputSinceOff = true
+            compare(rig.host.parent, null)
+            compare(model.activeWriter, rig.sink.writerToken)
+            verify(rig.sink.hasActiveFocus)
+            keyClick(Qt.Key_X)
+            compare(model.text, "abx")
+            tryVerify(() => rig.host.parent !== null)
+            tryCompare(model, "activeWriter", model.themeWriter)
+            verify(context._clockTimer.running)
+            keyClick(Qt.Key_Y)
+            compare(model.text, "abxy")
+            verify(!rig.sink.hasActiveFocus)
+
+            // The power reading alone brings the panel back as well.
+            for (const power of ["on", "unknown"]) {
+                turnOff()
+                rig.power = power
+                tryVerify(() => rig.host.parent !== null)
+                // No event-loop turn: the field already takes the next key.
+                keyClick(Qt.Key_Z)
+                compare(model.activeWriter, model.themeWriter)
+            }
+            keyClick(Qt.Key_Return)
+            compare(accepted, ["abxyzz"])
+        }
+        function test_blind_submission() {
+            load("Macintosh.qml")
+            turnOff()
+            for (const key of [Qt.Key_A, Qt.Key_B, Qt.Key_Return])
+                keyClick(key)
+            compare(accepted, ["ab"])
+            compare(context.auth.input.text, "")
+            compare(rig.host.parent, null)
+        }
+        function test_composition_defers_parking() {
+            const model = context.auth.input
+            load("Macintosh.qml")
+            keyClick(Qt.Key_A)
+            const writer = model.activeWriter
+            model.setActivity(writer, true, false)
+            rig.power = "off"
+            wait(50)
+            verify(rig.panelPresented)
+            verify(rig.host.parent !== null)
+            compare(model.activeWriter, writer)
+            model.setActivity(writer, false, false)
+            // The editor reports the end before it publishes the commit.
+            verify(rig.panelPresented)
+            compare(model.activeWriter, writer)
+            tryCompare(rig, "panelPresented", false)
+            compare(model.text, "a")
+            compare(model.activeWriter, rig.sink.writerToken)
+        }
+        function test_open_power_confirmation_gets_focus_back() {
+            context.power.enabled = true
+            context.power.canReboot = true
+            load("Enfield.qml")
+            context.power.pendingAction = "reboot"
+            context.power.state = "confirming"
+            context.power.confirmationRequired = true
+            rig.host.focusInput()
+            const window = root.Window.window
+            const control = window.activeFocusItem
+            verify(control !== null)
+            verify(control.objectName !== "authNativeInput")
+            turnOff()
+            verify(window.activeFocusItem !== control)
+            rig.inputSinceOff = true
+            tryVerify(() => window.activeFocusItem === control)
+            verify(context.power.confirmationRequired)
+            compare(context.auth.input.text, "")
         }
     }
 }

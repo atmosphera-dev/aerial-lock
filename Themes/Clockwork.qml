@@ -89,14 +89,25 @@ FocusScope {
     property real _minRevs: 0
     property real _prevSec: -1
     property real _prevMin: -1
+    property real _prevTime: -1
     property bool _snap: false
+
+    // The clock stops while the monitor is off, and resumes with a gap.
+    function clockResumed(previous: real, current: real): bool {
+        return previous >= 0 && Math.abs(current - previous) > 2000
+    }
 
     function updateScales() {
         var now = root.context.clock.now
         var sec = now.getSeconds() + now.getMilliseconds() / 1000
         var min = now.getMinutes() + now.getSeconds() / 60
 
-        if (_prevSec >= 0) {
+        if (clockResumed(_prevTime, now.getTime())) {
+            // Jump from any distance, even onto a nearby second.
+            _snap = true
+            _secRevs = 0
+            _minRevs = 0
+        } else if (_prevSec >= 0) {
             // Forward wrap across the 59.x -> 0.x boundary only.
             if (sec < _prevSec && _prevSec >= 50 && sec < 10)
                 _secRevs += 360
@@ -107,6 +118,7 @@ FocusScope {
         }
         _prevSec = sec
         _prevMin = min
+        _prevTime = now.getTime()
 
         secondTarget = -(_secRevs + (sec / 60) * 360)
         minuteTarget = -(_minRevs + (min / 60) * 360)

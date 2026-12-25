@@ -733,8 +733,10 @@ supervisor never performs takeover-and-unlock automatically.
 
 Aerial pauses video and accent sampling on each powered-off lock screen output
 when it can read a matching DRM connector in `/sys/class/drm`. It resumes the
-same video when the output wakes. If Aerial cannot determine the output's power
-state, playback continues.
+same video when the output wakes. While the monitor showing the password panel
+is off, Aerial also stops drawing the panel and its clock. You can type your
+password right away: the key that wakes the monitor counts. If Aerial cannot
+determine the output's power state, playback and drawing continue.
 
 The locker logs `playback: decode=... codec=...` after it observes video
 progress. `decode=no` means software decoding. An unknown result does not mean

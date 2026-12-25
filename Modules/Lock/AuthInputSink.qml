@@ -9,6 +9,7 @@ AuthEditor {
     visible: !panelAttached || _active
     enabled: visible
     themeEditor: false
+    caretVisible: false
     width: 1
     height: 1
     opacity: 0

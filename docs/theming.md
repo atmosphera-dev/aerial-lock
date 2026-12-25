@@ -356,7 +356,7 @@ theme adds a hibernate control, but custom themes may use its callback when
 
 | Property | Type | Meaning |
 |---|---|---|
-| `now` | date | The wall clock, ticked every second — derive hours/minutes/rings from this; never your own timer |
+| `now` | date | The wall clock, ticked every second while the panel is presented — derive hours/minutes/rings from this; never your own timer. It stops while the monitor is off and jumps to the current time on wake |
 | `time` | string | Formatted time, including a day period when applicable |
 | `date` | string | Locale short date |
 | `timezone` | string | Abbreviation (e.g. `CEST`) |
@@ -499,9 +499,18 @@ and owns no draft, authentication or theme policy.
 
 Fallback settlement cancels incubation and releases the failed candidate.
 Perpetual animations should follow effective visibility, including custom
-carets, so hidden or parked content does not keep animating. Avatar imagery is
-decoded at displayed size × output DPR; reusable image components should bound
-external-file decode at their own display boundary.
+carets, so hidden or parked content does not keep animating. An unconditional
+`running: true` animation can still keep drawing while the monitor is off.
+
+When the selected output's monitor is off, the lock parks the theme: it is
+detached from its window, the clock stops and the draft stays with the surface's
+invisible editor, which never shows a caret. The panel returns on the first key,
+press, touch, scroll or pointer movement, or when the monitor turns on. A key
+that wakes the monitor is part of the password. Parking waits for a loaded theme
+and for a live composition to finish. An unknown power state never parks.
+
+Avatar imagery is decoded at displayed size × output DPR; reusable image
+components should bound external-file decode at their own display boundary.
 
 The input core handles Qt editing/composition events, but that is not a promise
 that a platform IME's candidate windows work on lock surfaces. Stock Fcitx has

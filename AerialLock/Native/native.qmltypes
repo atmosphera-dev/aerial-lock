@@ -66,9 +66,11 @@ Module {
         Property { name: "sysfsRoot"; type: "QString"; notify: "sysfsRootChanged" }
         Property { name: "power"; type: "QString"; isReadonly: true; notify: "observationChanged" }
         Property { name: "source"; type: "QString"; isReadonly: true; notify: "observationChanged" }
+        Property { name: "inputSinceOff"; type: "bool"; isReadonly: true; notify: "inputSinceOffChanged" }
         Signal { name: "windowChanged" }
         Signal { name: "sysfsRootChanged" }
         Signal { name: "observationChanged" }
+        Signal { name: "inputSinceOffChanged" }
     }
     Component {
         name: "Aerial::DesktopAppearance"
