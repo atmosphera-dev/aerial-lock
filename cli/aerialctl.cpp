@@ -45,6 +45,24 @@ Aerial::OutcomeText activityDescriptor(const QJsonObject &row)
     return Aerial::describeOutcome(outcome, row.value("reason").toString(), sources.join(", "), count,
         row.value("manifestChanged").toBool(), row.value("operation") == "refresh" || row.value("operation") == "observation");
 }
+struct ActivityRead {
+    Aerial::SourceList rows;
+    QDBusError error;
+};
+bool isStorageError(const QDBusError &error) { return error.name() == "org.aeriallock.Aerial1.Error.StorageError"; }
+ActivityRead readActivity(CompanionClient &client)
+{
+    auto page = client.ListActivityPage(0, 200);
+    if (completed(page)) return {page.argumentAt<2>(), {}};
+    const auto error = page.error();
+    if (!isStorageError(error) && error.type() != QDBusError::UnknownMethod) return {{}, error};
+    // Older services only have ListActivity. It also returns the readable rows
+    // of a damaged history, which a failed page does not.
+    auto readable = client.ListActivity(0, 200);
+    const bool listed = completed(readable);
+    return {listed ? readable.value() : Aerial::SourceList{},
+            isStorageError(error) ? error : listed ? QDBusError() : readable.error()};
+}
 int waitJob(CompanionClient &client, const QDBusObjectPath &job, bool fetch, bool json)
 {
     if (job.path() == "/") { QTextStream(stderr) << "aerialctl: job was not accepted\n"; return 1; }
@@ -185,11 +203,17 @@ int main(int argc, char **argv)
     if (action == ClearActivity) {
         auto reply = client.ClearActivity(); return completed(reply) ? 0 : failure(reply.error());
     }
-    if (action == Clips || action == Activity) {
-        auto reply = action == Clips ? client.ListClips() : client.ListActivity(0, 200);
+    if (action == Clips) {
+        auto reply = client.ListClips();
         if (!completed(reply)) return failure(reply.error());
-        const auto rows = QJsonArray::fromVariantList(unpack(QVariant::fromValue(reply.value())).toList());
-        if (json || action == Clips) print(rows, json);
+        print(QJsonArray::fromVariantList(unpack(QVariant::fromValue(reply.value())).toList()), json);
+        return 0;
+    }
+    if (action == Activity) {
+        const auto read = readActivity(client);
+        if (read.error.isValid() && !isStorageError(read.error)) return failure(read.error);
+        const auto rows = QJsonArray::fromVariantList(unpack(QVariant::fromValue(read.rows)).toList());
+        if (json) print(rows, json);
         else {
             QTextStream output(stdout);
             for (const auto &item : rows) {
@@ -201,7 +225,7 @@ int main(int argc, char **argv)
                 output << '\n';
             }
         }
-        return 0;
+        return read.error.isValid() ? failure(read.error) : 0;
     }
     if (action == Set || action == Reset) {
         auto reply = client.UpdateSettings(settings.argumentAt<2>(), QString::fromUtf8(QJsonDocument(patch).toJson(QJsonDocument::Compact)));

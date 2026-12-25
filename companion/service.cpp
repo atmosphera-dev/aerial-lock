@@ -316,7 +316,13 @@ SourceList CompanionService::ListActivity(qulonglong before, uint limit)
 {
     if (!validActivityLimit(limit)) return {};
     ActivityLog log(config.document().paths.state);
-    return activityRows(log.page(before, limit).rows);
+    const auto page = log.page(before, limit);
+    // Callers of this method still get the readable rows of a damaged history.
+    if (!page.ok && page.rows.isEmpty()) {
+        activityReadError(page.error);
+        return {};
+    }
+    return activityRows(page.rows);
 }
 
 QString CompanionService::ListActivityPage(qulonglong before, uint limit, qulonglong &generation, SourceList &records)
@@ -327,12 +333,17 @@ QString CompanionService::ListActivityPage(qulonglong before, uint limit, qulong
     ActivityLog log(config.document().paths.state);
     const auto page = log.page(before, limit);
     if (!page.ok) {
-        if (calledFromDBus()) sendErrorReply("org.aeriallock.Aerial1.Error." + page.error, "Could not read activity");
+        activityReadError(page.error);
         return {};
     }
     generation = page.generation;
     records = activityRows(page.rows);
     return page.historyId;
+}
+
+void CompanionService::activityReadError(const QString &code) const
+{
+    if (calledFromDBus()) sendErrorReply("org.aeriallock.Aerial1.Error." + code, "Could not read activity");
 }
 
 bool CompanionService::validActivityLimit(uint limit)
