@@ -1058,13 +1058,15 @@ void SettingsController::confirmDiscardAndQuit() { emit discardConfirmed(); }
 void SettingsController::dispatchAction(const QString &id, const QString &sourceId)
 {
     const auto facts = statusModel()->facts();
-    if (!id.isEmpty() && id == facts.value("outcomeAction")) {
+    // The global outcome can offer the same action for another source.
+    const bool global = sourceId.isEmpty();
+    if (global && !id.isEmpty() && id == facts.value("outcomeAction")) {
         performOutcomeAction(id, facts.value("outcomeScope").toStringList()); return;
     }
     if (id == "open-sources" || id == "open-about" || id == "open-downloads" || id == "open-app") {
         emit pageRequested(id.mid(5)); return;
     }
-    if (!id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
+    if (global && !id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
     if (!id.isEmpty() && id == facts.value("secondaryActionId")) { edit("automatic", id == "resume-downloads"); return; }
     if (id == "retry-service") { retry(); return; }
     if (id == "start-service" && canStartService()) { systemdController.operate("aerial.service", "start"); return; }

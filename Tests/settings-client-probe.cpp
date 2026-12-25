@@ -160,6 +160,7 @@ public:
             }
             if (flags.value("holdWrite").toBool()) { held.append(reply); return true; }
         } else if (method == "Acquire" || method == "Prune" || method == "Refresh") {
+            if (method == "Refresh") counts["lastRefreshScope"] = message.arguments().value(0).toStringList();
             reply = message.createReply(QVariantList{QVariant::fromValue(QDBusObjectPath(jobPath))});
         } else reply = message.createReply();
         bus.send(reply); return true;

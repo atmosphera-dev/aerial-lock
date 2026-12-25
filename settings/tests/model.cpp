@@ -1014,6 +1014,31 @@ private slots:
         for (const auto &entry : settings.notices()->entries()) serviceNotice |= entry.toMap().value("id") == "service";
         QVERIFY(!serviceNotice); QCOMPARE(settings.notices()->idle(), idle);
     }
+    void sourceNoticeRetriesItsOwnSource()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer; QVERIFY(peer.start(paths));
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start(); QTRY_VERIFY(service.ready());
+        // Both sources failed, and the global outcome is about the first one.
+        auto &snapshot = const_cast<Client::ServiceConnection::Snapshot &>(service.snapshot());
+        snapshot.properties.insert(QVariantMap{{"Outcome", "connection-failed"}, {"OutcomeOperation", "refresh"},
+            {"OutcomeScope", QStringList{"a"}}});
+        snapshot.sources.clear();
+        for (const auto &id : {"a", "b"})
+            snapshot.sources << QVariantMap{{"id", id}, {"name", id}, {"type", "community"}, {"enabled", true},
+                {"outcome", "connection-failed"}, {"errorCode", "Timeout"}};
+        snapshot.sourcesCurrent = true;
+        emit service.changed();
+        QCOMPARE(settings.statusModel()->facts().value("outcomeAction").toString(), QString("retry-check"));
+        settings.dispatchAction("retry-check", "b");
+        QTRY_COMPARE(peer.count("Refresh"), 1);
+        QCOMPARE(peer.call("Stats").value("lastRefreshScope").toStringList(), QStringList{"b"});
+        QCOMPARE(peer.count("Acquire"), 0);
+    }
     void usedStorageNamesItsUnitWhenTheLimitUsesAnother()
     {
         const FormatSettings binary({{"region", "en_US"}, {"sizes", "binary"}}), german({{"region", "de_DE"}});
