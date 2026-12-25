@@ -1,4 +1,5 @@
 #include "../native/local-content.h"
+#include "checkout-imports.h"
 #include <QDir>
 #include <QFile>
 #include <QQmlComponent>
@@ -61,8 +62,7 @@ Item {
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
             for (const auto &error : errors) warnings << error.toString();
         });
-        engine.addImportPath(QString(AERIAL_TEST_SOURCE));
-        engine.addImportPath(QString(AERIAL_TEST_SOURCE) + "/Tests/imports");
+        addCheckoutImports(engine);
         QQmlComponent component(&engine, QUrl::fromLocalFile(QString(AERIAL_TEST_SOURCE) + "/Tests/theme-host-url.qml"));
         QTRY_VERIFY2(component.isReady(), qPrintable(component.errorString()));
         std::unique_ptr<QObject> fixture(component.createWithInitialProperties({

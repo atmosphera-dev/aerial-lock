@@ -1,5 +1,6 @@
 // Public Qt IME-event surrogate of the stock Mozc type/Escape reduction.
 // This checks native editor -> shared draft, not the platform IME bridge.
+#include "checkout-imports.h"
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QQmlComponent>
@@ -26,6 +27,7 @@ int main(int argc, char **argv) {
     const bool handoff = mode == QStringLiteral("handoff");
     const bool recovery = mode == QStringLiteral("same-writer-recovery");
     QQmlEngine engine;
+    addCheckoutImports(engine);
     QQmlComponent component(&engine, QUrl::fromLocalFile(QString::fromLocal8Bit(argv[2])));
     std::unique_ptr<QObject> root(component.create());
     if (!root) return 3;

@@ -234,7 +234,7 @@ mkdir -p "$TMPDIR/qml-gate"
 log="$TMPDIR/qml-gate/qmltestrunner.log"
 status=0
 QT_QPA_PLATFORM=offscreen QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1 \
-  /usr/lib/qt6/bin/qmltestrunner -import Tests/imports -input Tests >"$log" 2>&1 || status=$?
+  /usr/lib/qt6/bin/qmltestrunner -import "$PWD" -import Tests/imports -input Tests >"$log" 2>&1 || status=$?
 cat "$log"
 qwarnings=$(awk '/^QWARN[[:space:]]*:/ { count++ } END { print count+0 }' "$log")
 printf 'Whole-log QWARN count: %s\n' "$qwarnings"

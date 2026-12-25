@@ -89,5 +89,5 @@ Light/Dark reading. Choose **Off** to compare without resetting your settings.
 **Copy values** includes the mode, all strengths and the pivot alongside the
 other material and clock properties, and prints the same block to the terminal.
 
-On Arch, run the playground tests with
-`/usr/lib/qt6/bin/qmltestrunner -input tools/frost-playground/tests`.
+On Arch, run the playground tests from the checkout root with
+`/usr/lib/qt6/bin/qmltestrunner -import "$PWD" -input tools/frost-playground/tests`.
