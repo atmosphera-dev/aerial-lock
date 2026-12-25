@@ -331,10 +331,8 @@ private slots:
         QVERIFY(publishActivityFixture(fixture, 1));
         QTRY_COMPARE(activityRowCount(*fixture.controller), 1);
         const auto segment = fixture.paths.state + "/activity/" + QDate::currentDate().toString("yyyy-MM") + ".json";
-        QSaveFile corrupt(segment);
-        QVERIFY(corrupt.open(QIODevice::WriteOnly));
-        QCOMPARE(corrupt.write("{broken"), 7);
-        QVERIFY(corrupt.commit());
+        QVERIFY(QFile::remove(segment));
+        QVERIFY(QDir().mkdir(segment)); // Not a file of ours, so never repaired.
         fixture.service->refresh();
         QTRY_VERIFY(fixture.controller->viewfinder().value("activityError").toString().contains("StorageError"));
         QVERIFY(fixture.controller->activityAvailable());

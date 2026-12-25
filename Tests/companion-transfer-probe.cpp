@@ -36,6 +36,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 using namespace Aerial;
@@ -73,6 +74,68 @@ static quint64 fixtureBytes(const QString &path)
     QDirIterator files(path, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
     while (files.hasNext()) { files.next(); total += files.fileInfo().size(); }
     return total;
+}
+
+static QJsonObject cleanupRow(const QString &id, int month)
+{
+    const auto at = QDateTime(QDate(2026, month, 15), QTime(12, 0)).toSecsSinceEpoch();
+    return ActivityLog::fromJob(id, {{"kind", "prune"}, {"state", "succeeded"}, {"finishedAt", at},
+        {"prune", QJsonObject{{"removedFiles", 1}}}}).last().toObject();
+}
+
+static QByteArray activityDocument(const QJsonArray &rows)
+{
+    return QJsonDocument(QJsonObject{{"schema", 1}, {"records", rows}}).toJson(QJsonDocument::Compact);
+}
+
+static QByteArray fileBytes(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// The contents of every set-aside copy of one Activity file.
+static QList<QByteArray> keptCopies(const QString &root, const QString &name)
+{
+    QList<QByteArray> copies;
+    const QDir activity(root + "/activity");
+    for (const auto &copy : activity.entryList({name + ".unreadable-*"}, QDir::Files | QDir::Hidden)) copies.append(fileBytes(activity.filePath(copy)));
+    return copies;
+}
+
+// Names, kinds, link targets and contents: equal only if nothing was touched.
+static QMap<QString, QByteArray> activityFiles(const QString &root)
+{
+    QMap<QString, QByteArray> files;
+    const QDir activity(root + "/activity");
+    for (const auto &entry : activity.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+        const auto kind = entry.isSymLink() ? "link " + entry.symLinkTarget().toUtf8() : entry.isDir() ? QByteArray("directory") : QByteArray("file");
+        files[entry.fileName()] = kind + '\n' + (entry.isDir() ? QByteArray() : fileBytes(entry.filePath()));
+    }
+    return files;
+}
+
+static QStringList activityIds(const QJsonArray &rows)
+{
+    QStringList ids;
+    for (const auto &row : rows) ids.append(row.toObject().value("id").toString());
+    return ids;
+}
+
+// Run one operation in a child that dies at its nth fsync, on either side of
+// each durable change. Returns false once the operation finishes without dying.
+static bool crashAtSync(int nth, const std::function<void()> &operation)
+{
+    const auto child = fork();
+    if (child < 0) qFatal("fork failed");
+    if (!child) {
+        failSync = [&nth](int) { if (!--nth) _exit(42); return false; };
+        operation();
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status)) qFatal("crash fixture failed");
+    return WEXITSTATUS(status) == 42;
 }
 
 class ScriptedReply : public QNetworkReply {
@@ -597,8 +660,9 @@ private slots:
         ActivityLog restarted(root.path());
         const auto broken = restarted.page(0, 10);
         QCOMPARE(broken.historyId, original.historyId);
-        QVERIFY(!broken.ok);
-        QCOMPARE(broken.error, QString("StorageError"));
+        QVERIFY(broken.ok);
+        QCOMPARE(activityIds(broken.rows), QStringList{"1"});
+        QCOMPARE(keptCopies(root.path(), "2026-02.json"), QList<QByteArray>{"{unreadable"});
         QVERIFY(restarted.seedFrom({}));
         QVERIFY(restarted.append(cleanup("third", 3)));
         const auto recovered = log.page(0, 10);
@@ -613,8 +677,10 @@ private slots:
         QVERIFY(restarted.append(cleanup("after-clear", 4)));
         QCOMPARE(log.page(0, 10).rows.first().toObject().value("id"), QJsonValue("4"));
         QVERIFY(files.replace("state.json", "{unreadable"));
-        QVERIFY(!restarted.append(cleanup("after-corruption", 5)));
-        QVERIFY(!QFileInfo::exists(root.filePath("activity/2026-05.json")));
+        QVERIFY(restarted.append(cleanup("after-corruption", 5)));
+        const auto rebuilt = log.page(0, 10);
+        QVERIFY(rebuilt.ok && rebuilt.historyId != empty.historyId);
+        QCOMPARE(activityIds(rebuilt.rows), (QStringList{"5", "4"}));
 
         const QByteArray boundary = R"({"schema":1,"historyId":"f04ec167-cc44-4b7d-b200-5be411be38db",)"
             R"("generation":18446744073709551614,"nextCursor":18446744073709551614})";
@@ -714,6 +780,280 @@ private slots:
         QVERIFY(oldFiles.identity("2026-02.json", newer));
         QVERIFY(oldFiles.remove("2026-02.json", newer));
         QVERIFY(imported.page(0, 10).rows.isEmpty());
+    }
+
+    void activityClassifiesFiles()
+    {
+        QTemporaryDir root;
+        const ActivityLog log(root.path());
+        const OwnedDirectory files(root.filePath("activity"));
+        const auto state = [&](const QString &name) {
+            return log.classify(name, [](const QByteArray &bytes) { return bytes == "good"; }).state;
+        };
+        using State = ActivityLog::FileState;
+        QCOMPARE(state("file"), State::Absent);
+        QVERIFY(files.replace("file", "good"));
+        QCOMPARE(state("file"), State::Valid);
+        QVERIFY(files.replace("file", ""));
+        QCOMPARE(state("file"), State::Damaged);
+        QVERIFY(QFile::link(files.path() + "/file", files.path() + "/link"));
+        QCOMPARE(state("link"), State::Unsafe);
+        QVERIFY(QDir(files.path()).mkdir("directory"));
+        QCOMPARE(state("directory"), State::Unsafe);
+        QCOMPARE(::link(QFile::encodeName(files.path() + "/file").constData(), QFile::encodeName(files.path() + "/hard").constData()), 0);
+        QCOMPARE(state("file"), State::Unsafe);
+        QCOMPARE(state("hard"), State::Unsafe);
+        QVERIFY(files.replace("closed", "bad"));
+        QVERIFY(QFile::setPermissions(files.path() + "/closed", {}));
+        // Root can still read it, and then sees the damage.
+        QCOMPARE(state("closed"), geteuid() ? State::Unavailable : State::Damaged);
+    }
+
+    void activityRepairsDamagedMetadata_data()
+    {
+        QTest::addColumn<QString>("damage");
+        QTest::addColumn<QString>("operation");
+        for (const auto *damage : {"empty", "truncated", "wrong-schema"})
+            for (const auto *operation : {"page", "append", "clear", "replay"})
+                QTest::addRow("%s-%s", damage, operation) << QString(damage) << QString(operation);
+    }
+
+    void activityRepairsDamagedMetadata()
+    {
+        QFETCH(QString, damage);
+        QFETCH(QString, operation);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.append(cleanupRow("first", 1)));
+        QVERIFY(log.append(cleanupRow("second", 2)));
+        const auto original = log.page(0, 10);
+        QVERIFY(original.ok);
+        QVERIFY(log.stage("job", {cleanupRow("job", 3)}));
+        const OwnedDirectory files(root.filePath("activity"));
+        const auto intact = files.read("state.json", 4096);
+        auto damaged = damage == "empty" ? QByteArray() : intact;
+        if (damage == "truncated") damaged.chop(10);
+        if (damage == "wrong-schema") damaged.replace("\"schema\":1", "\"schema\":2");
+        QVERIFY(damaged != intact && files.replace("state.json", damaged));
+
+        QStringList expected{"2", "1"};
+        if (operation == "page") QVERIFY(log.page(0, 10).ok);
+        if (operation == "append") { QVERIFY(log.append(cleanupRow("third", 3))); expected.prepend("3"); }
+        if (operation == "clear") { QVERIFY(log.clear()); expected.clear(); }
+        if (operation == "replay") {
+            QVERIFY(log.recoverStaged({{"job", QJsonObject{{"finishedAt", 1}}}}));
+            expected.prepend("3");
+        }
+        const auto repaired = log.page(0, 10);
+        QVERIFY(repaired.ok);
+        QVERIFY(!repaired.historyId.isEmpty() && repaired.historyId != original.historyId);
+        QCOMPARE(activityIds(repaired.rows), expected);
+        QCOMPARE(keptCopies(root.path(), "state.json"), QList<QByteArray>{damaged});
+        QVERIFY(log.append(cleanupRow("later", 1)));
+        const auto after = log.page(0, 10);
+        QCOMPARE(after.historyId, repaired.historyId);
+        const auto ids = activityIds(after.rows);
+        QCOMPARE(ids.size(), expected.size() + 1);
+        QCOMPARE(QSet<QString>(ids.begin(), ids.end()).size(), ids.size());
+        QCOMPARE(keptCopies(root.path(), "state.json").size(), 1);
+    }
+
+    void activityKeepsValidRowsOfDamagedMonth()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.append(cleanupRow("first", 1)));
+        QVERIFY(log.append(cleanupRow("second", 1)));
+        QVERIFY(log.append(cleanupRow("other-month", 2)));
+        const auto original = log.page(0, 10);
+        const OwnedDirectory files(root.filePath("activity"));
+        auto rows = QJsonDocument::fromJson(files.read("2026-01.json", 4096)).object().value("records").toArray();
+        QCOMPARE(rows.size(), 2);
+        rows.insert(1, QJsonObject{{"outcome", "disk-full"}});
+        const auto damaged = activityDocument(rows);
+        QVERIFY(files.replace("2026-01.json", damaged));
+        const auto repaired = log.page(0, 10);
+        QVERIFY(repaired.ok);
+        QCOMPARE(repaired.rows, original.rows);
+        QCOMPARE(repaired.historyId, original.historyId);
+        QVERIFY(repaired.generation > original.generation);
+        QCOMPARE(keptCopies(root.path(), "2026-01.json"), QList<QByteArray>{damaged});
+        const auto files1 = activityFiles(root.path());
+        QCOMPARE(log.page(0, 10).rows, original.rows);
+        QCOMPARE(activityFiles(root.path()), files1);
+    }
+
+    void activitySetsAsideUnparseableMonthBesideDamagedMetadata()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        for (int month = 1; month <= 3; ++month) QVERIFY(log.append(cleanupRow(QString::number(month), month)));
+        const OwnedDirectory files(root.filePath("activity"));
+        QVERIFY(files.replace("2026-02.json", "{broken month"));
+        QVERIFY(files.replace("state.json", "{broken state"));
+        const auto page = log.page(0, 10);
+        QVERIFY(page.ok);
+        QCOMPARE(activityIds(page.rows), (QStringList{"3", "1"}));
+        QCOMPARE(keptCopies(root.path(), "2026-02.json"), QList<QByteArray>{"{broken month"});
+        QCOMPARE(keptCopies(root.path(), "state.json"), QList<QByteArray>{"{broken state"});
+        QVERIFY(log.append(cleanupRow("again", 2)));
+        QCOMPARE(activityIds(log.page(0, 10).rows), (QStringList{"4", "3", "1"}));
+    }
+
+    void activityRefusesUnsafeFiles_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("kind");
+        for (const auto *name : {"state.json", "2026-01.json"})
+            for (const auto *kind : {"symlink", "dangling-symlink", "hard-link", "directory"})
+                QTest::addRow("%s-%s", name, kind) << QString(name) << QString(kind);
+    }
+
+    void activityRefusesUnsafeFiles()
+    {
+        QFETCH(QString, name);
+        QFETCH(QString, kind);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.append(cleanupRow("first", 1)));
+        QVERIFY(log.append(cleanupRow("second", 2)));
+        const auto path = root.filePath("activity/" + name), outside = root.filePath("outside");
+        QVERIFY(QFile::rename(path, outside)); // Valid contents, so only the kind of file is wrong.
+        if (kind == "symlink") QVERIFY(QFile::link(outside, path));
+        if (kind == "dangling-symlink") QVERIFY(QFile::link(root.filePath("missing"), path));
+        if (kind == "hard-link") QCOMPARE(::link(QFile::encodeName(outside).constData(), QFile::encodeName(path).constData()), 0);
+        if (kind == "directory") QVERIFY(QDir().mkdir(path));
+        const auto contents = fileBytes(outside);
+        const auto before = activityFiles(root.path());
+        const auto page = log.page(0, 10);
+        QVERIFY(!page.ok);
+        QCOMPARE(page.error, QString("StorageError"));
+        QCOMPARE(activityFiles(root.path()), before);
+        QVERIFY(!log.append(cleanupRow("third", 1)));
+        QVERIFY(!log.clear());
+        const auto after = activityFiles(root.path());
+        QCOMPARE(after.value(name), before.value(name));
+        QVERIFY(after.contains(name));
+        QCOMPARE(fileBytes(outside), contents);
+        QVERIFY(keptCopies(root.path(), name).isEmpty());
+    }
+
+    void activityClearRemovesFilesItCannotOpen()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.append(cleanupRow("first", 1)));
+        QVERIFY(log.append(cleanupRow("second", 2)));
+        const auto original = log.page(0, 10);
+        for (const auto *name : {"state.json", "2026-01.json"}) QVERIFY(QFile::setPermissions(root.filePath(QString("activity/") + name), {}));
+        QVERIFY(log.clear());
+        const auto cleared = log.page(0, 10);
+        QVERIFY(cleared.ok && cleared.rows.isEmpty());
+        QVERIFY(cleared.historyId != original.historyId);
+        QVERIFY(!QFileInfo::exists(root.filePath("activity/2026-01.json")));
+    }
+
+    void activityLeavesDamageInPlaceWhenItCannotBeKept_data()
+    {
+        QTest::addColumn<int>("failFrom");
+        QTest::newRow("copy") << 1;     // The copy itself cannot be written.
+        QTest::newRow("rewrite") << 5;  // The copy and generation are durable; the rewrite is not.
+    }
+
+    void activityLeavesDamageInPlaceWhenItCannotBeKept()
+    {
+        QFETCH(int, failFrom);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.append(cleanupRow("first", 1)));
+        const auto original = log.page(0, 10);
+        const OwnedDirectory files(root.filePath("activity"));
+        const auto damaged = activityDocument({original.rows.first(), QJsonObject{}});
+        QVERIFY(files.replace("2026-01.json", damaged));
+        const auto names = activityFiles(root.path()).keys();
+        {
+            int syncs = 0;
+            const SyncFault full([&](int) { return ++syncs >= failFrom; });
+            QVERIFY(!log.page(0, 10).ok);
+        }
+        QCOMPARE(activityFiles(root.path()).keys(), names);
+        QCOMPARE(files.read("2026-01.json", 4096), damaged);
+        const auto repaired = log.page(0, 10);
+        QVERIFY(repaired.ok);
+        QCOMPARE(repaired.rows, original.rows);
+        QCOMPARE(keptCopies(root.path(), "2026-01.json"), QList<QByteArray>{damaged});
+    }
+
+    void activityRepairSurvivesCrashes()
+    {
+        int crashes = 0;
+        for (bool crashed = true; crashed; ) {
+            QTemporaryDir root;
+            ActivityLog log(root.path());
+            for (int month = 1; month <= 3; ++month) QVERIFY(log.append(cleanupRow(QString::number(month), month)));
+            const OwnedDirectory files(root.filePath("activity"));
+            const auto first = log.page(0, 10).rows.last();
+            const auto damaged = activityDocument({first, QJsonObject{}});
+            QVERIFY(files.replace("2026-01.json", damaged));
+            QVERIFY(files.replace("2026-02.json", "{broken month"));
+            QVERIFY(files.replace("state.json", "{broken state"));
+            crashed = crashAtSync(crashes + 1, [&] { ActivityLog(root.path()).page(0, 10); });
+            if (crashed) ++crashes;
+            const auto page = log.page(0, 10);
+            QVERIFY(page.ok);
+            QCOMPARE(activityIds(page.rows), (QStringList{"3", "1"}));
+            QVERIFY(keptCopies(root.path(), "2026-01.json").contains(damaged));
+            QCOMPARE(keptCopies(root.path(), "2026-02.json"), QList<QByteArray>{"{broken month"});
+            QCOMPARE(keptCopies(root.path(), "state.json"), QList<QByteArray>{"{broken state"});
+            QVERIFY(log.append(cleanupRow("after", 2)));
+            QCOMPARE(activityIds(log.page(0, 10).rows), (QStringList{"4", "3", "1"}));
+        }
+        QVERIFY(crashes > 0);
+        qInfo() << "ACTIVITY_REPAIR_CRASH_POINTS" << crashes;
+    }
+
+    void activityImportsReceiptsAfterLosingEverySegment()
+    {
+        QTemporaryDir root;
+        const auto at = QDateTime(QDate(2026, 1, 15), QTime(12, 0)).toSecsSinceEpoch();
+        const QJsonObject jobs{{"cleanup", QJsonObject{{"kind", "prune"}, {"state", "succeeded"}, {"finishedAt", at},
+            {"prune", QJsonObject{{"removedFiles", 1}}}}}};
+        ActivityLog log(root.path());
+        QVERIFY(log.seedFrom(jobs));
+        QCOMPARE(log.page(0, 10).rows.size(), 1);
+        QVERIFY(OwnedDirectory(root.filePath("activity")).replace("2026-01.json", "{broken"));
+        // A reader can find the damage before the next start does.
+        const auto page = log.page(0, 10);
+        QVERIFY(page.ok && page.rows.isEmpty());
+        ActivityLog restarted(root.path());
+        QVERIFY(restarted.seedFrom(jobs));
+        QCOMPARE(restarted.page(0, 10).rows.size(), 1);
+        QVERIFY(restarted.clear());
+        QVERIFY(restarted.seedFrom(jobs));
+        QVERIFY(restarted.page(0, 10).rows.isEmpty());
+    }
+
+    void activityFollowsReplacedDirectory()
+    {
+        QTemporaryDir directory;
+        HttpFixture server;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths);
+        CacheStore cache(paths.cache);
+        HttpTransport network;
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        queue.start();
+        const auto first = queue.refresh();
+        QTRY_VERIFY(ended(queue, first));
+        QCOMPARE(ActivityLog(paths.state).page(0, 10).rows.size(), 1);
+        QVERIFY(QDir(paths.state + "/activity").removeRecursively());
+        const auto second = queue.refresh();
+        QTRY_VERIFY(ended(queue, second));
+        const auto rows = ActivityLog(paths.state).page(0, 10).rows;
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(rows.first().toObject().value("events").toArray().first().toString().startsWith(second));
     }
 
     void posterSkipsDarkFirstFrame()
