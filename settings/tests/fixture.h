@@ -32,6 +32,7 @@ struct Fixture {
     QProcess daemon;
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     ConfigPaths paths;
+    QString bundle = AERIAL_SETTINGS_TEST_SOURCE;
     std::unique_ptr<Client::ServiceConnection> service;
     std::unique_ptr<SettingsController> controller;
     Fixture() = default;
@@ -39,9 +40,9 @@ struct Fixture {
     bool start(QDBusConnection serviceBus = QDBusConnection::sessionBus())
     {
         const QString source = AERIAL_SETTINGS_TEST_SOURCE;
-        environment.insert("AERIAL_LOCK_SHELL", source);
+        environment.insert("AERIAL_LOCK_SHELL", bundle);
         for (const auto &key : {"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"}) environment.insert(key, root.path() + "/" + key);
-        paths = {source, environment.value("XDG_CONFIG_HOME") + "/aerial-lock/config.json", environment.value("XDG_CACHE_HOME") + "/aerial-lock/managed-v1",
+        paths = {bundle, environment.value("XDG_CONFIG_HOME") + "/aerial-lock/config.json", environment.value("XDG_CACHE_HOME") + "/aerial-lock/managed-v1",
             environment.value("XDG_STATE_HOME") + "/aerial-lock", environment.value("XDG_RUNTIME_DIR") + "/aerial-lock"};
         if (!QDir().mkpath(QFileInfo(paths.config).absolutePath())) return false;
         QFile config(paths.config);
