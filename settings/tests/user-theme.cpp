@@ -61,6 +61,15 @@ private slots:
         QTest::newRow("after-comment") << "// removed\nText { text: context.clock.hours }" << true;
         QTest::newRow("after-url") << "Item { property url a: \"https://x\"; property var b: context.clock }" << true;
         QTest::newRow("comment-marks-in-strings") << "Item { property var a: ['/*', context.clock, '*/'] }" << true;
+        QTest::newRow("text") << "Text { text: \"No clock\" }" << false;
+        QTest::newRow("single-quoted-text") << "Text { text: qsTr('No clock') }" << false;
+        QTest::newRow("escaped-quote-in-text") << "Text { text: \"No \\\" clock\" }" << false;
+        QTest::newRow("template-text") << "Text { text: `No clock, $5` }" << false;
+        QTest::newRow("sibling-name-in-text") << "Text { text: \"Helper {\" }" << false;
+        QTest::newRow("time-beside-text") << "Text { text: \"No clock\" + context.clock.hours + \"\" }" << true;
+        QTest::newRow("template-expression") << "Text { text: `At ${context.clock.timeText}` }" << true;
+        QTest::newRow("quoted-member") << "Text { text: context[\"clock\"].timeText }" << true;
+        QTest::newRow("own-file-in-template") << "Loader { source: `parts/Face.qml` }" << true;
         QTest::newRow("own-directory") << "import \"parts\"\nFace { context: root.context }" << true;
         QTest::newRow("own-file") << "Loader { source: \"parts/Face.qml\" }" << true;
         QTest::newRow("sibling") << "Helper { context: root.context }" << true;
