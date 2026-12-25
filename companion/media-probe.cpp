@@ -45,7 +45,7 @@ std::optional<Request> parseRequest(int argc, char **argv)
     bool startOk = false, endOk = false;
     const auto start = QByteArray(argv[2]).toDouble(&startOk);
     const auto end = QByteArray(argv[3]).toDouble(&endOk);
-    if (!startOk || !endOk || !std::isfinite(start) || !std::isfinite(end) || start < 0. || start >= end || end > 86400.)
+    if (!startOk || !endOk || !std::isfinite(start) || !std::isfinite(end) || start < 0. || start >= end)
         return {};
     return Request{Mode::Frame, start, end};
 }

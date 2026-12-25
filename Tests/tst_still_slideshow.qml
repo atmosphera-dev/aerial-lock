@@ -164,6 +164,112 @@ TestCase {
         tryVerify(() => slide.currentFrame.caption === "Second")
     }
 
+    // Three captions, with the second still requested but not delivered.
+    function beginWithPendingStill() {
+        catalogue = {"/bands": {duration: 60, poi: {0: "Red", 0.2: "Green", 0.4: "Blue"}}}
+        const slide = begin(["/bands"])
+        publish(lastRequest("frame"), 60, 0, "red")
+        ready(slide)
+        compare(slide.currentFrame.caption, "Red")
+        compare(lastRequest("frame").start, 0.2)
+        return slide
+    }
+
+    function test_pendingStillKeepsItsSegmentUntilItCommits() {
+        const slide = beginWithPendingStill()
+        const pending = lastRequest("frame")
+        wait(700) // Past the ends of both Red and Green.
+        compare(slide.currentFrame.caption, "Red")
+        compare(lastRequest("frame").id, pending.id)
+        compare(cancels, 0)
+        publish(pending, 60, 0.2, "lime")
+        ready(slide)
+        tryVerify(() => slide.currentFrame.caption === "Green")
+        const next = lastRequest("frame")
+        compare(next.start, 0.4)
+        publish(next, 60, 0.4, "blue")
+        ready(slide)
+        tryVerify(() => slide.currentFrame.caption === "Blue")
+    }
+
+    function test_failedStillKeepsThePreviousOneAndMovesOn_data() {
+        return [{tag: "failed during prefetch", late: false}, {tag: "failed after its turn came", late: true}]
+    }
+    function test_failedStillKeepsThePreviousOneAndMovesOn(data) {
+        const slide = beginWithPendingStill()
+        const pending = lastRequest("frame")
+        if (data.late)
+            wait(700)
+        extractor.frameFailed(pending.id, "fixture")
+        compare(slide.currentFrame.caption, "Red")
+        tryVerify(() => lastRequest("frame").start === 0.4)
+        compare(slide.currentFrame.caption, "Red")
+        publish(lastRequest("frame"), 60, 0.4, "blue")
+        ready(slide)
+        tryVerify(() => slide.currentFrame.caption === "Blue")
+    }
+
+    function test_dpmsPauseKeepsAPendingStillsTurn() {
+        const slide = beginWithPendingStill()
+        const cancelled = lastRequest("frame")
+        wait(700)
+        slide.dpmsPaused = true
+        const paused = requests.length
+        publish(cancelled, 60, 0.2, "lime")
+        wait(700)
+        compare(slide.currentFrame.caption, "Red")
+        compare(slide.candidateFrame, null)
+        compare(requests.length, paused)
+        slide.dpmsPaused = false
+        const reissued = lastRequest("frame")
+        verify(reissued.id !== cancelled.id)
+        compare(reissued.start, 0.2)
+        publish(reissued, 60, 0.2, "lime")
+        ready(slide)
+        tryVerify(() => slide.currentFrame.caption === "Green")
+    }
+
+    function test_firstImageFailingWhileOffMovesOnAfterWake() {
+        catalogue = {"/broken": {duration: 60}, "/good": {duration: 60}}
+        const slide = begin(["/broken", "/good"])
+        publish(lastRequest("frame"), 60, 0, "red")
+        verify(slide.candidateFrame)
+        slide.dpmsPaused = true
+        slide.imageFailed(slide.candidateFrame.token)
+        compare(requests.length, 1)
+        slide.dpmsPaused = false
+        tryVerify(() => lastRequest("frame").path === "/good")
+        publish(lastRequest("frame"), 60, 0, "blue")
+        ready(slide)
+        compare(slide.currentClipPath, "/good")
+    }
+
+    function test_discoveredDurationPastADayReachesTheFrameRequest() {
+        catalogue = {"/long": {duration: 0, poi: {}}}
+        const slide = begin(["/long"])
+        extractor.durationReady(lastRequest("duration").id, 90000)
+        const request = lastRequest("frame")
+        compare(request.start, 0)
+        compare(request.end, 90000)
+        publish(request, 90000, 0, "red")
+        ready(slide)
+        compare(slide.currentFrame.end, 90000)
+    }
+
+    function test_holdPastTheTimersRangeDoesNotWrap() {
+        // 2^32 + 100 ms: a wrapped 32-bit interval would end the hold in 100 ms.
+        catalogue = {"/long": {duration: 4294980, poi: {0: "First", 4294967.396: "Second"}}}
+        const slide = begin(["/long"])
+        publish(lastRequest("frame"), 4294980, 0, "red")
+        ready(slide)
+        const next = lastRequest("frame")
+        compare(next.start, 4294967.396)
+        publish(next, 4294980, 4294967.396, "blue")
+        ready(slide)
+        wait(700)
+        compare(slide.currentFrame.caption, "First")
+    }
+
     function test_handoffUsesClipTwoPositionAndFreezesUntilVideoPresents() {
         catalogue = {"/one": {duration: 20}, "/two": {duration: 40, poi: {0: "Start", 10: "Middle"}}}
         const slide = begin(["/one", "/two"], {path: "/two", position: 16})
@@ -188,7 +294,7 @@ TestCase {
     }
 
     function test_failsOnePassThenStops() {
-        catalogue = {"/broken": {duration: 0.1}, "/also-broken": {duration: 0.1}}
+        catalogue = {"/broken": {duration: 60}, "/also-broken": {duration: 60}}
         const slide = begin(["/broken", "/also-broken"])
         extractor.frameFailed(lastRequest("frame").id, "fixture")
         tryVerify(() => lastRequest("frame").path === "/also-broken")
