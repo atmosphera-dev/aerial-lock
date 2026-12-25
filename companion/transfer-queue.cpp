@@ -422,13 +422,15 @@ void TransferQueue::finishObservation(const QJsonObject &source, const QString &
 
 void TransferQueue::recordObservationActivity(const QJsonObject &receipt)
 {
-    bool changed = false;
+    bool changed = false, stored = true;
     for (const auto &row : ActivityLog::fromJob("observation-" + QUuid::createUuid().toString(QUuid::WithoutBraces), receipt, activitySourceNames())) {
         if (activity.append(row.toObject(), &changed)) continue;
         qWarning("Could not record observation in Activity");
+        stored = false;
         break;
     }
     if (changed) emit activityChanged();
+    return stored;
 }
 
 void TransferQueue::observeOverCap(bool blocked)
@@ -437,9 +439,9 @@ void TransferQueue::observeOverCap(bool blocked)
     const auto kind = classifyOutcome({"observation", blocked ? "OverCap" : "Success"});
     const auto id = outcomeId(kind);
     const QJsonObject result{{"code", blocked ? "OverCap" : "Success"}, {"sourceId", "cache"}, {"outcome", id}};
-    recordObservationActivity({{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocked ? "failed" : "succeeded"},
-        {"scope", QJsonArray{"cache"}}, {"scopedResults", QJsonObject{{"over-cap", result}}}});
-    overCapObserved = blocked;
+    // Only a change is recorded, so an unrecorded one stays due.
+    if (recordObservationActivity({{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocked ? "failed" : "succeeded"},
+            {"scope", QJsonArray{"cache"}}, {"scopedResults", QJsonObject{{"over-cap", result}}}})) overCapObserved = blocked;
 }
 
 bool TransferQueue::flushObservationCheck()

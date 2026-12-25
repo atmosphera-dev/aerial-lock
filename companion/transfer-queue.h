@@ -86,7 +86,7 @@ private:
     void observeManifests();
     void nextObservation();
     void finishObservation(const QJsonObject &source, const QString &key, const QList<Representation> &before);
-    void recordObservationActivity(const QJsonObject &receipt);
+    bool recordObservationActivity(const QJsonObject &receipt);
     void observeOverCap(bool blocked);
     bool flushObservationCheck();
     bool reconcile();

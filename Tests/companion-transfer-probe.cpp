@@ -1745,6 +1745,42 @@ private slots:
         QCOMPARE(incident().value("sourceIds").toArray(), both); // What happened stays recorded.
     }
 
+    void activityRetriesOverCapRow()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "two"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        queue.start();
+        const auto seed = queue.acquire(); QTRY_VERIFY(ended(queue, seed));
+        QCOMPARE(cache.entries().size(), 2);
+        const auto overCap = [&] {
+            for (const auto &value : ActivityLog(paths.state).page(0, 500).rows)
+                if (value.toObject().value("reason") == "OverCap") return value.toObject();
+            return QJsonObject{};
+        };
+        // A reader keeps the cache over its cap while Activity cannot be written.
+        auto reader = std::make_unique<ContentSnapshot>(paths.cache); QVERIFY(reader->valid());
+        const auto metadata = paths.state + "/activity/state.json", parked = directory.filePath("parked");
+        QVERIFY(QFile::rename(metadata, parked) && QDir().mkdir(metadata));
+        const auto cap = cache.usage().bytes - media.size() / 2;
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", qint64(cap)}}}}).ok());
+        queue.evaluate();
+        QVERIFY(cache.usage().bytes > cap);
+        QVERIFY(QDir().rmdir(metadata) && QFile::rename(parked, metadata));
+        QVERIFY(overCap().isEmpty());
+
+        for (int i = 0; i < 3; ++i) queue.evaluate();
+        QCOMPARE(overCap().value("open"), true);
+        QCOMPARE(overCap().value("count"), 1);
+        reader.reset();
+        queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 1);
+        QCOMPARE(overCap().value("open"), false);
+    }
+
     void activityClearKeepsOnlyUncommittedBatches()
     {
         QTemporaryDir root;
