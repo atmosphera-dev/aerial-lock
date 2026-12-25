@@ -43,7 +43,7 @@ FocusScope {
             height: root.context.panel.fieldHeight
             readonly property real pillRadius: height / 2
             // The round ends, but never more than half of the frame's width.
-            readonly property real textInset: Math.round(Math.min(pillRadius, width / 4))
+            readonly property real textInset: Math.min(Math.round(pillRadius), Math.floor(width / 4))
 
             Loader {
                 objectName: "minimalFieldGlass"

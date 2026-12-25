@@ -1343,6 +1343,7 @@ Item {
             return [{tag: "normal", w: 1280, h: 800, fieldHeight: 40, frame: 280, inset: 20},
                     {tag: "narrow", w: 320, h: 800, fieldHeight: 40, frame: 160, inset: 20},
                     {tag: "tall field on 320px", w: 320, h: 800, fieldHeight: 160, frame: 160, inset: 40},
+                    {tag: "uneven quarter", w: 420, h: 800, fieldHeight: 160, frame: 210, inset: 52},
                     {tag: "taller than its frame", w: 320, h: 800, fieldHeight: 200, frame: 160, inset: 40},
                     {tag: "tall field on full width", w: 1920, h: 1080, fieldHeight: 280, frame: 280, inset: 70}]
         }
