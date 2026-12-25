@@ -27,4 +27,7 @@ OutcomeText describeOutcome(Outcome kind, const QString &blocker = {}, const QSt
 QString outcomeActionId(OutcomeAction action);
 QString outcomeActionLabel(OutcomeAction action);
 QStringList canonicalOutcomeScope(QStringList ids);
+// Whether the outcome concerns the whole cache, whichever source met it. The
+// scope alone cannot tell: a configured source may have the ID "cache".
+bool cacheOutcome(Outcome kind);
 }

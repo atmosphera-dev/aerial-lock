@@ -70,6 +70,12 @@ QStringList canonicalOutcomeScope(QStringList ids)
     return ids.isEmpty() ? QStringList{"cache"} : ids;
 }
 
+bool cacheOutcome(Outcome kind)
+{
+    return kind == Outcome::DiskFull || kind == Outcome::StorageError || kind == Outcome::StorageLimit
+        || kind == Outcome::CacheFull || kind == Outcome::StorageOff;
+}
+
 OutcomeText describeOutcome(Outcome kind, const QString &blocker, const QString &name,
                             quint64 count, bool catalogueChanged, bool refresh)
 {

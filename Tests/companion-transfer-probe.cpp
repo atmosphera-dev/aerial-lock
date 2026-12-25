@@ -569,6 +569,10 @@ private slots:
         QVERIFY(!describeOutcome(Outcome::Waiting).activity);
         QVERIFY(!describeOutcome(Outcome::CacheFull).activity);
         QCOMPARE(canonicalOutcomeScope({"b", "a", "b"}), (QStringList{"a", "b"}));
+        for (const auto kind : {Outcome::DiskFull, Outcome::StorageError, Outcome::StorageLimit, Outcome::CacheFull, Outcome::StorageOff})
+            QVERIFY(cacheOutcome(kind));
+        for (const auto kind : {Outcome::SourceIncompatible, Outcome::SourceUntrusted, Outcome::ConnectionFailed, Outcome::VideoInvalid})
+            QVERIFY(!cacheOutcome(kind));
     }
 
     void activityOverCapRecoveryKeepsFailedFitOpen()
@@ -1330,6 +1334,48 @@ private slots:
         qInfo() << "ACTIVITY_IMPORT_CRASH_POINTS" << crashes;
     }
 
+    void activityRepeatedImportKeepsLaterProblemOpen_data()
+    {
+        QTest::addColumn<bool>("importAgain");
+        QTest::newRow("import-again") << true;
+        QTest::newRow("replay-after-failed-import") << false;
+    }
+
+    void activityRepeatedImportKeepsLaterProblemOpen()
+    {
+        QFETCH(bool, importAgain);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        // Both jobs end in the same second. The first only resolves problems,
+        // so no row in the log tells that it has been applied.
+        const QJsonObject success{{"kind", "manual"}, {"state", "succeeded"}, {"finishedAt", 100000}};
+        const QJsonObject failure{{"kind", "manual"}, {"state", "failed"}, {"finishedAt", 100000}, {"errorCode", "StorageError"},
+            {"outcome", "storage-error"}, {"scope", QJsonArray{"cache"}}};
+        const QJsonObject jobs{{"success", success}, {"failure", failure}};
+        for (const QString id : {"success", "failure"}) {
+            QVERIFY(log.stage(id, ActivityLog::fromJob(id, jobs.value(id).toObject())));
+            QVERIFY(log.commitStaged(id));
+        }
+        const QStringList expected{"failure storage-error open"};
+        const auto marker = root.filePath("activity/.seeded");
+        QVERIFY(QDir().mkdir(marker)); // Everything is stored, but the import cannot be marked as done.
+        QVERIFY(!log.seedFrom(jobs));
+        QCOMPARE(activitySummary(log), expected);
+        if (importAgain) {
+            QVERIFY(QDir().rmdir(marker));
+            QVERIFY(log.seedFrom(jobs));
+        } else QVERIFY(log.recoverStaged(jobs));
+        QCOMPARE(activitySummary(log), expected);
+
+        // A success that really came later still resolves it.
+        auto later = success;
+        later["finishedAt"] = 100001;
+        QVERIFY(log.stage("later", ActivityLog::fromJob("later", later)));
+        QVERIFY(log.commitStaged("later"));
+        QVERIFY(log.replay());
+        QCOMPARE(activitySummary(log), QStringList{"failure storage-error"});
+    }
+
     void activityKeepsOrderOfPendingBatches()
     {
         QTemporaryDir root;
@@ -1585,6 +1631,118 @@ private slots:
         QVERIFY(log.commitStaged("job"));
         QVERIFY(log.replay());
         QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{"second-ending"});
+    }
+
+    void activityDropsBatchOfCancelledJob_data()
+    {
+        QTest::addColumn<bool>("legacy");
+        QTest::newRow("own-file") << false;
+        QTest::newRow("single-file") << true;
+    }
+
+    void activityDropsBatchOfCancelledJob()
+    {
+        QFETCH(bool, legacy);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        // The job staged one ending, could not save it, and was then cancelled.
+        const QJsonArray rows{cleanupRow("job", 1)};
+        if (legacy) QVERIFY(OwnedDirectory(root.filePath("activity")).replace(".pending",
+            QJsonDocument(QJsonObject{{"schema", 1}, {"job", "job"}, {"records", rows}}).toJson()));
+        else QVERIFY(log.stage("job", rows));
+        const QJsonObject jobs{{"job", QJsonObject{{"kind", "prune"}, {"state", "cancelled"}, {"finishedAt", 1}}}};
+        QVERIFY(log.recoverStaged(jobs));
+        QVERIFY(log.page(0, 10).rows.isEmpty());
+        for (const auto &name : activityFiles(root.path()).keys()) QVERIFY2(!name.startsWith(".pending"), qPrintable(name));
+    }
+
+    void activityImportReportsRowsBeforeItsFailure()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const QJsonObject jobs{{"job", QJsonObject{{"kind", "refresh"}, {"state", "succeeded"}, {"finishedAt", 1}}}};
+        const auto marker = root.filePath("activity/.seeded");
+        QVERIFY(QDir().mkdir(marker));
+        bool changed = false;
+        QVERIFY(!log.seedFrom(jobs, {}, &changed));
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{"job"});
+        QVERIFY(changed);
+        QVERIFY(QDir().rmdir(marker));
+        changed = false;
+        QVERIFY(log.seedFrom(jobs, {}, &changed));
+        QVERIFY(!changed);
+        QCOMPARE(log.page(0, 10).rows.size(), 1);
+    }
+
+    void activityKeepsClipKeysOfOldReceipts()
+    {
+        const auto keys = [](const QJsonArray &clips, const QJsonArray &downloaded) {
+            QStringList result;
+            const auto rows = ActivityLog::fromJob("job", {{"kind", "manual"}, {"state", "succeeded"}, {"finishedAt", 1},
+                {"downloadedClips", clips}, {"downloadedKeys", downloaded}}, {}, true);
+            for (const auto &clip : rows.last().toObject().value("clips").toArray()) result.append(clip.toObject().value("key").toString());
+            return result;
+        };
+        const QJsonObject first{{"title", "One"}, {"sourceId", "fixture"}}, second{{"title", "Two"}, {"sourceId", "fixture"}};
+        QCOMPARE(keys({first, second}, {"a", "b"}), (QStringList{"a", "b"}));
+        auto named = second;
+        named["key"] = "own";
+        QCOMPARE(keys({first, named}, {"a", "b"}), (QStringList{"a", "own"}));
+        // Without one key per clip, no key can be told from another.
+        QCOMPARE(keys({first, second}, {"a"}), (QStringList{"", ""}));
+    }
+
+    void activityNamesASourceCalledCache()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const auto report = [&](const QString &id, qint64 at, const QJsonObject &results) {
+            for (const auto &row : ActivityLog::fromJob(id, {{"kind", "observation"}, {"finishedAt", at}, {"scopedResults", results}}, {{"cache", "Mine"}}))
+                if (!log.append(row.toObject())) return false;
+            return true;
+        };
+        QVERIFY(report("failed", 1, {{"mine", QJsonObject{{"sourceId", "cache"}, {"code", "HttpError"}, {"outcome", "connection-failed"}}},
+            {"other", QJsonObject{{"sourceId", "other"}, {"code", "DiskPressure"}, {"outcome", "disk-full"}}}}));
+        const auto row = [&](const QString &outcome) {
+            for (const auto &value : log.page(0, 10).rows)
+                if (value.toObject().value("outcome") == outcome) return value.toObject();
+            return QJsonObject{};
+        };
+        QCOMPARE(row("connection-failed").value("sourceIds").toArray(), QJsonArray{"cache"});
+        QCOMPARE(row("connection-failed").value("sourceNames").toArray(), QJsonArray{"Mine"});
+        QCOMPARE(row("disk-full").value("sourceIds"), QJsonValue(QJsonArray{}));
+        QVERIFY(report("recovered", 2, {{"mine", QJsonObject{{"sourceId", "cache"}, {"code", "Success"}, {"outcome", "ready"}}}}));
+        QCOMPARE(row("connection-failed").value("open"), false);
+        QCOMPARE(row("disk-full").value("open"), true);
+    }
+
+    void activityResolvesSharedProblemPerSource()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.seedFrom({{"old", QJsonObject{{"kind", "refresh"}, {"state", "failed"}, {"finishedAt", 1}, {"errorCode", "TransferFailed"},
+            {"errors", QJsonObject{{"one", "HttpError"}, {"two", "HttpError"}}}}}}));
+        const auto incident = [&] {
+            const auto rows = log.page(0, 10).rows;
+            return rows.size() == 1 ? rows.first().toObject() : QJsonObject{};
+        };
+        const auto recovered = [&](const QString &source, qint64 at) {
+            const QJsonObject result{{"sourceId", source}, {"code", "Success"}, {"outcome", "ready"}};
+            for (const auto &row : ActivityLog::fromJob("check-" + source, {{"kind", "observation"}, {"state", "succeeded"},
+                     {"finishedAt", at}, {"scopedResults", QJsonObject{{source + "-manifest", result}}}}))
+                if (!log.append(row.toObject())) return false;
+            return true;
+        };
+        const QJsonArray both{"one", "two"};
+        QCOMPARE(incident().value("scope").toArray(), both);
+        QVERIFY(recovered("unrelated", 2));
+        QCOMPARE(incident().value("scope").toArray(), both);
+        QVERIFY(recovered("one", 3));
+        QCOMPARE(incident().value("scope").toArray(), QJsonArray{"two"});
+        QCOMPARE(incident().value("open"), true);
+        QVERIFY(recovered("two", 4));
+        QCOMPARE(incident().value("open"), false);
+        QCOMPARE(incident().value("sourceIds").toArray(), both); // What happened stays recorded.
     }
 
     void activityClearKeepsOnlyUncommittedBatches()

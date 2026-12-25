@@ -117,8 +117,8 @@ void TransferQueue::start()
     running = true;
     const auto saved = state.jobs();
     // A failed import must not hold back the batches that finished jobs are owed.
-    const bool seeded = activity.seedFrom(saved, activitySourceNames());
     bool replayed = false;
+    const bool seeded = activity.seedFrom(saved, activitySourceNames(), &replayed);
     if ((activity.recoverStaged(saved, &replayed) && seeded) || replayed) emit activityChanged();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         if (!terminal(it.value().toObject())) pending.append(it.key());
@@ -185,8 +185,7 @@ namespace {
 QStringList resultScope(const QJsonObject &result)
 {
     const auto outcome = outcomeFromId(result.value("outcome").toString());
-    if (outcome == Outcome::DiskFull || outcome == Outcome::StorageError || outcome == Outcome::StorageLimit
-        || outcome == Outcome::CacheFull || outcome == Outcome::StorageOff) return {"cache"};
+    if (cacheOutcome(outcome)) return {"cache"};
     return canonicalOutcomeScope({result.value("sourceId").toString()});
 }
 
