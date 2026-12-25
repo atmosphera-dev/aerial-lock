@@ -287,6 +287,8 @@ add_test(NAME driver-wait-order
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-driver-wait-order.py")
 add_test(NAME process-state
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-process-state.py")
+add_test(NAME logged-process
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-logged-process.py")
 add_test(NAME blocked-latch
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-blocked-latch.py"
             "$<TARGET_FILE:connection-loss-probe>")

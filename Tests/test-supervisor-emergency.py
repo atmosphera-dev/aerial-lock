@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from logged_process import LoggedProcess
 from private_runtime import PrivateRuntime
 
 binary = Path(sys.argv[1]).resolve(strict=True)
@@ -109,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix="emergency-supervisor-") as directory:
         env = {key: value for key, value in os.environ.items() if key not in ("HYPRLAND_INSTANCE_SIGNATURE", "AERIAL_LOCK_VIDEO_POOL", "WAYLAND_SOCKET")}
         env.update(DBUS_SESSION_BUS_ADDRESS=address, WAYLAND_DISPLAY=str(runtime / "wayland"), XDG_RUNTIME_DIR=str(runtime),
                    AERIAL_LOCK_RUNNER=str(runner), AERIAL_LOCK_SHELL=str(case), AERIAL_TEST_EMERGENCY_MODE="runner")
-        supervisor = subprocess.Popen([str(binary)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        supervisor = LoggedProcess([str(binary)], case / "supervisor.log", env=env)
         duplicate = None
         try:
             wait(lambda: (case / "pid").exists(), "emergency direct child")
@@ -124,28 +125,25 @@ with tempfile.TemporaryDirectory(prefix="emergency-supervisor-") as directory:
             foreign = socket.socket(socket.AF_UNIX)
             foreign.connect(str(runtime / "aerial-lock" / f"supervisor-{supervisor.pid}.sock"))
             foreign.sendall(b"locked\n")
-            duplicate = subprocess.Popen([str(binary)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            duplicate = LoggedProcess([str(binary)], case / "duplicate.log", env=env)
             time.sleep(0.25)
             assert state() == 's "engaging"' and duplicate.poll() is None
             foreign.close()
             (case / "engage").touch()
             wait(lambda: state() == 's "locked"', "emergency current-PID confirmation")
-            assert duplicate.wait(5) == 0, duplicate.stdout.read()
+            assert duplicate.wait(5) == 0, duplicate.output()
             assert Path(f"/proc/{pid}").exists()
             supervisor.send_signal(signal.SIGUSR1)
             assert supervisor.wait(5) == 0
-            output = supervisor.stdout.read()
+            output = supervisor.output()
             assert (case / "release").read_bytes() == b"release\n"
             assert output.count("launching locker, attempt") == 1 and output.count("launching emergency locker, attempt") == 1
             assert "ignored an engagement report from pid" in output and "release delivered to the locker" in output
             assert not Path(f"/proc/{pid}").exists()
         finally:
-            if supervisor.poll() is None:
-                (case / "engage").touch()
-                supervisor.send_signal(signal.SIGUSR1)
-                supervisor.wait(10)
-            if duplicate is not None and duplicate.poll() is None:
-                duplicate.wait(15)
+            supervisor.stop()
+            if duplicate is not None:
+                duplicate.stop()
             bus.terminate()
             bus.wait(5)
             listener.close()
