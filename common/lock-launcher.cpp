@@ -64,9 +64,19 @@ LaunchContext projectUnitContext(const QProcessEnvironment &inherited,
     return result;
 }
 
+// The manager can still run a job whose reply never came.
+LaunchResult unitLaunchResult(const QDBusMessage &reply)
+{
+    if (reply.type() == QDBusMessage::ReplyMessage) return LaunchResult::Started;
+    static const QStringList unanswered{QStringLiteral("org.freedesktop.DBus.Error.NoReply"),
+                                        QStringLiteral("org.freedesktop.DBus.Error.Timeout"),
+                                        QStringLiteral("org.freedesktop.DBus.Error.TimedOut")};
+    return unanswered.contains(reply.errorName()) ? LaunchResult::Unconfirmed : LaunchResult::Failed;
+}
+
 void startUnit(QObject *context, const QDBusConnection &bus, const QByteArray &commandPath,
                const LaunchContext &launch, const QString &prefix,
-               std::function<void(bool)> finished)
+               std::function<void(LaunchResult)> finished)
 {
     qDBusRegisterMetaType<UnitProperty>();
     qDBusRegisterMetaType<UnitProperties>();
@@ -90,10 +100,12 @@ void startUnit(QObject *context, const QDBusConnection &bus, const QByteArray &c
             << QVariant::fromValue(AuxiliaryUnits{});
     AsyncDBus::watch(context, bus.asyncCall(request, BusTimeoutMs),
         [unit, prefix, finished = std::move(finished)](const QDBusMessage &reply) {
-            const bool started = reply.type() == QDBusMessage::ReplyMessage;
-            if (started) qInfo().noquote() << prefix << "started" << unit;
+            const auto result = unitLaunchResult(reply);
+            if (result == LaunchResult::Started) qInfo().noquote() << prefix << "started" << unit;
+            else if (result == LaunchResult::Unconfirmed)
+                qWarning().noquote() << prefix << "no reply about" << unit << "- it may still start:" << reply.errorMessage();
             else qWarning().noquote() << prefix << "cannot start" << unit << reply.errorMessage();
-            finished(started);
+            finished(result);
         });
 }
 
@@ -160,7 +172,7 @@ std::vector<QByteArray> detachedEnvironment(const QString &shell, bool shellOver
     return storage;
 }
 
-bool startDetached(const QByteArray &path, const QString &shell, bool shellOverride, const QString &prefix)
+LaunchResult startDetached(const QByteArray &path, const QString &shell, bool shellOverride, const QString &prefix)
 {
     // Prepare byte storage before fork; the child must not call Qt or allocate.
     auto storage = detachedEnvironment(shell, shellOverride);
@@ -172,7 +184,7 @@ bool startDetached(const QByteArray &path, const QString &shell, bool shellOverr
     int pidPipe[2];
     if (pipe2(pidPipe, O_CLOEXEC) != 0) {
         qWarning().noquote() << prefix << "launch pipe failed:" << strerror(errno);
-        return false;
+        return LaunchResult::Failed;
     }
     int errPipe[2];
     if (pipe2(errPipe, O_CLOEXEC) != 0) {
@@ -180,7 +192,7 @@ bool startDetached(const QByteArray &path, const QString &shell, bool shellOverr
         close(pidPipe[0]);
         close(pidPipe[1]);
         qWarning().noquote() << prefix << "exec status pipe failed:" << strerror(error);
-        return false;
+        return LaunchResult::Failed;
     }
     const pid_t first = fork();
     if (first == 0) {
@@ -195,7 +207,7 @@ bool startDetached(const QByteArray &path, const QString &shell, bool shellOverr
         close(pidPipe[0]);
         close(errPipe[0]);
         qWarning().noquote() << prefix << "fork failed:" << strerror(forkError);
-        return false;
+        return LaunchResult::Failed;
     }
     // Reap only the intermediate child. CLOEXEC closes the separate status
     // pipe on success; otherwise the detached child sends the failing errno.
@@ -204,28 +216,30 @@ bool startDetached(const QByteArray &path, const QString &shell, bool shellOverr
     const auto pidBytes = readLaunchPipe(pidPipe[0], &detached, sizeof(detached));
     if (!waitForExecStatus(errPipe[0])) {
         close(errPipe[0]);
-        qWarning().noquote() << prefix << "detached launch did not report exec status";
-        return false;
+        // The child is not ours to stop: its PID alone cannot tell a stalled
+        // launch from a locker that has just been exec'd.
+        qWarning().noquote() << prefix << "detached launch did not report exec status - it may still start";
+        return LaunchResult::Unconfirmed;
     }
     int error = 0;
     const auto errorBytes = readLaunchPipe(errPipe[0], &error, sizeof(error));
     if (errorBytes == sizeof(error)) {
         qWarning().noquote() << prefix << "detached launch failed:" << strerror(error);
-        return false;
+        return LaunchResult::Failed;
     }
     if (pidBytes != sizeof(detached) || errorBytes != 0) {
         qWarning().noquote() << prefix << "detached launch failed";
-        return false;
+        return LaunchResult::Failed;
     }
     qInfo().noquote() << prefix << "started detached PID" << detached;
-    return true;
+    return LaunchResult::Started;
 }
 
 }
 
 void launchLock(QObject *context, const QDBusConnection &bus, QByteArray commandPath,
                 const QString &shellDir, bool shellOverride, QString logPrefix,
-                std::function<void(bool)> finished)
+                std::function<void(LaunchResult)> finished)
 {
     // An unowned systemd name must not be activated on a systemd-less bus.
     auto request = QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",

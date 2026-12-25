@@ -11,10 +11,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-static QList<std::function<void(bool)>> launches;
+using Aerial::LaunchResult;
+
+static QList<std::function<void(LaunchResult)>> launches;
 
 void Aerial::launchLock(QObject *, const QDBusConnection &, QByteArray, const QString &, bool, QString,
-                        std::function<void(bool)> finished)
+                        std::function<void(LaunchResult)> finished)
 {
     launches.append(std::move(finished));
 }
@@ -41,14 +43,15 @@ private:
 private slots:
     void lateCompletionLeavesTheNextRequestAlone_data()
     {
-        QTest::addColumn<bool>("started");
-        QTest::newRow("late success") << true;
-        QTest::newRow("late failure") << false;
+        QTest::addColumn<LaunchResult>("result");
+        QTest::newRow("late success") << LaunchResult::Started;
+        QTest::newRow("late unconfirmed") << LaunchResult::Unconfirmed;
+        QTest::newRow("late failure") << LaunchResult::Failed;
     }
 
     void lateCompletionLeavesTheNextRequestAlone()
     {
-        QFETCH(bool, started);
+        QFETCH(LaunchResult, result);
         const auto clear = qScopeGuard([] { launches.clear(); });
         QTemporaryDir sockets(QDir::tempPath() + "/aiXXXXXX");
         QLocalServer display;
@@ -64,15 +67,35 @@ private slots:
 
         const auto second = request("second");
         QTRY_COMPARE(launches.size(), 2);
-        launches.at(0)(started);
+        launches.at(0)(result);
         deliverReplies();
         QCOMPARE(locker.RequestState("second"), "pending");
         QVERIFY(!second.isFinished());
 
-        launches.at(1)(true);
+        launches.at(1)(LaunchResult::Started);
         QTRY_VERIFY(second.isFinished());
         QVERIFY(!second.isError());
         QCOMPARE(locker.RequestState("second"), "pending");
+    }
+
+    void unconfirmedLaunchIsBoundedByTheGrace()
+    {
+        const auto clear = qScopeGuard([] { launches.clear(); });
+        QTemporaryDir sockets(QDir::tempPath() + "/aiXXXXXX");
+        QLocalServer display;
+        QVERIFY2(display.listen(sockets.filePath("w")), qPrintable(display.errorString()));
+        Locker locker(display.fullServerName(), "/unused", false);
+        QCOMPARE(locker.start(), 0);
+
+        const auto stalled = request("stalled");
+        QTRY_COMPARE(launches.size(), 1);
+        launches.at(0)(LaunchResult::Unconfirmed);
+        QTRY_VERIFY(stalled.isFinished());
+        QVERIFY(!stalled.isError());
+        QCOMPARE(locker.RequestState("stalled"), "pending");
+        // No supervisor ever appears, so the request must not stay open.
+        QTRY_COMPARE_WITH_TIMEOUT(locker.RequestState("stalled"), "failed", 2 * StartGraceMs);
+        QCOMPARE(launches.size(), 1);
     }
 };
 
