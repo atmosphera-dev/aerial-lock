@@ -46,6 +46,9 @@ LaunchContext projectUnitContext(const QProcessEnvironment &inherited,
     // StartTransientUnit carries Environment as D-Bus UTF-8 strings. That
     // interface cannot represent non-UTF-8 environment bytes.
     LaunchContext result;
+    // An inherited descriptor would override the display named below, and one
+    // left in the manager's environment is not even open in the unit.
+    result.unset.append(QStringLiteral("WAYLAND_SOCKET"));
     for (const auto *name : {"HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
                             "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
                             "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
