@@ -192,6 +192,92 @@ class Contract(unittest.TestCase):
                 self.assertEqual(summary['exercised'], summary['planned'] - 1)
                 self.assert_failure_reports()
 
+    def damage_record(self, name, attempt, content):
+        """Leave a failed attempt's artifact with a missing (None) or unreadable record."""
+        root = self.inputs / f'acceptance-slice-{name}-100-p1-{attempt}'
+        (root / 'slice.json').unlink()
+        if content is not None: (root / 'slice.json').write_bytes(content)
+        return root
+
+    def test_valid_newer_slice_replaces_missing_or_unreadable_record(self):
+        for label, content in (('missing', None), ('empty', b''), ('truncated', b'{'), ('not-text', b'\xff')):
+            with self.subTest(record=label):
+                self.inputs = self.root / label
+                self.populate(formatted=True)
+                old = self.damage_record('niri-pam', 1, content)
+                self.record_slice('niri-pam', 2)
+                summary = self.merge(attempt=2)
+                self.assertEqual(summary['status'], 'PASS', summary['errors'])
+                self.assertEqual(summary['attempts']['niri-pam'], 2)
+                self.assertEqual(summary['exercised'], summary['planned'])
+                self.assertEqual(len(summary['superseded']), 1)
+                self.assertIn(old.name, summary['superseded'][0])
+                self.assertIn(old.name, (self.output / 'summary.md').read_text())
+
+    def test_replacement_must_itself_be_valid(self):
+        self.populate(formatted=True)
+        self.damage_record('niri-pam', 1, None)
+        newest = self.record_slice('niri-pam', 2)
+        (newest / 'diagnostics.tar.gz').write_bytes(b'corrupted')
+        self.merge(attempt=2)
+        self.assertIn('checksum/containment', ' '.join(self.assert_failure_reports()['errors']))
+        # Nor does a middle attempt stand in when the newest record is unreadable too.
+        self.record_slice('niri-pam', 3)
+        self.damage_record('niri-pam', 3, b'{')
+        summary = self.merge(attempt=3)
+        self.assertNotIn('niri-pam', summary['attempts'])
+        self.assertEqual(summary['superseded'], [])
+        self.assert_failure_reports()
+
+    def test_unreadable_record_keeps_vm_identity_checks(self):
+        for name, attempt in (('niri-pam', 2), ('niri-smoke', 1)):
+            with self.subTest(shared_with=name):
+                self.inputs = self.root / f'shared-{name}'
+                self.populate(formatted=True)
+                old = self.damage_record('niri-pam', 1, None)
+                instance = json.loads((old / 'instance.json').read_text())['uuid']
+                self.record_slice('niri-pam', 2, instance=instance if name == 'niri-pam' else None)
+                if name == 'niri-smoke':
+                    shutil.rmtree(self.inputs / 'acceptance-slice-niri-smoke-100-p1-1')
+                    self.record_slice(name, attempt, instance=instance)
+                self.merge(attempt=2)
+                self.assertIn('shared instance across slice attempts', ' '.join(self.assert_failure_reports()['errors']))
+        for label, damage in (('unreadable', lambda path: path.write_text('{')),
+                              ('nameless', lambda path: path.write_text('{}')),
+                              ('symlink', lambda path: (path.unlink(), path.symlink_to(path.with_name('request.json'))))):
+            with self.subTest(receipt=label):
+                self.inputs = self.root / f'receipt-{label}'
+                self.populate(formatted=True)
+                damage(self.damage_record('niri-pam', 1, None) / 'instance.json')
+                self.record_slice('niri-pam', 2)
+                self.assertEqual(self.merge(attempt=2)['superseded'], [])
+                self.assert_failure_reports()
+
+    def test_only_an_unreadable_record_of_this_plan_is_superseded(self):
+        def linked(old):
+            (old / 'slice.json').symlink_to(old / 'summary.json')
+
+        def nested(old):
+            (old / 'copy').mkdir()
+            (old / 'copy/slice.json').write_text('{')
+
+        def twice(old):
+            shutil.copytree(old, self.inputs / 'again' / old.name)
+
+        def stale(old):
+            a.write(old / 'slice.json', dict(schema=1, slice='niri-pam', plan_identity='other', slice_attempt=1))
+
+        for label, change, message in (('linked', linked, 'symlink refused'), ('nested', nested, 'copy: '),
+                                       ('twice', twice, 'duplicate slice attempt'), ('stale', stale, 'stale plan identity')):
+            with self.subTest(case=label):
+                self.inputs = self.root / f'only-{label}'
+                self.populate(formatted=True)
+                change(self.damage_record('niri-pam', 1, None))
+                self.record_slice('niri-pam', 2)
+                if label == 'twice': (self.inputs / 'again/acceptance-slice-niri-pam-100-p1-1/slice.json').write_text('{')
+                self.merge(attempt=2)
+                self.assertIn(message, ' '.join(self.assert_failure_reports()['errors']))
+
     def test_old_plan_cannot_supply_missing_slice_on_full_rerun(self):
         self.populate(formatted=True)
         self.plan['attempt'] = '2'
@@ -231,11 +317,11 @@ class Contract(unittest.TestCase):
         paths = [self.record_slice('niri-smoke', attempt) / 'slice.json' for attempt in (2, 10)]
         for order in (paths, list(reversed(paths))):
             with self.subTest(order=order):
-                selected, errors, instances = a.select_latest_slices(order, self.plan, 10)
-                self.assertEqual(errors, [])
+                selected, errors, instances, superseded = a.select_latest_slices(order, self.plan, 10)
+                self.assertEqual((errors, superseded), ([], []))
                 self.assertEqual(selected['niri-smoke'][1]['slice_attempt'], 10)
                 self.assertEqual(len(set(instances)), 2)
-        _, errors, _ = a.select_latest_slices([paths[0], paths[0]], self.plan, 10)
+        _, errors, _, _ = a.select_latest_slices([paths[0], paths[0]], self.plan, 10)
         self.assertIn('duplicate slice attempt', ' '.join(errors))
 
     def test_artifact_name_must_match_record(self):
