@@ -206,6 +206,7 @@ foreach(probe IN ITEMS model quick pages desktop)
 endforeach()
 target_link_libraries(settings-quick-probe PRIVATE Qt6::QuickTest aerial-settings-resources)
 target_link_libraries(settings-desktop-probe PRIVATE aerial-settings-resources)
+target_compile_definitions(settings-desktop-probe PRIVATE AERIAL_SETTINGS_LOCK_COMMAND="${AERIAL_SETTINGS_BINDIR}/aerial-lock")
 # Relink the real settings entry point with offscreen input/desktop test seams.
 # Neither seam is linked into the installed application.
 add_executable(settings-close-app-probe "${AERIAL_LOCK_SOURCE}/settings/main.cpp" "${AERIAL_LOCK_SOURCE}/settings/tests/close-app.cpp")

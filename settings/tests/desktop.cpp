@@ -180,7 +180,7 @@ public:
             QString command; QStringList arguments; bool ignore = true;
             execs >> command >> arguments >> ignore; execs.endStructure();
             const bool one = execs.atEnd(); execs.endArray();
-            if (!one || !command.startsWith('/') || !command.endsWith("/bin/aerial-lock") || arguments != QStringList{command} || ignore) {
+            if (!one || command != AERIAL_SETTINGS_LOCK_COMMAND || arguments != QStringList{command} || ignore) {
                 bus.send(m.createErrorReply(QDBusError::InvalidArgs, "Unexpected lock command")); return true;
             }
             reply({QVariant::fromValue(QDBusObjectPath("/org/freedesktop/systemd1/job/1"))});
