@@ -523,6 +523,10 @@ private slots:
         fixture.controller->openSettingsFolder(); QTRY_COMPARE(finished.size(), 1);
         QVERIFY(fixture.controller->portal()->error().isEmpty());
         QTRY_VERIFY(!feedback->isVisible());
+        fixture.controller->openAboutTarget("docs"); QTRY_COMPARE(finished.size(), 2);
+        QVERIFY(peer.calls().contains("https://github.com/atmosphera-dev/aerial-lock#readme"));
+        fixture.controller->openAboutTarget("feedback"); QTRY_COMPARE(finished.size(), 3);
+        QVERIFY(peer.calls().contains("https://github.com/atmosphera-dev/aerial-lock/issues"));
         quick->close(); QTRY_VERIFY(!window.hasWindow());
     }
     void portals()

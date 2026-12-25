@@ -1080,8 +1080,8 @@ void SettingsController::openAboutTarget(const QString &target)
         if (target == "config" && QFileInfo(path).isAbsolute()) path = QFileInfo(path).absolutePath();
         id = portalClient.openFolder(path);
     } else if (target == "legal") id = portalClient.openLink("https://aerialscreensaver.github.io/legal.html");
-    else if (target == "docs") id = portalClient.openLink("https://github.com/alexindigo/aerial-lock#readme");
-    else if (target == "feedback") id = portalClient.openLink("https://github.com/alexindigo/aerial-lock/issues");
+    else if (target == "docs") id = portalClient.openLink("https://github.com/atmosphera-dev/aerial-lock#readme");
+    else if (target == "feedback") id = portalClient.openLink("https://github.com/atmosphera-dev/aerial-lock/issues");
     else return;
     if (id) aboutRequests[target] = id; else aboutRequests.remove(target);
     aboutErrors[target] = id ? QString() : portalClient.error();
