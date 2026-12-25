@@ -50,8 +50,20 @@ export QT_QPA_PLATFORM=wayland QSG_RHI_BACKEND=opengl QS_DISABLE_CRASH_HANDLER=1
 # With its default timeout Qt redraws about once a second while the monitor is
 # off. Without it OpenGL still waits at most 100 ms for a frame; Vulkan would not.
 export QT_WAYLAND_FRAME_CALLBACK_TIMEOUT=-1
-export QT_PLUGIN_PATH="$plugin_root${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-export QML_IMPORT_PATH="$shell_dir${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+# Qt splits these lists at ":" and has no way to escape one. A directory with a
+# colon in its path goes in through an open descriptor instead: Qt resolves it
+# back to the real path, so QML types keep the same identity.
+path_list_entry() {
+    entry=$1
+    [[ "$entry" == *:* ]] || return 0
+    local fd
+    exec {fd}<"$entry"
+    entry="/proc/self/fd/$fd"
+}
+path_list_entry "$plugin_root"
+export QT_PLUGIN_PATH="$entry${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+path_list_entry "$shell_dir"
+export QML_IMPORT_PATH="$entry${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 export QT_QPA_GENERIC_PLUGINS=AerialLockConnectionGuard,AerialLockSurfaceInput
 qs_path=$(command -v qs 2>/dev/null || true)
 if [[ -z "$qs_path" || ! -f "$qs_path" || ! -x "$qs_path" ]]; then

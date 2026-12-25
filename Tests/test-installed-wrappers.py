@@ -88,6 +88,47 @@ class InstalledWrappers(unittest.TestCase):
                 self.assertEqual(json.loads(receipt.read_text()), expected)
                 receipt.unlink()
 
+    def test_locker_bundle_path_reaches_qt_whole(self):
+        runner = shutil.which("qmltestrunner", path="/usr/lib/qt6/bin:/usr/lib64/qt6/bin:" + os.environ["PATH"])
+        self.assertIsNotNone(runner)
+        for name in ("profile", "profile:demo", "profile:demo\n"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory(prefix="aerial-runner-") as directory:
+                root = Path(directory).resolve()
+                shell, plugins = root / name, root / ("plugins " + name)
+                for guard in ("ConnectionGuard", "SurfaceInput"):
+                    plugin = plugins / f"generic/libAerialLock{guard}.so"
+                    plugin.parent.mkdir(parents=True, exist_ok=True)
+                    plugin.touch()
+                module = shell / "AerialLock/BundleFixture"
+                module.mkdir(parents=True)
+                (module / "qmldir").write_text("module AerialLock.BundleFixture\nMarker 1.0 Marker.qml\n")
+                (module / "Marker.qml").write_text("import QtQuick\nItem { readonly property url home: Qt.resolvedUrl('.') }\n")
+                (shell / "tst_bundle.qml").write_text(
+                    "import QtTest\nimport AerialLock.BundleFixture\n"
+                    "TestCase { name: 'Bundle'; Marker { id: marker }\n"
+                    "    function test_type_keeps_its_real_path() {\n"
+                    "        compare(String(marker.home), String(Qt.resolvedUrl('AerialLock/BundleFixture/'))) } }\n")
+                # Stands in for qs, but the QML engine that reads the paths is Qt's own.
+                qs = root / "bin/qs"
+                qs.parent.mkdir()
+                qs.write_text("#!/usr/bin/env bash\n"
+                              "[[ $1 == -p ]] || exit 9\n"
+                              "IFS=: read -r -d '' -a entries < <(printf '%s\\0' \"$QT_PLUGIN_PATH\")\n"
+                              "for entry in \"${entries[@]}\"; do realpath -z -- \"$entry\"; done > \"$RECEIPT\"\n"
+                              "unset QT_QPA_GENERIC_PLUGINS QT_PLUGIN_PATH\n"
+                              "export QT_QPA_PLATFORM=offscreen\n"
+                              "exec \"$QMLTESTRUNNER\" -input \"$2/tst_bundle.qml\"\n")
+                qs.chmod(0o700)
+                receipt = root / "plugin-paths"
+                env = {k: v for k, v in os.environ.items() if k not in ("QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QT_PLUGIN_PATH")}
+                env.update(PATH=str(qs.parent) + os.pathsep + os.environ["PATH"], XDG_RUNTIME_DIR=str(root),
+                           RECEIPT=str(receipt), QMLTESTRUNNER=runner)
+                result = subprocess.run(["bash", str(source / "Scripts/aerial-lock-run"), "--shell-dir", str(shell),
+                                         "--plugin-root", str(plugins)],
+                                        env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(receipt.read_bytes(), os.fsencode(plugins.resolve()) + b"\0")
+
     def test_source_fetch_compatibility(self):
         with tempfile.TemporaryDirectory(prefix="aerial-fetch-wrapper-") as directory:
             root = Path(directory)
