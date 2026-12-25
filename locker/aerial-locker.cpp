@@ -1,6 +1,7 @@
 #include "../common/async-dbus.h"
 #include "../common/lock-launcher.h"
 #include "../common/locker1-state.h"
+#include "../common/supervisor-query.h"
 #include "../native/session-identity.h"
 #include "../native/shell-dir.h"
 
@@ -67,6 +68,8 @@ public:
             if (m_launchGeneration == m_episodeGeneration)
                 launchFailed();
         });
+        m_queryRetry.setSingleShot(true);
+        connect(&m_queryRetry, &QTimer::timeout, this, [this] { querySupervisor(m_pendingQuery); });
     }
 
     ~Locker() override
@@ -113,6 +116,17 @@ signals:
     Q_SCRIPTABLE void Unlocked(const QString &request_id);
 
 private:
+    // One chain of queries. It ends when a signal or an owner change makes what
+    // it captured at the start stale, so no reply can override either.
+    struct SupervisorQuery {
+        QString owner;
+        quint64 generation = 0;
+        quint64 revision = 0;
+        bool legacy = false;
+        bool warned = false;
+        int retries = 0;
+    };
+
     int connectBus()
     {
         m_bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, ConnectionName);
@@ -165,6 +179,7 @@ private:
 
     void dropSubscription()
     {
+        m_queryRetry.stop();
         if (!m_episodeSubscription) return;
         m_bus.disconnect(m_owner, SupervisorPath, SupervisorInterface, EpisodeSignal,
                          m_episodeSubscription.get(), SLOT(observe(QString,QDBusMessage)));
@@ -190,6 +205,7 @@ private:
                 if (generation != m_episodeGeneration || owner != m_owner || signal.service() != owner)
                     return;
                 ++m_observationRevision;
+                m_queryRetry.stop();
                 applyOutcome(state);
             });
         if (!m_bus.connect(owner, SupervisorPath, SupervisorInterface, EpisodeSignal, QStringLiteral("s"),
@@ -197,31 +213,57 @@ private:
             qWarning("aerial-locker: cannot observe the supervisor");
             return;
         }
-        snapshotOutcome(owner, generation, false);
+        querySupervisor({owner, generation, m_observationRevision});
     }
 
-    void snapshotOutcome(const QString &owner, quint64 generation, bool legacy)
+    bool isCurrent(const SupervisorQuery &query) const
     {
-        auto request = QDBusMessage::createMethodCall(owner, SupervisorPath, SupervisorInterface,
-            legacy ? QStringLiteral("State") : QStringLiteral("Outcome"));
+        return query.generation == m_episodeGeneration && query.owner == m_owner
+            && query.revision == m_observationRevision;
+    }
+
+    void querySupervisor(const SupervisorQuery &query)
+    {
+        if (!isCurrent(query)) return;
+        auto request = QDBusMessage::createMethodCall(query.owner, SupervisorPath, SupervisorInterface,
+            query.legacy ? QStringLiteral("State") : QStringLiteral("Outcome"));
         request.setAutoStartService(false);
-        const auto revision = m_observationRevision;
         Aerial::AsyncDBus::watch(this, m_bus.asyncCall(request, SnapshotTimeoutMs),
-            [this, owner, generation, revision, legacy](const QDBusMessage &reply) {
+            [this, query](const QDBusMessage &reply) {
                 // A unique destination authenticates the reply path. Never
                 // let an earlier reply override a signal or owner change.
-                if (generation != m_episodeGeneration || owner != m_owner || revision != m_observationRevision)
-                    return;
-                if (!legacy && reply.errorName() == "org.freedesktop.DBus.Error.UnknownMethod") {
-                    snapshotOutcome(owner, generation, true);
-                } else if (reply.type() == QDBusMessage::ReplyMessage && reply.signature() == "s") {
-                    const QString outcome = reply.arguments().value(0).toString();
-                    if (legacy && (outcome == "ended" || outcome == "failed"))
-                        m_state.onSupervisorUnlocking();
-                    else
-                        applyOutcome(outcome);
-                }
+                if (isCurrent(query)) handleSupervisorReply(query, reply);
             });
+    }
+
+    void handleSupervisorReply(SupervisorQuery query, const QDBusMessage &reply)
+    {
+        const QString value = reply.signature() == "s" ? reply.arguments().value(0).toString() : QString();
+        switch (Aerial::classifySupervisorReply(query.legacy, reply.type(), reply.errorName(),
+                                                reply.signature(), value)) {
+        case Aerial::SupervisorReply::Apply:
+            applyOutcome(value);
+            return;
+        case Aerial::SupervisorReply::Stop:
+            m_state.onSupervisorUnlocking();
+            return;
+        case Aerial::SupervisorReply::FallBackToState:
+            query.legacy = true;
+            querySupervisor(query);
+            return;
+        case Aerial::SupervisorReply::Retry:
+            break;
+        }
+        if (reply.type() == QDBusMessage::ReplyMessage) {
+            if (query.legacy && value == "engaging") {
+                applyOutcome(value);
+            } else if (!query.warned) {
+                qWarning() << "aerial-locker: unexpected supervisor state:" << reply.signature() << value;
+                query.warned = true;
+            }
+        }
+        m_queryRetry.start(Aerial::supervisorRetryDelayMs(++query.retries));
+        m_pendingQuery = query;
     }
 
     void applyOutcome(const QString &outcome)
@@ -332,6 +374,8 @@ private:
     bool m_claimed = false;
     bool m_reconnecting = false;
     QTimer m_startGrace;
+    QTimer m_queryRetry;
+    SupervisorQuery m_pendingQuery;
     QList<QDBusMessage> m_waitingForLaunch;
     wl_display *m_display = nullptr;
 };
