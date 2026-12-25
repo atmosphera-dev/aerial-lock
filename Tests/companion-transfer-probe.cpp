@@ -57,9 +57,10 @@ extern "C" DIR *__wrap_fdopendir(int fd)
 // Qt's fork fallback releases a new child with this call. Dying here is the
 // worst moment for the parent.
 static bool dieAtChildRelease = false;
+enum WorkerStart { ReachedRelease = 70, Started, NotStarted };
 extern "C" int eventfd_write(int fd, eventfd_t value)
 {
-    if (dieAtChildRelease) _exit(0);
+    if (dieAtChildRelease) _exit(ReachedRelease);
     static const auto real = reinterpret_cast<int (*)(int, eventfd_t)>(dlsym(RTLD_NEXT, "eventfd_write"));
     return real(fd, value);
 }
@@ -1629,14 +1630,26 @@ private slots:
         const auto parent = fork();
         QVERIFY(parent >= 0);
         if (!parent) {
+            setpgid(0, 0);
             dieAtChildRelease = true;
+            const int input = open("/dev/null", O_RDONLY | O_CLOEXEC);
             LocalProbe worker(probe);
-            worker.start(open("/dev/null", O_RDONLY | O_CLOEXEC));
-            _exit(0);
+            worker.start(input);
+            const auto *process = worker.findChild<QProcess *>();
+            _exit(input >= 0 && process && process->processId() > 0 ? Started : NotStarted);
         }
-        int status = 0;
-        QCOMPARE(waitpid(parent, &status, 0), parent);
-        QVERIFY(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        // Its group holds a worker it leaves behind. Reap it only after the
+        // group is gone, so that its ID cannot belong to anyone else.
+        setpgid(parent, parent);
+        const auto cleanup = qScopeGuard([parent] {
+            killpg(parent, SIGKILL);
+            waitpid(parent, nullptr, 0);
+        });
+        siginfo_t result{};
+        QCOMPARE(waitid(P_PID, parent, &result, WEXITED | WNOWAIT), 0);
+        QCOMPARE(result.si_code, int(CLD_EXITED));
+        // It died while releasing the worker, or Qt needs no release and started it.
+        QVERIFY2(result.si_status == ReachedRelease || result.si_status == Started, qPrintable(QString::number(result.si_status)));
         close(held); // Only a worker stuck before its exec can still hold the lock.
         const int next = open(path.constData(), O_RDWR | O_CLOEXEC);
         const auto release = qScopeGuard([next] { close(next); });
