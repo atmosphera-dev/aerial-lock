@@ -31,8 +31,9 @@ On Arch Linux, install [aerial-lock from the AUR](https://aur.archlinux.org/pack
 On other distributions, [build from source](docs/reference.md#installation).
 
 Open **Aerial** from your app launcher to choose a theme and video sources.
-By default, automatic downloads start at your next login and use up to 10 GB
-of storage. You can change the limit or pause downloads in **Downloads**.
+By default, automatic downloads start at your next login and keep up to 10 GB
+of videos. You can change the limit or pause downloads in **Downloads**.
+Without systemd, [set Aerial to start with your compositor](docs/setup.md#content-companion-startup).
 
 Run `aerial-lock` to try it. Once you've unlocked with your password,
 [set up a keyboard shortcut or automatic locking](docs/setup.md).
