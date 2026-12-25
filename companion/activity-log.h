@@ -4,6 +4,7 @@
 #include "../common/acquisition-outcome.h"
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -41,8 +42,14 @@ public:
     bool clear();
     Page page(quint64 before, uint limit) const;
     bool seedFrom(const QJsonObject &jobs, const QJsonObject &sourceNames = {});
+    // One batch file per job. Its name says whether the job has committed, so
+    // a committed batch is owed to the log however long that takes.
     bool stage(const QString &jobId, const QJsonArray &records);
-    bool recoverStaged(const QJsonObject &jobs);
+    bool commitStaged(const QString &jobId);
+    bool replay(bool *changed = nullptr);
+    // Settle batches left by an interrupted run, then replay the committed ones.
+    bool recoverStaged(const QJsonObject &jobs, bool *changed = nullptr);
+    static qsizetype replayStart(const QJsonArray &records, const QSet<QString> &stored);
     static QJsonObject coalesceIncident(const QJsonObject &open, const QJsonObject &next);
     static QJsonArray fromJob(const QString &receipt, const QJsonObject &job, const QJsonObject &sourceNames = {},
                               bool legacySeed = false);
@@ -60,11 +67,23 @@ private:
     QJsonArray readSegment(const QString &name, State *state, FileState &status) const;
     bool writeSegment(const QString &name, const QJsonArray &rows) const;
     QString unreadableName(const QString &name) const;
-    bool setAside(const QString &name, const struct stat &identity) const;
+    bool setAside(const QString &name, const struct stat &identity, const char *reason = "Unreadable Activity file") const;
     bool repairSegment(const QString &name, const File &damaged, const QJsonArray &rows, State *state) const;
     bool appendRecord(const QJsonObject &record, State &state, bool *changed = nullptr);
     bool writeRecord(const QString &name, const QJsonObject &record, State &state, bool rewrite);
     bool removeOwned(const QString &name) const;
+    struct Batch {
+        QString name, job;
+        QJsonArray records;
+        struct stat identity{};
+        qint64 at = 0, order = 0;
+    };
+    QStringList batchNames(const QString &prefix) const;
+    QStringList pendingNames() const;
+    FileState readBatch(const QString &name, Batch &batch) const;
+    QSet<QString> storedEvents(State &state) const;
+    bool replayCommitted(State &state, bool *changed);
+    bool clearBatches() const;
     const QString root;
     mutable std::unique_ptr<OwnedDirectory> activity;
 };

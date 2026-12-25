@@ -116,7 +116,10 @@ void TransferQueue::start()
     if (running) return;
     running = true;
     const auto saved = state.jobs();
-    if (activity.seedFrom(saved, activitySourceNames()) && activity.recoverStaged(saved)) emit activityChanged();
+    // A failed import must not hold back the batches that finished jobs are owed.
+    const bool seeded = activity.seedFrom(saved, activitySourceNames());
+    bool replayed = false;
+    if ((activity.recoverStaged(saved, &replayed) && seeded) || replayed) emit activityChanged();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         if (!terminal(it.value().toObject())) pending.append(it.key());
     std::sort(pending.begin(), pending.end(), [&saved](const QString &a, const QString &b) {
@@ -593,11 +596,12 @@ void TransferQueue::save(std::function<void()> continuation)
 void TransferQueue::retryPersistence()
 {
     if (!afterPersistence) return;
-    const auto records = terminal(current) ? ActivityLog::fromJob(active, current, activitySourceNames()) : QJsonArray{};
+    const bool ending = terminal(current);
+    const auto records = ending ? ActivityLog::fromJob(active, current, activitySourceNames()) : QJsonArray{};
     // Write the activity intent before the terminal receipt is visible. The
     // receipt is still the authority; on restart only a committed job replays.
-    bool staged = !records.isEmpty() && activity.stage(active, records);
-    if (!records.isEmpty() && !staged && activity.recoverStaged(state.jobs())) staged = activity.stage(active, records);
+    // Staging nothing withdraws what an earlier attempt to end this job staged.
+    const bool staged = ending && activity.stage(active, records);
     if (!state.saveJob(active, current)) {
         if (state.capacityExceeded()) {
             // A permanently oversized transition cannot be retried like ENOSPC.
@@ -625,8 +629,13 @@ void TransferQueue::retryPersistence()
     persistenceTimer.stop();
     auto continuation = std::move(afterPersistence);
     afterPersistence = {};
-    if (staged && activity.recoverStaged(state.jobs())) emit activityChanged();
-    else if (!records.isEmpty()) qWarning("Could not record completed job in Activity");
+    if (ending) {
+        const bool committed = !records.isEmpty() && staged && activity.commitStaged(active);
+        bool replayed = false;
+        const bool stored = activity.replay(&replayed);
+        if (!records.isEmpty() && !(committed && stored)) qWarning("Could not record completed job in Activity");
+        if (replayed) emit activityChanged();
+    }
     emit jobChanged(active);
     continuation();
 }

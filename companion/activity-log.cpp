@@ -1,4 +1,5 @@
 #include "activity-log.h"
+#include "../common/content-snapshot.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -16,7 +17,10 @@
 namespace Aerial {
 namespace {
 constexpr auto marker = ".seeded";
-constexpr auto pending = ".pending";
+constexpr auto legacyPending = ".pending"; // The single batch of releases up to 0.5.3.
+constexpr auto pendingPrefix = ".pending-";
+constexpr auto committedPrefix = ".committed-";
+constexpr auto receiptsFile = "planner-v1.json";
 constexpr auto stateFile = "state.json";
 
 quint64 stateCounter(const QJsonObject &object, const QString &json, const QString &name)
@@ -87,6 +91,24 @@ std::optional<QJsonArray> documentRecords(const QByteArray &bytes)
     const auto records = document.value("records");
     if (document.value("schema") != 1 || !records.isArray()) return {};
     return records.toArray();
+}
+
+// A batch also carries recoveries, and its rows have no cursor yet.
+bool validBatchRow(QJsonObject row)
+{
+    if (!row.value("recovery").toBool()) {
+        row["id"] = "1";
+        return validRow(row);
+    }
+    const auto scope = strings(row.value("scope"));
+    return row.value("outcome").isString() && row.value("lastAt").toInteger(-1) >= 0
+        && row.value("scope").isArray() && scope == canonicalOutcomeScope(scope)
+        && (!row.contains("targets") || row.value("targets").isArray());
+}
+
+QString batchName(const char *prefix, const QString &jobId)
+{
+    return prefix + contentDigest(jobId.toUtf8());
 }
 
 QJsonArray validRows(const QJsonArray &rows)
@@ -258,11 +280,11 @@ QString ActivityLog::unreadableName(const QString &name) const
     return candidate;
 }
 
-bool ActivityLog::setAside(const QString &name, const struct stat &identity) const
+bool ActivityLog::setAside(const QString &name, const struct stat &identity, const char *reason) const
 {
     const auto kept = unreadableName(name);
     if (!activity->rename(name, kept, &identity)) return false;
-    qWarning("Unreadable Activity file preserved as %s", qPrintable(kept));
+    qWarning("%s preserved as %s", reason, qPrintable(kept));
     return true;
 }
 
@@ -348,7 +370,8 @@ ActivityLog::Page ActivityLog::page(quint64 before, uint limit) const
 bool ActivityLog::append(const QJsonObject &record, bool *changed)
 {
     Session session(*this);
-    return session.state && appendRecord(record, *session.state, changed);
+    // Older jobs first: a late failure must not reopen what this row resolves.
+    return session.state && replayCommitted(*session.state, changed) && appendRecord(record, *session.state, changed);
 }
 
 bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *changed)
@@ -441,21 +464,126 @@ bool ActivityLog::clear()
     auto &state = *session.state;
     state.historyId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (!advanceGeneration(state) || !activity->replace(marker, "1\n")) return false;
-    bool cleared = removeOwned(pending);
+    bool cleared = clearBatches();
     for (const auto &name : segments()) if (!removeOwned(name)) cleared = false;
     return cleared;
+}
+
+QStringList ActivityLog::batchNames(const QString &prefix) const
+{
+    static const QRegularExpression digest(R"(\A[0-9a-f]{64}\z)");
+    QStringList names;
+    for (const auto &name : QDir(activity->path()).entryList({prefix + '*'},
+             QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name))
+        if (digest.match(name.mid(prefix.size())).hasMatch()) names.append(name);
+    return names;
+}
+
+QStringList ActivityLog::pendingNames() const
+{
+    auto names = batchNames(pendingPrefix);
+    names.append(legacyPending);
+    return names;
+}
+
+ActivityLog::FileState ActivityLog::readBatch(const QString &name, Batch &batch) const
+{
+    const auto file = classify(name, [&](const QByteArray &bytes) {
+        const auto document = QJsonDocument::fromJson(bytes).object();
+        const auto records = documentRecords(bytes);
+        batch.job = document.value("job").toString();
+        if (!records || batch.job.isEmpty() || (name != legacyPending && !name.endsWith(batchName("-", batch.job)))) return false;
+        batch.records = *records;
+        batch.order = document.value("order").toInteger();
+        for (const auto &record : *records) batch.at = std::max(batch.at, record.toObject().value("lastAt").toInteger());
+        return true;
+    });
+    batch.name = name;
+    batch.identity = file.identity;
+    return file.state;
 }
 
 bool ActivityLog::stage(const QString &jobId, const QJsonArray &records)
 {
     const Session session(*this);
     if (session.fd < 0) return false;
-    struct stat identity{};
-    const auto status = activity->inspect(pending, identity);
-    if (status == OwnedDirectory::Entry::Unsafe) return false;
-    const auto data = QJsonDocument(QJsonObject{{"schema", 1}, {"job", jobId}, {"records", records}}).toJson(QJsonDocument::Compact);
-    if (status == OwnedDirectory::Entry::File) return activity->read(pending, identity.st_size) == data;
-    return activity->replace(pending, data);
+    const auto name = batchName(pendingPrefix, jobId);
+    // An uncommitted job can still end differently, so its latest records win.
+    if (records.isEmpty()) return removeOwned(name);
+    // Receipts have whole seconds. Keep the order of jobs that share one.
+    qint64 order = 1;
+    for (const auto &prior : batchNames(committedPrefix)) {
+        Batch batch;
+        if (readBatch(prior, batch) == FileState::Valid) order = std::max(order, batch.order + 1);
+    }
+    return activity->replace(name, QJsonDocument(QJsonObject{{"schema", 1}, {"job", jobId}, {"order", order},
+        {"records", records}}).toJson(QJsonDocument::Compact));
+}
+
+bool ActivityLog::commitStaged(const QString &jobId)
+{
+    const Session session(*this);
+    return session.fd >= 0 && activity->rename(batchName(pendingPrefix, jobId), batchName(committedPrefix, jobId));
+}
+
+bool ActivityLog::replay(bool *changed)
+{
+    Session session(*this);
+    return session.state && replayCommitted(*session.state, changed);
+}
+
+QSet<QString> ActivityLog::storedEvents(State &state) const
+{
+    QSet<QString> events;
+    for (const auto &name : segments()) {
+        auto status = FileState::Absent;
+        for (const auto &row : readSegment(name, &state, status))
+            for (const auto &event : strings(row.toObject().value("events"))) events.insert(event);
+    }
+    return events;
+}
+
+qsizetype ActivityLog::replayStart(const QJsonArray &records, const QSet<QString> &stored)
+{
+    // Rows are stored in order. Everything up to the last stored one has been
+    // applied; repeating its recoveries would resolve this job's own problems.
+    for (qsizetype i = records.size(); i > 0; --i)
+        for (const auto &event : strings(records.at(i - 1).toObject().value("events")))
+            if (stored.contains(event)) return i;
+    return 0;
+}
+
+bool ActivityLog::replayCommitted(State &state, bool *changed)
+{
+    QList<Batch> batches;
+    for (const auto &name : batchNames(committedPrefix)) {
+        Batch batch;
+        switch (readBatch(name, batch)) {
+        case FileState::Valid: batches.append(batch); break;
+        case FileState::Absent: break;
+        case FileState::Damaged: if (!setAside(name, batch.identity)) return false; break;
+        // It may hold older rows than any other batch, so the others wait.
+        case FileState::Unavailable: return false;
+        // Never ours, so it owes the log nothing.
+        case FileState::Unsafe: qWarning("Ignoring unsafe Activity batch %s", qPrintable(name)); break;
+        }
+    }
+    if (batches.isEmpty()) return true;
+    std::sort(batches.begin(), batches.end(), [](const Batch &a, const Batch &b) {
+        return a.at != b.at ? a.at < b.at : a.order != b.order ? a.order < b.order : a.name < b.name;
+    });
+    const auto stored = storedEvents(state);
+    for (const auto &batch : std::as_const(batches)) {
+        for (auto i = replayStart(batch.records, stored); i < batch.records.size(); ++i) {
+            const auto row = batch.records.at(i).toObject();
+            if (validBatchRow(row) && !appendRecord(row, state, changed)) return false;
+        }
+        const bool intact = std::all_of(batch.records.begin(), batch.records.end(),
+            [](const QJsonValue &row) { return validBatchRow(row.toObject()); });
+        if (!(intact ? activity->remove(batch.name, batch.identity) : setAside(batch.name, batch.identity))) return false;
+        if (changed) *changed = true;
+    }
+    return true;
 }
 
 bool ActivityLog::removeOwned(const QString &name) const
@@ -470,21 +598,50 @@ bool ActivityLog::removeOwned(const QString &name) const
     return false;
 }
 
-bool ActivityLog::recoverStaged(const QJsonObject &jobs)
+bool ActivityLog::recoverStaged(const QJsonObject &jobs, bool *changed)
 {
     Session session(*this);
-    if (!session.state) return false;
-    QJsonObject staged;
-    const auto file = classify(pending, [&staged](const QByteArray &bytes) {
-        staged = QJsonDocument::fromJson(bytes).object();
-        return documentRecords(bytes) && !staged.value("job").toString().isEmpty();
-    });
-    if (file.state == FileState::Absent) return true;
-    if (file.state == FileState::Damaged) return setAside(pending, file.identity);
-    if (file.state != FileState::Valid) return false;
-    if (jobs.value(staged.value("job").toString()).toObject().contains("finishedAt"))
-        for (const auto &row : staged.value("records").toArray()) if (!appendRecord(row.toObject(), *session.state)) return false;
-    return removeOwned(pending);
+    if (session.fd < 0) return false;
+    bool settled = true;
+    for (const auto &name : pendingNames()) {
+        Batch batch;
+        const auto status = readBatch(name, batch);
+        if (status == FileState::Absent) continue;
+        if (status == FileState::Damaged) settled &= setAside(name, batch.identity);
+        else if (status != FileState::Valid) settled = false;
+        else if (!jobs.contains(batch.job)) settled &= setAside(name, batch.identity, "Activity of a job without a receipt");
+        else if (jobs.value(batch.job).toObject().contains("finishedAt"))
+            settled &= activity->rename(name, batchName(committedPrefix, batch.job), &batch.identity);
+        else settled &= activity->remove(name, batch.identity);
+    }
+    return session.state && replayCommitted(*session.state, changed) && settled;
+}
+
+bool ActivityLog::clearBatches() const
+{
+    // A batch whose job has not committed belongs to the history after this
+    // clear. Only the receipts can tell; without them, keep every such batch.
+    QSet<QString> uncommitted;
+    const OwnedDirectory planner(root);
+    struct stat identity{};
+    bool known = planner.inspect(receiptsFile, identity) == OwnedDirectory::Entry::Absent;
+    if (!known) {
+        const auto document = QJsonDocument::fromJson(planner.read(receiptsFile, identity.st_size, &known)).object();
+        known = known && !document.isEmpty();
+        const auto jobs = document.value("jobs").toObject();
+        for (auto it = jobs.begin(); it != jobs.end(); ++it)
+            if (!it.value().toObject().contains("finishedAt")) uncommitted.insert(batchName(pendingPrefix, it.key()));
+    }
+    bool cleared = true;
+    for (const auto &name : batchNames(committedPrefix)) cleared &= removeOwned(name);
+    for (const auto &name : pendingNames()) {
+        Batch batch;
+        const bool keep = name == legacyPending
+            ? readBatch(name, batch) == FileState::Valid && (!known || uncommitted.contains(batchName(pendingPrefix, batch.job)))
+            : !known || uncommitted.contains(name);
+        if (!keep) cleared &= removeOwned(name);
+    }
+    return cleared;
 }
 
 QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, const QJsonObject &sourceNames, bool legacySeed)

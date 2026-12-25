@@ -122,6 +122,14 @@ static QStringList activityIds(const QJsonArray &rows)
     return ids;
 }
 
+// The receipt that produced each row, newest first.
+static QStringList activityReceipts(const QJsonArray &rows)
+{
+    QStringList receipts;
+    for (const auto &row : rows) receipts.append(row.toObject().value("events").toArray().first().toString().section(':', 0, 0));
+    return receipts;
+}
+
 // Run one operation in a child that dies at its nth fsync, on either side of
 // each durable change. Returns false once the operation finishes without dying.
 static bool crashAtSync(int nth, const std::function<void()> &operation)
@@ -1054,6 +1062,269 @@ private slots:
         const auto rows = ActivityLog(paths.state).page(0, 10).rows;
         QCOMPARE(rows.size(), 1);
         QVERIFY(rows.first().toObject().value("events").toArray().first().toString().startsWith(second));
+    }
+
+    void activityKeepsJobsFinishedWhileBlocked_data()
+    {
+        QTest::addColumn<bool>("restart");
+        QTest::newRow("restart") << true;
+        QTest::newRow("next-job") << false;
+    }
+
+    void activityKeepsJobsFinishedWhileBlocked()
+    {
+        QFETCH(bool, restart);
+        QTemporaryDir directory;
+        HttpFixture server;
+        server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths);
+        CacheStore cache(paths.cache);
+        HttpTransport network;
+        const auto clock = [] { return 100000; }; // Every job ends in the same second.
+        auto state = std::make_unique<PlannerState>(paths.state, clock, [] { return 0; });
+        auto queue = std::make_unique<TransferQueue>(config, cache, *state, network, probe, QByteArray(), clock);
+        queue->start();
+        const auto metadata = paths.state + "/activity/state.json", parked = directory.filePath("parked");
+        QVERIFY(QFile::rename(metadata, parked) && QDir().mkdir(metadata));
+
+        const auto check = queue->refresh();
+        QTRY_VERIFY(ended(*queue, check));
+        const auto download = queue->acquire();
+        QTRY_VERIFY(ended(*queue, download));
+        QCOMPARE(queue->job(check).value("state"), "succeeded");
+        QCOMPARE(queue->job(download).value("state"), "succeeded");
+        QCOMPARE(state->jobs().value(download).toObject().value("downloaded"), 1);
+        QCOMPARE(cache.entries().size(), 1);
+        QVERIFY(!ActivityLog(paths.state).page(0, 10).ok);
+
+        QVERIFY(QDir().rmdir(metadata) && QFile::rename(parked, metadata));
+        QStringList expected{download, check};
+        if (restart) {
+            queue.reset();
+            state.reset();
+            state = std::make_unique<PlannerState>(paths.state, clock, [] { return 0; });
+            queue = std::make_unique<TransferQueue>(config, cache, *state, network, probe, QByteArray(), clock);
+            queue->start();
+        } else {
+            expected.prepend(queue->refresh());
+            QTRY_VERIFY(ended(*queue, expected.first()));
+        }
+        const auto page = ActivityLog(paths.state).page(0, 10);
+        QVERIFY(page.ok);
+        QCOMPARE(activityReceipts(page.rows), expected);
+    }
+
+    void activityReplaysCommittedBatchAfterReceiptExpiry()
+    {
+        QTemporaryDir directory;
+        HttpFixture server;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths);
+        CacheStore cache(paths.cache);
+        HttpTransport network;
+        qint64 now = 100000;
+        const auto clock = [&now] { return now; };
+        auto state = std::make_unique<PlannerState>(paths.state, clock, [] { return 0; });
+        auto queue = std::make_unique<TransferQueue>(config, cache, *state, network, probe, QByteArray(), clock);
+        queue->start();
+        const auto metadata = paths.state + "/activity/state.json", parked = directory.filePath("parked");
+        QVERIFY(QFile::rename(metadata, parked) && QDir().mkdir(metadata));
+        const auto expired = queue->refresh();
+        QTRY_VERIFY(ended(*queue, expired));
+        now += 8 * 86400;
+        const auto recent = queue->refresh();
+        QTRY_VERIFY(ended(*queue, recent));
+        QVERIFY(!state->jobs().contains(expired));
+        QVERIFY(QDir().rmdir(metadata) && QFile::rename(parked, metadata));
+        ActivityLog(paths.state).stage("never-committed", {cleanupRow("never-committed", 1)});
+        queue.reset();
+        state.reset();
+        state = std::make_unique<PlannerState>(paths.state, clock, [] { return 0; });
+        queue = std::make_unique<TransferQueue>(config, cache, *state, network, probe, QByteArray(), clock);
+        queue->start();
+        const auto page = ActivityLog(paths.state).page(0, 10);
+        QVERIFY(page.ok);
+        QCOMPARE(activityReceipts(page.rows), (QStringList{recent, expired}));
+        QCOMPARE(keptCopies(paths.state, ".pending-" + contentDigest("never-committed")).size(), 1);
+    }
+
+    void activityStoresValidRowsOfDamagedBatch()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const QJsonObject finished{{"finishedAt", 1}};
+        const QJsonArray records{cleanupRow("bad-1", 1), QJsonObject{{"outcome", "disk-full"}}, cleanupRow("bad-2", 1)};
+        QVERIFY(log.stage("bad", records));
+        QVERIFY(log.recoverStaged({{"bad", finished}}));
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), (QStringList{"bad-2", "bad-1"}));
+        const auto kept = keptCopies(root.path(), ".committed-" + contentDigest("bad"));
+        QCOMPARE(kept.size(), 1);
+        QCOMPARE(QJsonDocument::fromJson(kept.first()).object().value("records").toArray(), records);
+        QVERIFY(log.stage("later", {cleanupRow("later", 2)}));
+        QVERIFY(log.recoverStaged({{"bad", finished}, {"later", finished}}));
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), (QStringList{"later", "bad-2", "bad-1"}));
+    }
+
+    void activityReplayStartsAfterTheLastStoredRow()
+    {
+        const QJsonArray records{QJsonObject{{"recovery", true}}, QJsonObject{{"events", QJsonArray{"a"}}},
+            QJsonObject{{"recovery", true}}, QJsonObject{{"events", QJsonArray{"b"}}}};
+        QCOMPARE(ActivityLog::replayStart(records, {}), 0);
+        QCOMPARE(ActivityLog::replayStart(records, {"other"}), 0);
+        QCOMPARE(ActivityLog::replayStart(records, {"a"}), 2);
+        QCOMPARE(ActivityLog::replayStart(records, {"a", "b"}), 4);
+        QCOMPARE(ActivityLog::replayStart({}, {"a"}), 0);
+    }
+
+    void activityBatchesSurviveCrashes_data()
+    {
+        QTest::addColumn<bool>("whileRecovering");
+        QTest::newRow("finishing-job") << false;
+        QTest::newRow("replaying-at-start") << true;
+    }
+
+    void activityBatchesSurviveCrashes()
+    {
+        QFETCH(bool, whileRecovering);
+        const auto at = QDateTime(QDate(2026, 1, 15), QTime(12, 0)).toSecsSinceEpoch();
+        const auto id = contentDigest("job"), earlier = contentDigest("earlier");
+        const QJsonObject running{{"kind", "manual"}, {"state", "downloading"}};
+        // It downloads a clip, which resolves the earlier problem, then fills the disk again.
+        const QJsonObject finished{{"kind", "manual"}, {"state", "failed"}, {"errorCode", "DiskPressure"}, {"outcome", "disk-full"},
+            {"scope", QJsonArray{"cache"}}, {"finishedAt", at}, {"downloadedClips", QJsonArray{QJsonObject{{"key", "clip"}, {"sourceId", "one"}}}}};
+        const auto records = ActivityLog::fromJob(id, finished);
+        int crashes = 0, committed = 0;
+        for (bool crashed = true; crashed; ) {
+            QTemporaryDir root;
+            ActivityLog log(root.path());
+            auto before = finished;
+            before["finishedAt"] = at - 60;
+            before.remove("downloadedClips");
+            QVERIFY(log.append(ActivityLog::fromJob(earlier, before).last().toObject()));
+            const auto planner = [&] { return std::make_unique<PlannerState>(root.path(), [at] { return at; }, [] { return 0; }); };
+            QVERIFY(planner()->saveJob(id, running));
+            const auto finish = [&] {
+                ActivityLog child(root.path());
+                const auto state = planner();
+                if (!child.stage(id, records) || !state->saveJob(id, finished) || !child.commitStaged(id)) _exit(1);
+                if (!whileRecovering) child.replay();
+            };
+            const auto recover = [&] { ActivityLog(root.path()).recoverStaged(planner()->jobs()); };
+            if (whileRecovering) QVERIFY(!crashAtSync(1000, finish));
+            crashed = crashAtSync(crashes + 1, whileRecovering ? std::function<void()>(recover) : finish);
+            if (crashed) ++crashes;
+            recover();
+            recover(); // Once settled, starting again changes nothing.
+            const bool saved = planner()->jobs().value(id).toObject().contains("finishedAt");
+            committed += saved;
+            const auto page = log.page(0, 10);
+            QVERIFY(page.ok);
+            QCOMPARE(activityReceipts(page.rows), saved ? (QStringList{id, id, earlier}) : QStringList{earlier});
+            QCOMPARE(page.rows.last().toObject().value("open").toBool(), !saved);
+            if (saved) {
+                QCOMPARE(page.rows.first().toObject().value("outcome"), "disk-full");
+                QCOMPARE(page.rows.first().toObject().value("open"), true);
+                QCOMPARE(page.rows.at(1).toObject().value("outcome"), "downloaded");
+            }
+            for (const auto &row : page.rows) QCOMPARE(row.toObject().value("count"), 1);
+            for (const auto &name : activityFiles(root.path()).keys()) QVERIFY2(!name.startsWith(".pending") && !name.startsWith(".committed"), qPrintable(name));
+        }
+        QVERIFY(crashes > 0 && committed > 0);
+        if (!whileRecovering) QVERIFY(committed <= crashes); // Some of them came before the commit.
+        qInfo() << "ACTIVITY_BATCH_CRASH_POINTS" << crashes << "committed" << committed;
+    }
+
+    void activitySettlesTheSingleBatchOfOlderReleases()
+    {
+        const auto legacy = [](const QString &job) {
+            return QJsonDocument(QJsonObject{{"schema", 1}, {"job", job}, {"records", QJsonArray{cleanupRow(job, 1)}}}).toJson(QJsonDocument::Compact);
+        };
+        const QJsonObject jobs{{"finished", QJsonObject{{"finishedAt", 1}}}, {"running", QJsonObject{}}};
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const OwnedDirectory files(root.filePath("activity"));
+        QVERIFY(files.replace(".pending", legacy("finished")));
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(log.recoverStaged(jobs));
+            QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{"finished"});
+            QVERIFY(!activityFiles(root.path()).contains(".pending"));
+        }
+        QVERIFY(files.replace(".pending", legacy("running")));
+        QVERIFY(log.recoverStaged(jobs));
+        QVERIFY(keptCopies(root.path(), ".pending").isEmpty());
+        QVERIFY(files.replace(".pending", legacy("unknown")));
+        QVERIFY(log.recoverStaged(jobs));
+        QCOMPARE(keptCopies(root.path(), ".pending"), QList<QByteArray>{legacy("unknown")});
+        QVERIFY(files.replace(".pending", "{broken"));
+        QVERIFY(log.recoverStaged(jobs));
+        QVERIFY(keptCopies(root.path(), ".pending").contains("{broken"));
+        QVERIFY(!activityFiles(root.path()).contains(".pending"));
+        QCOMPARE(log.page(0, 10).rows.size(), 1);
+    }
+
+    void activityReplaysOlderJobsBeforeNewRows()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const auto at = QDateTime(QDate(2026, 1, 15), QTime(12, 0)).toSecsSinceEpoch();
+        const auto failure = ActivityLog::fromJob("failed", {{"kind", "manual"}, {"state", "failed"}, {"errorCode", "DiskPressure"}, {"finishedAt", at}});
+        QVERIFY(log.stage("failed", failure));
+        QVERIFY(log.commitStaged("failed"));
+        QVERIFY(log.append(QJsonObject{{"outcome", "ready"}, {"recovery", true}, {"lastAt", at + 1}, {"scope", QJsonArray{"cache"}}}));
+        const auto rows = log.page(0, 10).rows;
+        QCOMPARE(activityReceipts(rows), QStringList{"failed"});
+        QCOMPARE(rows.first().toObject().value("open"), false);
+    }
+
+    void activityWithdrawsBatchOfJobThatEndsDifferently()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.stage("job", {cleanupRow("first-ending", 1)}));
+        QVERIFY(log.stage("job", {cleanupRow("second-ending", 1)}));
+        QVERIFY(log.stage("cancelled", {cleanupRow("cancelled", 1)}));
+        QVERIFY(log.stage("cancelled", {}));
+        QVERIFY(!log.commitStaged("cancelled"));
+        QVERIFY(log.commitStaged("job"));
+        QVERIFY(log.replay());
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{"second-ending"});
+    }
+
+    void activityClearKeepsOnlyUncommittedBatches()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const auto running = contentDigest("running"), finished = contentDigest("finished"), committed = contentDigest("committed");
+        {
+            PlannerState state(root.path(), [] { return 100; }, [] { return 0; });
+            QVERIFY(state.saveJob(running, {{"state", "downloading"}}));
+            QVERIFY(state.saveJob(finished, {{"finishedAt", 100}}));
+            QVERIFY(state.saveJob(committed, {{"finishedAt", 100}}));
+        }
+        for (const auto &job : {running, finished, committed, QString("expired")}) QVERIFY(log.stage(job, {cleanupRow(job, 1)}));
+        QVERIFY(log.commitStaged(committed));
+        const OwnedDirectory files(root.filePath("activity"));
+        QVERIFY(files.replace(".pending", QJsonDocument(QJsonObject{{"schema", 1}, {"job", finished}, {"records", QJsonArray{}}}).toJson()));
+        QVERIFY(QFile::setPermissions(files.path() + "/.committed-" + contentDigest(committed.toUtf8()), {}));
+        QVERIFY(log.clear());
+        QStringList batches;
+        for (const auto &name : activityFiles(root.path()).keys())
+            if (name.startsWith(".pending") || name.startsWith(".committed")) batches.append(name);
+        QCOMPARE(batches, QStringList{".pending-" + contentDigest(running.toUtf8())});
+        QVERIFY(log.commitStaged(running));
+        QVERIFY(log.replay());
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{running});
+
+        // A link in a batch's place is never ours: ignored, and refused by clear.
+        const auto link = files.path() + "/.committed-" + contentDigest("link");
+        QVERIFY(files.replace("outside", "{}") && QFile::link(files.path() + "/outside", link));
+        QVERIFY(log.append(cleanupRow("beside-link", 1)));
+        QVERIFY(!log.clear());
+        QVERIFY(QFileInfo(link).isSymLink());
+        QVERIFY(log.page(0, 10).rows.isEmpty());
     }
 
     void posterSkipsDarkFirstFrame()
