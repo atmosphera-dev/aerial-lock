@@ -371,7 +371,7 @@ public:
                     }
                     if (mode == "chunked") {
                         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n" + extra + "\r\n");
-                        socket->write(QByteArray::number(body.size(), 16) + "\r\n" + body + "\r\n0\r\n\r\n");
+                        if (!head) socket->write(QByteArray::number(body.size(), 16) + "\r\n" + body + "\r\n0\r\n\r\n");
                     } else if (head && mode == "head-unknown") {
                         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\n" + extra + "\r\n");
                     } else {
@@ -5220,6 +5220,77 @@ private slots:
         QTRY_COMPARE(cache.entries().size(), 1);
         QVERIFY(cache.usage().bytes <= cap);
         QCOMPARE(overCap().value("open"), false);
+    }
+
+    void queueCapDeferralOutlastsFreeSpaceChanges()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "large"});
+        server.bodies["/large.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        const qint64 now = 100000;
+        PlannerState state(paths.state, [now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheFull");
+        QCOMPARE(cache.entries().size(), 1); QCOMPARE(jobs.size(), 1);
+        const auto requests = server.requests.size();
+        diskFixtureRoot = paths.cache;
+        const auto clearDiskFixture = qScopeGuard([] { diskFixtureRoot.clear(); });
+        // The cap blocks the clip, so free space alone changes nothing.
+        for (const quint64 space : {1000000, 0, 1000000, 4096}) {
+            diskFixtureBytes = space;
+            queue.evaluate(); queue.ensure();
+            QCOMPARE(queue.deferReason(), "CacheFull"); QCOMPARE(queue.outcome(), "cache-full");
+            QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), requests);
+        }
+        // Once the cap allows it, the drive is what blocks it.
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 1000000}}}}).ok());
+        QTRY_COMPARE(queue.deferReason(), "DiskPressure"); QCOMPARE(queue.outcome(), "disk-full");
+        QCOMPARE(jobs.size(), 2);
+        for (const quint64 space : {4096, 100000}) {
+            diskFixtureBytes = space;
+            queue.evaluate(); queue.ensure();
+            QCOMPARE(queue.deferReason(), "DiskPressure"); QCOMPARE(jobs.size(), 2);
+        }
+        diskFixtureBytes = 1000000;
+        queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 2); QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 3);
+    }
+
+    void queueDefersUnknownLengthOverflowOnce()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        server.bodies["/one.mp4"] = QByteArray(300000, 'x');
+        server.modes["/one.mp4"] = "chunked"; // No request tells its length.
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        const qint64 now = 100000;
+        PlannerState state(paths.state, [now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 100000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheTooSmall");
+        QCOMPARE(queue.status(), "deferred"); QCOMPARE(queue.outcome(), "storage-limit");
+        QCOMPARE(jobs.size(), 1);
+        QCOMPARE(queue.job(jobs.first().first().toString()).value("totalKnown"), false);
+        QVERIFY(cache.usage().bytes <= 100000); QVERIFY(cache.entries().isEmpty());
+        const auto requests = server.requests.size();
+        for (int i = 0; i < 10; ++i) { queue.evaluate(); queue.ensure(); }
+        QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), requests);
+        const auto rows = ActivityLog(paths.state).page(0, 10).rows;
+        QCOMPARE(std::count_if(rows.begin(), rows.end(), [](const QJsonValue &row) {
+            return row.toObject().value("outcome") == "storage-limit" && row.toObject().value("count") == 1;
+        }), 1);
+
+        server.bodies["/one.mp4"] = media;
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 1000000}}}}).ok());
+        QTRY_COMPARE(cache.entries().size(), 1); QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 2);
     }
 
     void queueCapacityReaderWake()
