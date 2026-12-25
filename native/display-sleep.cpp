@@ -12,6 +12,31 @@ namespace {
 constexpr int cooldownMs = 500;
 constexpr int deadlineMs = 2000;
 constexpr char niriRequest[] = "{\"Action\":{\"PowerOffMonitors\":{}}}\n";
+
+// Alternatives, tried in order until the compositor accepts one.
+QList<QStringList> sleepCommands(SleepTarget::Kind kind) {
+    switch (kind) {
+    case SleepTarget::Hyprland:
+        // The form follows the running config's language: Lua (from 0.55, the
+        // only one from 0.57) or hyprlang. Each refuses the other's form.
+        return {QStringList{"dispatch", "hl.dsp.dpms({ action = \"off\" })"},
+                QStringList{"dispatch", "dpms", "off"}};
+    case SleepTarget::Sway:
+        return {QStringList{"--", "output", "*", "power", "off"}};
+    case SleepTarget::Niri:
+    case SleepTarget::None:
+        break;
+    }
+    return {};
+}
+
+// Null if the compositor accepted the command. hyprctl can exit 0 after a
+// refusal, so only the compositor's own reply counts there.
+const char *commandError(SleepTarget::Kind kind, bool exitedZero, const QByteArray &reply) {
+    if (kind == SleepTarget::Hyprland)
+        return exitedZero && reply.trimmed() == "ok" ? nullptr : "Hyprland did not accept the request";
+    return exitedZero ? nullptr : "compositor command failed";
+}
 }
 
 SleepTarget selectSleepTarget(const QProcessEnvironment &env) {
@@ -95,27 +120,38 @@ void DisplaySleep::finishSocket(const char *error) {
 
 bool DisplaySleep::startProcess(SleepTarget::Kind kind) {
     const bool hyprland = kind == SleepTarget::Hyprland;
-    const auto executable = QStandardPaths::findExecutable(
+    executable = QStandardPaths::findExecutable(
         hyprland ? QStringLiteral("hyprctl") : QStringLiteral("swaymsg"));
     if (executable.isEmpty()) {
         reportFailure(hyprland ? "hyprctl not found" : "swaymsg not found");
         return false;
     }
-    const QStringList arguments = hyprland ? QStringList{"dispatch", "dpms", "off"}
-                                          : QStringList{"--", "output", "*", "power", "off"};
+    commandKind = kind;
+    commands = sleepCommands(kind);
+    deadline.start(deadlineMs); // for all alternatives together
+    runNextCommand();
+    return true;
+}
+
+void DisplaySleep::runNextCommand() {
     process = new QProcess(this);
-    process->setStandardOutputFile(QProcess::nullDevice());
     process->setStandardErrorFile(QProcess::nullDevice());
     connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
             finishProcess("compositor command failed to start");
     });
     connect(process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        finishProcess(status == QProcess::NormalExit && code == 0 ? nullptr : "compositor command failed");
+        const auto *error = commandError(commandKind, status == QProcess::NormalExit && code == 0,
+                                         process->readAllStandardOutput());
+        // Once the deadline has passed nothing would bound another command.
+        if (error && deadline.isActive() && !commands.isEmpty()) {
+            process->deleteLater();
+            runNextCommand();
+            return;
+        }
+        finishProcess(error);
     });
-    deadline.start(deadlineMs);
-    process->start(executable, arguments);
-    return true;
+    process->start(executable, commands.takeFirst());
 }
 
 void DisplaySleep::finishProcess(const char *error) {

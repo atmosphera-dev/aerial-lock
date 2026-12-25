@@ -147,8 +147,10 @@ private:
             if (value == "locked" || value == "engaging") return;
             m_startGrace.start();
             Aerial::launchLock(this, m_bus, command(), m_shellDir, m_shellOverride,
-                               QStringLiteral("aerial-idle"), [this](bool started) {
-                if (!started) m_startGrace.stop();
+                               QStringLiteral("aerial-idle"), [this](Aerial::LaunchResult result) {
+                // Retry an unconfirmed launch too: a second supervisor steps
+                // aside, while a missed lock leaves the session open.
+                if (result != Aerial::LaunchResult::Started) m_startGrace.stop();
             });
         });
     }

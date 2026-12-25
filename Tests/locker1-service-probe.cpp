@@ -1,4 +1,5 @@
 #include "../native/session-identity.h"
+#include "systemd-peer.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
@@ -341,6 +342,46 @@ private slots:
         peer.state = "locked";
         QTRY_COMPARE_WITH_TIMEOUT(requestState("polled"), "secure", RetryWaitMs);
         QTRY_COMPARE(m_events, QStringList{"secured:polled"});
+        QVERIFY(stopLocker(locker));
+    }
+
+    void unansweredStartCanStillSecure()
+    {
+        QLocalServer display;
+        QVERIFY(listen(display, "stalled"));
+        SystemdPeer systemd;
+        QVERIFY(systemd.claim());
+        QProcess locker;
+        QVERIFY(startLocker(locker, display));
+        const auto reply = m_bus.asyncCall(method("LockRequest", {"stalled"}), RetryWaitMs);
+        QTRY_VERIFY_WITH_TIMEOUT(reply.isFinished(), RetryWaitMs);
+        QCOMPARE(systemd.requests, 1);
+        QVERIFY2(!reply.isError(), qPrintable(reply.error().name()));
+        QCOMPARE(requestState("stalled"), "pending");
+        // The lock arrives after the locker gave up waiting for the answer.
+        SupervisorPeer peer(display.fullServerName(), "stalled-supervisor");
+        QVERIFY(peer.claim());
+        QTRY_VERIFY(peer.outcomeCalls >= 1);
+        peer.publish("locked");
+        QTRY_COMPARE(requestState("stalled"), "secure");
+        QTRY_COMPARE(m_events, QStringList{"secured:stalled"});
+        QVERIFY(stopLocker(locker));
+    }
+
+    void refusedStartFails()
+    {
+        QLocalServer display;
+        QVERIFY(listen(display, "refused"));
+        SystemdPeer systemd("org.freedesktop.systemd1.UnitExists");
+        QVERIFY(systemd.claim());
+        QProcess locker;
+        QVERIFY(startLocker(locker, display));
+        const auto reply = m_bus.asyncCall(method("LockRequest", {"refused"}), RetryWaitMs);
+        QTRY_VERIFY_WITH_TIMEOUT(reply.isFinished(), RetryWaitMs);
+        QCOMPARE(systemd.requests, 1);
+        QCOMPARE(reply.error().name(), ContractInterface + ".Error.Failed");
+        QCOMPARE(requestState("refused"), "failed");
+        QCOMPARE(deliveredEvents(), QStringList());
         QVERIFY(stopLocker(locker));
     }
 

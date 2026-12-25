@@ -5,6 +5,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -78,21 +79,42 @@ private slots:
         QTest::addColumn<QByteArray>("environment");
         QTest::addColumn<QString>("tool");
         QTest::addColumn<QByteArray>("expected");
-        QTest::newRow("hyprland") << QByteArray("HYPRLAND_INSTANCE_SIGNATURE")
-            << QString("hyprctl") << QByteArray("dispatch\ndpms\noff\n");
-        QTest::newRow("sway") << QByteArray("SWAYSOCK")
-            << QString("swaymsg") << QByteArray("--\noutput\n*\npower\noff\n");
+        QTest::addColumn<QByteArray>("script");
+        QTest::addColumn<QByteArray>("warning");
+        const QByteArray hyprland("HYPRLAND_INSTANCE_SIGNATURE"), sway("SWAYSOCK");
+        const QByteArray lua("dispatch\nhl.dsp.dpms({ action = \"off\" })\n"), legacy("dispatch\ndpms\noff\n");
+        const QByteArray output("--\noutput\n*\npower\noff\n");
+        const QByteArray refused("DisplaySleep: Hyprland did not accept the request");
+        // Replies of Hyprland 0.57 and of 0.54 to the form each does not know.
+        QTest::newRow("hyprland-lua") << hyprland << QString("hyprctl") << lua
+            << QByteArray("case $2 in hl.*) echo ok;; *) echo 'error: 3 syntax error near off'; exit 7;; esac\n")
+            << QByteArray();
+        QTest::newRow("hyprland-legacy") << hyprland << QString("hyprctl") << lua + legacy
+            << QByteArray("case $2 in dpms) echo ok;; *) echo 'Invalid dispatcher';; esac\n") << QByteArray();
+        QTest::newRow("hyprland-refused") << hyprland << QString("hyprctl") << lua + legacy
+            << QByteArray("echo 'Invalid dispatcher'\n") << refused;
+        QTest::newRow("hyprland-silent") << hyprland << QString("hyprctl") << lua + legacy
+            << QByteArray("exit 0\n") << refused;
+        QTest::newRow("hyprland-ok-but-failed") << hyprland << QString("hyprctl") << lua + legacy
+            << QByteArray("echo ok; exit 6\n") << refused;
+        QTest::newRow("sway") << sway << QString("swaymsg") << output << QByteArray("exit 0\n") << QByteArray();
+        QTest::newRow("sway-refused") << sway << QString("swaymsg") << output << QByteArray("exit 2\n")
+            << QByteArray("DisplaySleep: compositor command failed");
     }
 
     void commands() {
         QFETCH(QByteArray, environment);
         QFETCH(QString, tool);
         QFETCH(QByteArray, expected);
+        QFETCH(QByteArray, script);
+        QFETCH(QByteArray, warning);
+        QTest::failOnWarning(QRegularExpression(".*"));
+        if (!warning.isEmpty()) QTest::ignoreMessage(QtWarningMsg, warning.constData());
         QTemporaryDir dir(QDir::temp().filePath("esc-XXXXXX"));
         QVERIFY(dir.isValid());
         QFile executable(dir.filePath(tool));
         QVERIFY(executable.open(QIODevice::WriteOnly));
-        QVERIFY(executable.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DISPLAY_SLEEP_TEST_RECORD\"\n") > 0);
+        QVERIFY(executable.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$DISPLAY_SLEEP_TEST_RECORD\"\n" + script) > 0);
         QVERIFY(executable.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         executable.close();
         QFile record(dir.filePath("argv"));
@@ -102,10 +124,9 @@ private slots:
         DisplaySleep sleep;
         QVERIFY(sleep.requestSleep());
         QVERIFY(!sleep.requestSleep());
-        QTRY_COMPARE(record.size(), expected.size());
+        QTRY_VERIFY(!sleep.findChild<QProcess *>());
         QVERIFY(record.open(QIODevice::ReadOnly));
         QCOMPARE(record.readAll(), expected);
-        QTRY_VERIFY(!sleep.findChild<QProcess *>());
     }
 
     void unavailable() {

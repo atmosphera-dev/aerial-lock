@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QList>
 #include <QObject>
 #include <QProcessEnvironment>
+#include <QStringList>
 #include <QTimer>
 
 class QLocalSocket;
@@ -30,6 +32,7 @@ private:
     void startSocket(const QString &path);
     void finishSocket(const char *error = nullptr);
     bool startProcess(SleepTarget::Kind kind);
+    void runNextCommand();
     void finishProcess(const char *error = nullptr);
     void reportFailure(const char *reason);
     void expire();
@@ -38,6 +41,9 @@ private:
     QTimer deadline;
     QLocalSocket *socket = nullptr;
     QProcess *process = nullptr;
+    SleepTarget::Kind commandKind = SleepTarget::None;
+    QString executable;
+    QList<QStringList> commands;
     bool failureLogged = false;
 };
 

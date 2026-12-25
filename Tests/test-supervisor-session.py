@@ -94,7 +94,7 @@ with open_report() as channel:
                 except BrokenPipeError:
                     pass
             (root / "second-sent").touch()
-        elif case in ("split", "respawn", "compositor-dead"):
+        elif case in ("split", "respawn", "compositor-dead", "compositor-dead-crash", "compositor-dead-release"):
             channel.sendall(b"cked\\n" if case == "split" else b"unlocked\\n")
         elif case == "inherited":
             # Outlives this locker with its report descriptor, but never the test.
@@ -128,7 +128,7 @@ with open_report() as channel:
                 pass
             raise SystemExit(0)
     await_file("exit")
-    raise SystemExit(70 if case == "respawn" else 0)
+    raise SystemExit(70 if case in ("respawn", "compositor-dead-crash") else 0)
 """)
     runner.chmod(0o700)
     socket_path = runtime / "report"
@@ -143,6 +143,7 @@ with open_report() as channel:
             wait_for(lambda: "member=NameAcquired" in trace.read_text(), 10, "D-Bus monitor")
             for case in ("immediate", "before-locked", "trailing", "coalesced", "split", "respawn",
                          "foreign", "second", "dbus-release", "signal-release", "purge", "compositor-dead",
+                         "compositor-dead-crash", "compositor-dead-release", "compositor-dead-locked",
                          "inherited", "eof-then-exit", "late-dbus-release", "late-signal-release",
                          "late-trailing"):
                 case_root = root / case
@@ -210,11 +211,17 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
             if case == "second":
                 wait_for((root / "second-sent").exists, 8, "second report sent")
                 assert outcome() == 's "locked"'
-            if case in ("immediate", "coalesced", "split", "respawn", "compositor-dead", "inherited",
+            if case == "compositor-dead-locked":
+                display.close()
+            if case in ("immediate", "coalesced", "split", "respawn", "compositor-dead",
+                        "compositor-dead-crash", "compositor-dead-release", "inherited",
                         "eof-then-exit", "late-dbus-release", "late-signal-release", "late-trailing"):
                 wait_for(lambda: outcome() == 's "unlocking"', 8, "authenticated release")
                 assert busctl(service, object_path, interface, "State") == 's "engaging"'
-                if case == "compositor-dead":
+                if case == "compositor-dead-release":
+                    busctl(service, object_path, interface, "Release")
+                    assert outcome() == 's "unlocking"'
+                if case.startswith("compositor-dead"):
                     display.close()
                 elif case == "eof-then-exit":
                     (root / "close").touch()
@@ -244,6 +251,7 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
         assert "ignored a second engagement connection" in log
     if case == "respawn":
         assert log.count("launching locker, attempt") == 2
+    assert ("compositor connection dead" in log) == case.startswith("compositor-dead"), (case, log)
     if case in ("late-dbus-release", "late-signal-release"):
         assert log.index("release requested via") < log.index("child finished"), log
         assert "release delivered" not in log, log
@@ -252,7 +260,8 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
         header = rf"^signal .* sender={re.escape(sender)} .*member=EpisodeStateChanged\n"
         return re.findall(header + r' +string "([a-z]+)"$', trace.read_text(), re.MULTILINE)
 
-    terminal = "unlocked" if case in ("coalesced", "split", "immediate", "inherited", "eof-then-exit") else "failed"
+    terminal = "unlocked" if case in ("coalesced", "split", "immediate", "inherited", "eof-then-exit",
+                                    "compositor-dead", "compositor-dead-crash") else "failed"
     wait_for(lambda: {"unlocked", "failed"} & set(events()), 8, f"terminal {terminal}: {case}")
     states = events()
     assert states[-1] == terminal, (case, states, log)
@@ -260,11 +269,11 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
         assert states == ["locked", "unlocking", "unlocked"], (case, states)
     elif case == "late-trailing":
         assert states == ["locked", "unlocking", "engaging", "failed"], (case, states)
-    elif case in ("late-dbus-release", "late-signal-release"):
+    elif case in ("late-dbus-release", "late-signal-release", "compositor-dead-release"):
         assert states == ["locked", "unlocking", "failed"], (case, states)
     else:
         assert "unlocked" not in states
-        assert ("unlocking" in states) == (case in ("respawn", "compositor-dead")), (case, states)
+        assert ("unlocking" in states) == (case == "respawn"), (case, states)
     print("SUPERVISOR_UNLOCK_OUTCOME", case, states, flush=True)
 
 

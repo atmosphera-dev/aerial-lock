@@ -72,6 +72,7 @@ publish(p / "launches", json.dumps(dict(pid=os.getpid(), ppid=os.getppid(), sid=
                                       rawSentinel=list(os.environb.get(b"IDLE_RAW_SENTINEL", b"")),
                                       rawEnvironment={key.hex(): os.environb[key].hex()
                                                       for key in ''' + repr(RAW_KEYS) + ''' if key in os.environb},
+                                      waylandSocket=os.environ.get("WAYLAND_SOCKET"),
                                       managerSentinel=os.environ.get("IDLE_MANAGER_SENTINEL"))) + "\\n", append=True)
 os.execve(''' + repr(str(lock_supervisor)) + ''', [''' + repr(str(lock_supervisor)) + '''],
           dict(os.environ, AERIAL_LOCK_RUNNER=''' + repr(str(self.runner)) + '''))
@@ -299,11 +300,13 @@ def assert_launch_identity(case, systemd, expected_shell):
     expected = {key: case.env.get(key) for key in IDENTITY_KEYS}
     expected["AERIAL_LOCK_SHELL"] = expected_shell
     assert launch["identity"] == expected, (launch, expected)
+    assert launch["waylandSocket"] is None, "a stale descriptor would override the named display"
     if systemd:
         unit = case.await_event("unit")
         props = unit["properties"]
         assert sorted(props["Environment"]) == sorted(f"{key}={value}" for key, value in expected.items() if value is not None)
-        assert sorted(props["UnsetEnvironment"]) == sorted(key for key, value in expected.items() if value is None)
+        assert sorted(props["UnsetEnvironment"]) == sorted(
+            ["WAYLAND_SOCKET"] + [key for key, value in expected.items() if value is None])
         assert unit["unsetEnvironmentSignature"] == "as", unit
     home = case.env["HOME"]
     assert launch["context"] == dict(
@@ -603,7 +606,7 @@ with tempfile.TemporaryDirectory(prefix="idle-logind-") as directory:
                 config.mkdir(parents=True, exist_ok=True)
                 (config / "config.json").write_text(json.dumps({"idle": {"timeoutSeconds": 0}, "pamService": "fixture-config-pam"}))
                 if systemd:
-                    stale = {key: "stale-manager-" + key for key in IDENTITY_KEYS}
+                    stale = {key: "stale-manager-" + key for key in (*IDENTITY_KEYS, "WAYLAND_SOCKET")}
                     stale["IDLE_MANAGER_SENTINEL"] = "retained-manager-value"
                     c.send("systemd", value=True, environment=stale)
                 else:

@@ -719,7 +719,8 @@ and resume cases require one eventual launch and no duplicate on the next sleep.
 The fake systemd merges its explicit manager
 environment with the unit's `Environment`, then applies `UnsetEnvironment`
 after parsing all properties. A stale manager shell override is replaced by a
-nonempty daemon override or removed when the daemon's override is unset/empty;
+nonempty daemon override or removed when the daemon's override is unset/empty,
+and a stale `WAYLAND_SOCKET` never reaches the lock;
 the unset property must have D-Bus type `as`. Divergent manager cases also check
 present/empty/absent XDG roots and PAM overrides through the launched child's
 production config-path and emergency-auth readers. Unrelated manager variables

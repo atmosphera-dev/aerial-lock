@@ -334,10 +334,12 @@ private:
         const auto attempt = ++m_launchAttempt;
         m_startGrace.start();
         Aerial::launchLock(this, m_bus, QByteArrayLiteral(AERIAL_LOCKER_COMMAND), m_shell, m_shellOverride,
-                           QStringLiteral("aerial-locker"), [this, attempt](bool started) {
+                           QStringLiteral("aerial-locker"), [this, attempt](Aerial::LaunchResult result) {
             if (attempt != m_launchAttempt) return;
-            if (started) replyToWaiting(true);
-            else launchFailed();
+            // An unconfirmed launch can still lock, so its requests stay
+            // pending until a supervisor appears or the start grace expires.
+            if (result == Aerial::LaunchResult::Failed) launchFailed();
+            else replyToWaiting(true);
         });
     }
 

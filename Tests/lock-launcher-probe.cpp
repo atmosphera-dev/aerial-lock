@@ -1,5 +1,6 @@
 #include "../common/lock-launcher.h"
 #include "../native/session-identity.h"
+#include "systemd-peer.h"
 
 #include <QFile>
 #include <QScopeGuard>
@@ -7,6 +8,8 @@
 #include <QtTest>
 #include <cerrno>
 #include <time.h>
+
+using Aerial::LaunchResult;
 
 static bool delayExec = false;
 
@@ -16,7 +19,7 @@ extern "C" int __wrap_execve(const char *path, char *const argv[], char *const e
 {
     if (delayExec) {
         // Only the detached fixture child sleeps. It eventually execs true,
-        // so an unbounded status-pipe wait would incorrectly report success.
+        // so neither success nor failure is known when the wait ends.
         timespec delay{3, 0};
         while (nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
     }
@@ -53,18 +56,18 @@ private slots:
     void detachedExecResult_data()
     {
         QTest::addColumn<QString>("command");
-        QTest::addColumn<bool>("expected");
+        QTest::addColumn<LaunchResult>("expected");
         QTest::addColumn<bool>("slow");
-        QTest::newRow("missing command") << QStringLiteral("missing") << false << false;
-        QTest::newRow("non-executable command") << QStringLiteral("non-executable") << false << false;
-        QTest::newRow("executable command") << QStringLiteral("/usr/bin/true") << true << false;
-        QTest::newRow("stalled before exec") << QStringLiteral("/usr/bin/true") << false << true;
+        QTest::newRow("missing command") << QStringLiteral("missing") << LaunchResult::Failed << false;
+        QTest::newRow("non-executable command") << QStringLiteral("non-executable") << LaunchResult::Failed << false;
+        QTest::newRow("executable command") << QStringLiteral("/usr/bin/true") << LaunchResult::Started << false;
+        QTest::newRow("stalled before exec") << QStringLiteral("/usr/bin/true") << LaunchResult::Unconfirmed << true;
     }
 
     void detachedExecResult()
     {
         QFETCH(QString, command);
-        QFETCH(bool, expected);
+        QFETCH(LaunchResult, expected);
         QFETCH(bool, slow);
         QTemporaryDir fixture;
         QVERIFY(fixture.isValid());
@@ -73,17 +76,40 @@ private slots:
         nonExecutable.close();
         const auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.isConnected());
-        QList<bool> results;
+        QList<LaunchResult> results;
         QObject context;
         const QString path = command.startsWith('/') ? command : fixture.filePath(command);
         delayExec = slow;
         const auto reset = qScopeGuard([] { delayExec = false; });
         Aerial::launchLock(&context, bus, QFile::encodeName(path), {},
                            false, QStringLiteral("lock-launcher-probe"),
-                           [&](bool started) { results.append(started); });
+                           [&](LaunchResult result) { results.append(result); });
         // This observes the launch callback without a supervisor or a grace
         // timer: a child PID alone would report success in the first two rows.
-        QTRY_COMPARE(results, QList<bool>{expected});
+        QTRY_COMPARE(results, QList<LaunchResult>{expected});
+    }
+
+    void unitStartResult_data()
+    {
+        QTest::addColumn<QString>("error");
+        QTest::addColumn<LaunchResult>("expected");
+        QTest::newRow("refused") << QStringLiteral("org.freedesktop.systemd1.UnitExists") << LaunchResult::Failed;
+        QTest::newRow("unanswered") << QString() << LaunchResult::Unconfirmed;
+    }
+
+    void unitStartResult()
+    {
+        QFETCH(QString, error);
+        QFETCH(LaunchResult, expected);
+        SystemdPeer systemd(error);
+        QVERIFY(systemd.claim());
+        QList<LaunchResult> results;
+        QObject context;
+        Aerial::launchLock(&context, QDBusConnection::sessionBus(), "/usr/bin/true", {}, false,
+                           QStringLiteral("lock-launcher-probe"),
+                           [&](LaunchResult result) { results.append(result); });
+        QTRY_COMPARE(results, QList<LaunchResult>{expected});
+        QCOMPARE(systemd.requests, 1);
     }
 };
 
