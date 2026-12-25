@@ -405,9 +405,11 @@ private:
     {
         if (m_attemptSettled) return;
         // QProcess can notify exit before the report notifier. An already
-        // confirmed attempt may have a final unlock report queued, but an
-        // exited child cannot establish live protection for the first time.
-        if (m_state == LockState::Locked) drainReport();
+        // confirmed attempt may have a final unlock report queued, or data
+        // that revokes one, but an exited child cannot establish live
+        // protection for the first time. All it wrote is already buffered:
+        // never wait for EOF, a descendant may still hold the descriptor.
+        if (m_state == LockState::Locked || m_authenticatedUnlock) drainReport();
         m_attemptSettled = true;
         QProcess *const completed = m_child;
         m_child = nullptr;
@@ -575,7 +577,8 @@ private:
     // 0700 per-user directory). Only a connection whose SO_PEERCRED process is
     // the current attempt's child is accepted, once per attempt. It sends
     // "locked\n", then either withdraws by closing or sends "unlocked\n"
-    // after a PAM-authorized protocol release.
+    // after a PAM-authorized protocol release. Anything after that token
+    // revokes it, so the connection is read until the child has exited.
 
     static QByteArray channelBase()
     {
@@ -705,8 +708,11 @@ private:
                 if (count < 0 && errno == EINTR) continue;
                 const bool wouldBlock = count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
                 if (unlockSeen && (count == 0 || wouldBlock)) {
-                    closeReport();
+                    if (wouldBlock) closeRecovery();
+                    else closeReport();
                     setState(LockState::Engaging, QStringLiteral("authenticated-unlock"), true);
+                } else if (m_authenticatedUnlock && count == 0) {
+                    closeReport(); // the complete token stands
                 } else if (!wouldBlock) {
                     withdrawReport(count == 0 ? QStringLiteral("the locker withdrew its lock confirmation")
                                              : QStringLiteral("report connection failed"));
@@ -724,7 +730,7 @@ private:
     {
         const auto &expected = m_attemptLocked ? AUTHENTICATED_UNLOCK_REPORT : ENGAGEMENT_LOCKED_REPORT;
         m_reportBuffer.append(byte);
-        if (unlockSeen || m_reportBuffer.size() > 32 || !expected.startsWith(m_reportBuffer)) {
+        if (unlockSeen || m_authenticatedUnlock || m_reportBuffer.size() > 32 || !expected.startsWith(m_reportBuffer)) {
             withdrawReport(QStringLiteral("malformed engagement report"));
             return false;
         }
@@ -751,11 +757,12 @@ private:
     {
         log(QStringLiteral("attempt %1: %2").arg(m_attempt).arg(reason));
         closeReport();
-        if (m_state == LockState::Locked)
+        if (m_state == LockState::Locked || m_authenticatedUnlock)
             setState(LockState::Engaging, reason);
     }
 
-    void closeReport()
+    // Everything that acts on a live lock, but not the report itself.
+    void closeRecovery()
     {
         if (m_recoveryFd >= 0) {
             m_recoveryNotifier->setEnabled(false);
@@ -769,6 +776,11 @@ private:
             m_releaseNotifier->deleteLater();
             m_releaseNotifier = nullptr;
         }
+    }
+
+    void closeReport()
+    {
+        closeRecovery();
         if (m_reportFd < 0) return;
         // Never delete a notifier from inside its own activation.
         m_reportNotifier->setEnabled(false);

@@ -53,6 +53,32 @@ static int finishBeforeReportNotifiers(Supervisor &supervisor)
     return outcomes == QStringList{QStringLiteral("failed")} ? 0 : 1;
 }
 
+// Queue the genuine child's final bytes and its exit before dispatching any
+// further report notifier, so only the exit-time drain can read them.
+// "late" first dispatches the unlock report, then queues data after it.
+static int finishWithQueuedReport(Supervisor &supervisor, const QString &mode)
+{
+    QStringList outcomes;
+    QObject observer;
+    QObject::connect(&supervisor, &Supervisor::EpisodeStateChanged, &observer,
+                     [&](const QString &outcome) { outcomes.append(outcome); });
+    const auto proceed = [](const char *name) {
+        return QFile(qEnvironmentVariable("RELEASE_CASE") + QLatin1Char('/') + QLatin1String(name))
+            .open(QIODevice::WriteOnly);
+    };
+    supervisor.start();
+    if (!confirmBeforeProcessStarted(supervisor) || !proceed("token")) return 1;
+    if (mode == QStringLiteral("late")) {
+        // Creation order: channel listener, this attempt's report, recovery.
+        const auto notifiers = supervisor.findChildren<QSocketNotifier *>(Qt::FindDirectChildrenOnly);
+        if (notifiers.size() < 2 || !deliverReadable(notifiers.at(1)) || !proceed("extra")) return 1;
+    }
+    auto *child = supervisor.findChild<QProcess *>(Qt::FindDirectChildrenOnly);
+    if (!child || !child->waitForFinished(5000)) return 1;
+    QTextStream(stdout) << outcomes.join(QLatin1Char(',')) << Qt::endl;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -64,6 +90,8 @@ int main(int argc, char **argv)
         return 1;
     if (app.arguments().contains(QStringLiteral("--finish-before-report")))
         return finishBeforeReportNotifiers(supervisor);
+    if (const auto mode = app.arguments().indexOf(QStringLiteral("--queued-report")); mode > 0)
+        return finishWithQueuedReport(supervisor, app.arguments().value(mode + 1));
     supervisor.start();
     if (!confirmBeforeProcessStarted(supervisor)) {
         qCritical("The genuine locker report was not accepted before QProcess::started");

@@ -38,6 +38,11 @@ p = Path(os.environ["RELEASE_CASE"])
 publish(p / "mask", Path("/proc/self/status").read_text())
 publish(p / "launches", str(os.getpid()) + "\\n", append=True)
 report = None
+def await_file(name):
+    deadline = time.monotonic() + 8
+    while not (p / name).exists():
+        assert time.monotonic() < deadline, name
+        time.sleep(0.01)
 while True:
     if (p / "stop").exists(): raise SystemExit(0)
     if (p / "die").exists(): raise SystemExit(70)
@@ -46,6 +51,15 @@ while True:
         report.connect(os.environ["AERIAL_LOCK_ENGAGEMENT_SOCKET"])
         report.sendall(b"locked\\n")
         if os.environ.get("RELEASE_EXIT_AFTER_REPORT"):
+            raise SystemExit(0)
+        queued = os.environ.get("RELEASE_QUEUED_REPORT")
+        if queued:
+            await_file("token")
+            report.sendall(b"unlocked\\nextra" if queued == "trailing" else b"unlocked\\n")
+            if queued == "late":
+                await_file("extra")
+                try: report.sendall(b"extra")
+                except BrokenPipeError: pass
             raise SystemExit(0)
         report.setblocking(False)
     if report:
@@ -191,6 +205,24 @@ while True:
                     env=dict(env, WAYLAND_DISPLAY=case.name, RELEASE_CASE=str(case), RELEASE_EXIT_AFTER_REPORT="1"),
                     capture_output=True, text=True, timeout=10)
             assert result.returncode == 0, result.stderr
+
+            # The exit-time drain alone settles what the exited child queued.
+            for mode, expected in (("clean", "locked,unlocking,unlocked"),
+                                   ("trailing", "locked,engaging,failed"),
+                                   ("late", "locked,unlocking,engaging,failed")):
+                case = root / ("queued-" + mode)
+                case.mkdir()
+                (case / "engage").touch()
+                with socket.socket(socket.AF_UNIX) as display:
+                    display.bind(str(runtime / case.name))
+                    display.listen(16)
+                    result = subprocess.run([str(terminal_probe), "--queued-report", mode],
+                        env=dict(env, WAYLAND_DISPLAY=case.name, RELEASE_CASE=str(case),
+                                 RELEASE_QUEUED_REPORT=mode),
+                        capture_output=True, text=True, timeout=20)
+                assert result.returncode == 0, (mode, result.stdout, result.stderr)
+                assert result.stdout.strip() == expected, (mode, result.stdout, result.stderr)
+                print("RELEASE_QUEUED_REPORT", mode, result.stdout.strip())
 
             # Pump the real Supervisor after its normal finishEpisode, without
             # entering app.exec(): observe the terminal D-Bus error before exit.
