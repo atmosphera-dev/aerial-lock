@@ -1,5 +1,7 @@
 #include "theme-preview.h"
 #include "common/bundled-themes.h"
+#include <QRegularExpression>
+#include <algorithm>
 
 namespace Aerial::Settings {
 QVariantMap ThemePreview::build(const QString &bundle, const QJsonObject &settings, const FormatSettings &formats, const QDateTime &now,
@@ -20,5 +22,24 @@ QVariantMap ThemePreview::build(const QString &bundle, const QJsonObject &settin
             {"minutes", formats.minutesText(now.time())}, {"meridiem", formats.meridiemText(now.time())}, {"use12Hour", formats.use12Hour()},
             {"timeText", formats.timeText(now.time())}, {"longDate", formats.longDateText(now.date())},
             {"weekday", formats.effectiveLocale().dayName(now.date().dayOfWeek(), QLocale::LongFormat)}}}};
+}
+
+// A theme gets the lock's time and chosen face only from context.clock, so one
+// that never names a clock draws none. The date face alone is not a clock.
+// The theme's own other files are not read; assume any it uses may draw one.
+bool ThemePreview::drawsClock(const QString &source, const QStringList &siblingTypes)
+{
+    // Match strings first: "https://" does not start a comment.
+    static const QRegularExpression comments(
+        R"re(("(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`)|//[^\n]*+|/\*.*?\*/)re",
+        QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression clock(
+        R"re(clock(?!Fonts\s*\.\s*dateFamily\b)|\bimport\s*["'](?!root:)|\.qml["'])re",
+        QRegularExpression::CaseInsensitiveOption);
+    auto code = source;
+    code.replace(comments, "\\1 ");
+    return code.contains(clock) || std::any_of(siblingTypes.cbegin(), siblingTypes.cend(), [&code](const QString &type) {
+        return code.contains(QRegularExpression("\\b" + QRegularExpression::escape(type) + "\\s*\\{"));
+    });
 }
 }

@@ -101,6 +101,7 @@ public:
     Q_INVOKABLE void retryActivitySource(const QString &source);
     Q_INVOKABLE void performOutcomeAction(const QString &action, const QStringList &scope);
     Q_INVOKABLE QVariantMap themePreview(const QString &theme, const QDateTime &at) const;
+    Q_INVOKABLE bool themeDrawsClock(const QString &path) const;
     Q_INVOKABLE bool copyBuiltinTheme(const QString &name) { return themeCatalog.copyBuiltinTheme(name); }
     Q_INVOKABLE bool removeUserTheme(const QString &name, const QString &version) { return themeCatalog.removeUserTheme(name, version); }
     Q_INVOKABLE void setClockFont(const QString &theme, const QString &family);
@@ -166,8 +167,8 @@ private:
     void sampleActivity(const Client::ServiceConnection::Snapshot &snapshot);
     void resetActivityPages();
     void reloadActivityPages();
-    bool acceptsActivityPage(const Client::ServiceConnection::ActivityPage &page);
     QString activityProblem() const;
+    bool acceptsActivityPage(const Client::ServiceConnection::ActivityPage &page);
     void sampleTransferRate(const QVariantMap &transfer);
     bool videoInventoryInputsMatch() const;
     void finishVideoInventory();

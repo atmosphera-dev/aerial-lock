@@ -627,6 +627,17 @@ QVariantMap SettingsController::themePreview(const QString &theme, const QDateTi
     return preview;
 }
 
+bool SettingsController::themeDrawsClock(const QString &path) const
+{
+    QByteArray source;
+    if (!readRegularFile(path, source)) return true;
+    const QFileInfo file(path);
+    QStringList siblings;
+    for (const auto &entry : file.dir().entryInfoList({"*.qml"}, QDir::Files))
+        if (entry.fileName() != file.fileName()) siblings.append(entry.completeBaseName());
+    return ThemePreview::drawsClock(QString::fromUtf8(source), siblings);
+}
+
 FormatSettings SettingsController::previewFormats() const
 {
     return FormatSettings({{"region", projectEdit("formats.region").value("value").toString()},

@@ -21,6 +21,7 @@ ViewPage {
     property string themeActionMessage: ""
     readonly property string selectedTheme: randomTheme ? randomPreviewTarget() : fixedTheme
     readonly property var selectedRow: themes.find(theme => theme.name === selectedTheme)
+    readonly property bool drawsClock: !selectedRow || controller.themeDrawsClock(selectedRow.path)
     readonly property string selectedTitle: selectedRow?.title ?? selectedTheme
     readonly property string randomPreviewTitle: selectedTitle.length > 0
         ? qsTr("Random - previewing %1").arg(selectedTitle) : qsTr("Random")
@@ -600,7 +601,7 @@ ViewPage {
     }
     LockPanel {
         Layout.fillWidth: true
-        visible: Fonts.themeHasClock(root.selectedTheme)
+        visible: root.drawsClock
         VF.Readout { Layout.fillWidth: true; text: "Clock font for " + root.selectedTitle }
         GridLayout {
             id: fontGrid

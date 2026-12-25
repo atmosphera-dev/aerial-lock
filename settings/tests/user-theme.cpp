@@ -1,4 +1,6 @@
 #include "user-theme-component.h"
+#include "common/bundled-themes.h"
+#include "theme-preview.h"
 #include "theme-runtime.h"
 #include <QDir>
 #include <QFile>
@@ -37,6 +39,38 @@ private slots:
     void initTestCase()
     {
         qmlRegisterType<UserThemeComponent>("AerialThemeTest", 1, 0, "UserThemeComponent");
+    }
+    void bundledThemesDrawClocksExceptMinimal()
+    {
+        for (const auto &name : Aerial::bundledThemeIds()) {
+            QByteArray source;
+            QVERIFY2(readRegularFile(QString(AERIAL_SETTINGS_TEST_SOURCE "/Themes/") + name, source), qPrintable(name));
+            QVERIFY2(ThemePreview::drawsClock(QString::fromUtf8(source), {}) == (name != "Minimal.qml"), qPrintable(name));
+        }
+    }
+    void clockUseIsReadFromTheThemeSource_data()
+    {
+        QTest::addColumn<QString>("source");
+        QTest::addColumn<bool>("drawsClock");
+        QTest::newRow("empty") << QString() << false;
+        QTest::newRow("time") << "Text { text: root.context.clock.timeText }" << true;
+        QTest::newRow("font") << "LockModule.ClockFontFace { themeId: \"\" }" << true;
+        QTest::newRow("date-face") << "Text { font.family: LockModule.ClockFonts.dateFamily }" << false;
+        QTest::newRow("line-comment") << "Item {} // no clock here" << false;
+        QTest::newRow("block-comment") << "/* a clock\n   was here */ Item {}" << false;
+        QTest::newRow("after-comment") << "// removed\nText { text: context.clock.hours }" << true;
+        QTest::newRow("after-url") << "Item { property url a: \"https://x\"; property var b: context.clock }" << true;
+        QTest::newRow("comment-marks-in-strings") << "Item { property var a: ['/*', context.clock, '*/'] }" << true;
+        QTest::newRow("own-directory") << "import \"parts\"\nFace { context: root.context }" << true;
+        QTest::newRow("own-file") << "Loader { source: \"parts/Face.qml\" }" << true;
+        QTest::newRow("sibling") << "Helper { context: root.context }" << true;
+        QTest::newRow("shell-modules") << "import \"root:/Modules/Lock\" as LockModule\nItem {}" << false;
+    }
+    void clockUseIsReadFromTheThemeSource()
+    {
+        QFETCH(QString, source);
+        QFETCH(bool, drawsClock);
+        QCOMPARE(ThemePreview::drawsClock(source, {"Helper"}), drawsClock);
     }
     void sharedHelperWarningsBelongToTheCreatingPreview()
     {

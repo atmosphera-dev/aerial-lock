@@ -14,14 +14,6 @@ const themes = ['Additional.qml', 'Clockwork.qml', 'Custom.qml', 'Enfield.qml', 
     'Minimal.qml', 'Windows7.qml']
 const fonts = fs.readFileSync(require.resolve('../Modules/Lock/ClockFonts.js'), 'utf8').replace(/^\.pragma library/, '')
 
-test('Minimal has no clock font picker, with or without a filename suffix', () => {
-    const themeHasClock = vm.runInNewContext(fonts + '\nthemeHasClock')
-    assert.equal(themeHasClock('Minimal'), false)
-    assert.equal(themeHasClock('Minimal.qml'), false)
-    for (const theme of themes.filter(name => name !== 'Minimal.qml'))
-        assert.equal(themeHasClock(theme), true)
-})
-
 test('episode theme gives the seeded draw all bundled and user candidates', () => {
     let calls = 0
     for (const [i, theme] of themes.entries()) {

@@ -9,6 +9,9 @@
 #include <memory>
 
 namespace Aerial::Settings {
+// Never blocks on a FIFO or device that has a theme's name.
+bool readRegularFile(const QString &path, QByteArray &bytes);
+
 class UserThemeComponent : public QObject {
     Q_OBJECT
     Q_PROPERTY(QObject *context READ context NOTIFY contextChanged)
