@@ -536,6 +536,8 @@ add_test(NAME installed-wrappers
             "${AERIAL_LOCK_SOURCE}")
 add_test(NAME source-tree COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-source-tree.py")
 add_test(NAME harness-descriptor COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-harness-descriptor.py")
+add_test(NAME build-config-workspace-reuse
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-build-config-workspace.py")
 # Preserve the original incremental sequence without placing every full rebuild
 # under one CTest deadline. Fixture prerequisites also support focused -R runs.
 set(build_config_workspace "${CMAKE_CURRENT_BINARY_DIR}/build-config-workspace")
