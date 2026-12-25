@@ -660,6 +660,32 @@ private slots:
         QTRY_COMPARE(appearance->scheme(), QString("light"));
         compare();
     }
+    void pageActionsOpenTheWindow_data()
+    {
+        QTest::addColumn<QString>("outcome");
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<int>("page");
+        QTest::newRow("configuration") << "config-invalid" << "open-configuration" << int(SettingsController::OverviewPage);
+        QTest::newRow("about") << "unknown-failure" << "open-about" << int(SettingsController::AboutPage);
+        QTest::newRow("source that is gone") << "connection-failed" << "retry-check" << int(SettingsController::SourcesPage);
+    }
+    void pageActionsOpenTheWindow()
+    {
+        QFETCH(QString, outcome); QFETCH(QString, action); QFETCH(int, page);
+        Fixture f; QVERIFY(f.start());
+        TrayController tray(*f.controller, QDBusConnection::sessionBus(), nullptr, [] { return true; });
+        WindowController window(*f.controller);
+        connect(&tray, &TrayController::openRequested, &window, [&](int target, const QVariantMap &p) { window.open(p, target); });
+        auto &snapshot = const_cast<Client::ServiceConnection::Snapshot &>(f.service->snapshot());
+        snapshot.properties.insert(QVariantMap{{"Outcome", outcome}, {"OutcomeOperation", "refresh"},
+            {"OutcomeScope", QStringList{"removed"}}});
+        emit f.service->changed();
+        QCOMPARE(f.controller->statusModel()->facts().value("primaryActionId").toString(), action);
+        QVERIFY(!window.hasWindow());
+        tray.actions().actions().at(3)->trigger();
+        QVERIFY(window.hasWindow());
+        QCOMPARE(window.page(), page);
+    }
     void tooltipTreatsTitlesAsPlainText()
     {
         QMenu menu; PeerProcess peer; QVERIFY(peer.ready());

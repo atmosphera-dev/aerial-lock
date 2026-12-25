@@ -1075,7 +1075,7 @@ void SettingsController::dispatchAction(const QString &id, const QString &source
         const auto notice = entry.toMap();
         if (id.isEmpty() || notice.value("actionId") != id || notice.value("sourceId").toString() != sourceId) continue;
         if (!notice.value("actionReason").toString().isEmpty()) return;
-        if (id == "retry-check" || id == "fetch-videos-again") performOutcomeAction(id, {sourceId});
+        if (id == "retry-check" || id == "fetch-videos-again" || id == "open-configuration") performOutcomeAction(id, {sourceId});
         else if (id == "turn-on-idle") emit idleConfirmationRequested();
         else if (id == "start-idle" || id == "restart-idle") systemdController.operate("aerial-idle.service", id == "start-idle" ? "start" : "restart");
         else if (id == "retry-source" && panel() == "settings") sourceController.retry(sourceId);

@@ -105,6 +105,7 @@ private:
     void publish();
     void reconcile();
     void persist();
+    void dispatch(const QString &id);
     SettingsController &settings;
     QDBusConnection bus;
     std::function<bool()> desktopAvailable;
