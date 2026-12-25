@@ -68,6 +68,8 @@ private slots:
         QTest::newRow("sibling-name-in-text") << "Text { text: \"Helper {\" }" << false;
         QTest::newRow("time-beside-text") << "Text { text: \"No clock\" + context.clock.hours + \"\" }" << true;
         QTest::newRow("template-expression") << "Text { text: `At ${context.clock.timeText}` }" << true;
+        QTest::newRow("nested-template") << "Text { text: `At ${`time` + context.clock.timeText}` }" << true;
+        QTest::newRow("created-from-text") << "Item { Component.onCompleted: Qt.createQmlObject('import QtQuick; Text { text: parent.context.clock.timeText }', root) }" << true;
         QTest::newRow("quoted-member") << "Text { text: context[\"clock\"].timeText }" << true;
         QTest::newRow("own-file-in-template") << "Loader { source: `parts/Face.qml` }" << true;
         QTest::newRow("own-directory") << "import \"parts\"\nFace { context: root.context }" << true;

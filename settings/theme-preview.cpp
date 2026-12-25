@@ -37,16 +37,17 @@ bool ThemePreview::drawsClock(const QString &source, const QStringList &siblingT
     static const QRegularExpression quotedUse(
         R"re(\bimport\s*["'](?!root:)|\.qml["'`]|\[\s*["'`]clock["'`]\s*\])re",
         QRegularExpression::CaseInsensitiveOption);
-    // Any other text is only shown. A template with ${...} is kept: it holds code.
+    // Any other text is only shown, unless the theme builds text or QML from code.
+    static const QRegularExpression dynamic(R"re(\$\{|\bcreateQmlObject\b)re");
     static const QRegularExpression text(
-        R"re("(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|\$(?!\{)|[^`\\$])*+`|(`(?:\\.|[^`\\])*+`))re",
+        R"re("(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`)re",
         QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression clock(R"re(clock(?!Fonts\s*\.\s*dateFamily\b))re",
         QRegularExpression::CaseInsensitiveOption);
     auto code = source;
     code.replace(comments, "\\1 ");
     if (code.contains(quotedUse)) return true;
-    code.replace(text, "\\1 ");
+    if (!code.contains(dynamic)) code.replace(text, " ");
     return code.contains(clock) || std::any_of(siblingTypes.cbegin(), siblingTypes.cend(), [&code](const QString &type) {
         return code.contains(QRegularExpression("\\b" + QRegularExpression::escape(type) + "\\s*\\{"));
     });
