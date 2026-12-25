@@ -483,7 +483,8 @@ another PAM policy. Invalid/out-of-range watchdogs use 60000 ms with a warning.
 Neither client changes PAM throttling or writes configuration during recovery.
 The emergency UI supports only the first hidden prompt; other interactions fail
 closed with nontext feedback. Its keyboard/Compose path has no platform IME,
-clipboard or accessibility support. See README for the complete UI limitations.
+clipboard or accessibility support. See
+[known limitations](reference.md#known-limitations) for the complete UI limitations.
 
 An explicit supervisor D-Bus `Release()` or SIGUSR1 request releases gracefully
 without PAM and disables further respawns for that episode. aerial-idle forwards

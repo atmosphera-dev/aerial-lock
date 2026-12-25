@@ -505,7 +505,8 @@ external-file decode at their own display boundary.
 
 The input core handles Qt editing/composition events, but that is not a promise
 that a platform IME's candidate windows work on lock surfaces. Stock Fcitx has
-a known limitation for visible-echo PAM prompts; see the README before enabling
+a known limitation for visible-echo PAM prompts; see
+[known limitations](reference.md#known-limitations) before enabling
 input methods for password fields.
 
 ## Topic preference

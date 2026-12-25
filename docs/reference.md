@@ -100,8 +100,8 @@ aerialctl fetch --limit 1 --wait
 ```
 
 A retained/lingering user manager might not restart at the next graphical login.
-D-Bus activation is a backup when the locker or CLI needs the service. The
-service does not require aerial-idle, a tray, Wayland or a graphical session.
+Opening the Aerial app also starts the service, and D-Bus activation is a
+backup when the locker or CLI needs it. The service does not require aerial-idle, a tray, Wayland or a graphical session.
 See [setup](setup.md) for masks and systemd-less use.
 
 Until a clip is ready, locks use the [configured still background](#configuration).

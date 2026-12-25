@@ -1,7 +1,7 @@
 # Testing aerial-lock
 
 Build and test in a disposable VM with the runtime/build dependencies from the
-README, including installed **qt6-mpvqml >= 0.2.0** and
+[technical reference](../docs/reference.md#installation), including installed **qt6-mpvqml >= 0.2.0** and
 **qt6-glassqml >= 0.1.0**. Use a disk-backed workspace
 and temporary directory. The commands below run inside that guest from the
 repository root:
@@ -793,7 +793,7 @@ through stdin of the input tool; protocol traffic is filtered before anything
 is written to disk.
 
 Stock Fcitx visible-echo candidate popups and nested Hyprland synthetic input
-remain limitations (README). A portable native-input probe exercises injected
+remain [known limitations](../docs/reference.md#known-limitations). A portable native-input probe exercises injected
 Qt IME events, not a real platform candidate popup. Do not conflate those results.
 
 A failed locker that is still running is never killed: the driver writes a
