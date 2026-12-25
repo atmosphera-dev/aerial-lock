@@ -89,6 +89,7 @@ signals:
     void JobAdded(const QDBusObjectPath &job);
 private:
     bool validActivityLimit(uint limit);
+    void activityReadError(const QString &code) const;
     SourceList activityRows(const QJsonArray &rows) const;
     void error(const ConfigTransaction &result);
     void notify();

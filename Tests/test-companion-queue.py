@@ -141,8 +141,40 @@ with tempfile.TemporaryDirectory(prefix="companion-queue-") as temporary:
             history = readback("activity")
             downloads = next(record for record in history if record["kind"] == "download")
             assert [clip["key"] for clip in downloads["clips"]] == [clip["key"] for clip in clips], history
+            activity_log = profile / "state/aerial-lock/activity"
+            segment, = activity_log.glob("[0-9]*.json")
+            saved = segment.read_bytes()
             subprocess.run([cli, "activity", "clear"], env=env, check=True)
             assert readback("activity") == []
+
+            def read_activity(*arguments):
+                result = subprocess.run([cli, "activity", *arguments], env=env, capture_output=True, text=True)
+                return result.returncode, result.stdout, result.stderr
+
+            storage_error = "aerialctl: org.aeriallock.Aerial1.Error.StorageError\n"
+            assert (read_activity(), read_activity("--json")) == ((0, "", ""), (0, "[]\n", ""))
+            # Root ignores file modes, so make the log unreadable by its file type and link count.
+            unreadable = {}
+            segment.mkdir()
+            unreadable["directory"] = read_activity(), read_activity("--json")
+            segment.rmdir()
+            linked = profile / "linked-activity.json"
+            linked.write_bytes(saved)
+            os.link(linked, segment)
+            unreadable["hard link"] = read_activity(), read_activity("--json")
+            segment.unlink()
+            expected = (1, "", storage_error), (1, "[]\n", storage_error)
+            assert unreadable == {"directory": expected, "hard link": expected}, unreadable
+
+            # Damaged metadata does not hide the rows that are still readable.
+            publish(segment, saved)
+            _, intact_text, _ = read_activity()
+            intact_rows = readback("activity")
+            assert intact_text and intact_rows == history, intact_rows
+            publish(activity_log / "state.json", "{broken")
+            assert read_activity() == (1, intact_text, storage_error)
+            status, output, errors = read_activity("--json")
+            assert (status, json.loads(output), errors) == (1, intact_rows, storage_error), (status, output, errors)
             stop(process)
         before = len(requests)
         process, profile, _ = start("empty", [], 1000000)
