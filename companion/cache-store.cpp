@@ -95,8 +95,9 @@ WriteFit reserveAdmission(quint64 demand, const SpaceInfo &space, quint64 reserv
 
 void recordPruneFailure(QJsonObject &result, WriteFit failure, quint64 diskNeeded)
 {
-    result["error"] = failure == WriteFit::DiskPressure ? "DiskPressure" : "StorageError";
-    if (failure == WriteFit::DiskPressure) result["diskNeeded"] = double(diskNeeded);
+    const bool pressure = failure == WriteFit::DiskPressure && diskNeeded;
+    result["error"] = pressure ? "DiskPressure" : "StorageError";
+    if (pressure) result["diskNeeded"] = double(diskNeeded);
     else result.remove("diskNeeded");
 }
 
@@ -543,9 +544,12 @@ bool CacheStore::prepareTransaction(const QString &operation, const QJsonObject 
 // The free space a transaction needs from its start. A refused one is rolled
 // back, so the space that only its failed write needed is already there. An old
 // index that could be used again counts too: a cleanup can remove it first.
+// Zero if the disk cannot be asked: a guess could block the retry for good.
 quint64 CacheStore::transactionSpace(const QString &operation, const QJsonObject &entry, const QJsonArray &entries) const
 {
-    const auto unit = directory.spaceInfo().unit;
+    const auto space = directory.spaceInfo();
+    if (!space.valid) return 0;
+    const auto unit = space.unit;
     const auto files = indexFiles(entries);
     auto needed = saturatedSum(freeReserve, allocatedBytes(transactionReceipt(operation, entry).size(), unit));
     for (const auto &bytes : {files.index, files.commit, files.pointer}) needed = saturatedSum(needed, allocatedBytes(bytes.size(), unit));
@@ -1292,8 +1296,10 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     auto published = completed;
     published.append(entry);
     const auto refused = [&] {
+        const auto needed = fit == WriteFit::DiskPressure ? transactionSpace("publish", entry, published) : 0;
+        if (fit == WriteFit::DiskPressure && !needed) fit = WriteFit::StorageError;
         if (failure) *failure = fit;
-        if (diskNeeded && fit == WriteFit::DiskPressure) *diskNeeded = transactionSpace("publish", entry, published);
+        if (diskNeeded) *diskNeeded = needed;
         return false;
     };
     if (!prepareTransaction("publish", entry, false, &fit)) return refused();

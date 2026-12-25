@@ -463,6 +463,56 @@ private slots:
         QCOMPARE(cache.entries().size(), publication ? 2 : 1);
     }
 
+    void failedSpaceQueryNeverAsksForUnlimitedSpace_data() { refusedTransactionNamesTheSpaceItNeeds_data(); }
+
+    // On a full disk, fail each space query in turn. The queue waits for the
+    // reported space, so an answer that no disk can meet would block it for good.
+    void failedSpaceQueryNeverAsksForUnlimitedSpace()
+    {
+        QFETCH(bool, publication);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache");
+        cache.configure(1000000, 4096);
+        QVERIFY(publish(cache, representation("first"), 1));
+        const auto next = representation("next");
+        if (publication) {
+            const int fd = cache.openPartial(next.key);
+            QVERIFY(fd >= 0);
+            QVERIFY(cache.append(fd, "video"));
+            cache.closePartial(fd);
+        } else QVERIFY(publish(cache, next, 2));
+
+        int queries = 0, failing = 1, storageErrors = 0;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) != cache.path()) return;
+            stats.f_frsize = stats.f_bsize = ++queries == failing ? 0 : 4096;
+            stats.f_bavail = 0;
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        for (;; ++failing) {
+            QVERIFY(failing < 50);
+            queries = 0;
+            quint64 needed = 0;
+            QString error;
+            if (publication) {
+                WriteFit failure = WriteFit::Fits;
+                QVERIFY(!cache.complete(next, {{"initialFrameDecoded", true}}, 2, {}, {}, {}, &failure, &needed));
+                error = failure == WriteFit::DiskPressure ? "DiskPressure" : failure == WriteFit::StorageError ? "StorageError" : "";
+            } else {
+                EvictionBlock block;
+                cache.prune(false, {}, 1, &block);
+                error = block.error;
+                needed = block.diskNeeded;
+            }
+            QVERIFY(cache.usage().safe);
+            if (error == "StorageError") { QCOMPARE(needed, quint64(0)); ++storageErrors; }
+            else { QCOMPARE(error, QString("DiskPressure")); QVERIFY(needed > 0 && needed < 1000000); }
+            if (queries < failing) break;
+        }
+        QVERIFY(storageErrors >= 2); // The admission's own query, and the one after its refusal.
+    }
+
     void reserveAdmissionRoundsMetadata_data()
     {
         QTest::addColumn<quint64>("fragment");
