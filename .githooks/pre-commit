@@ -3,8 +3,10 @@ set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-# Hash paths and contents, including unstaged changes to the build context.
-digest=$(find .devcontainer -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
+# Hash only what the image is built from, including unstaged changes. The fixed
+# order keeps the tag the same in every locale. List every file the Dockerfile
+# copies: a missing one would leave a stale image in use.
+digest=$(sha256sum .devcontainer/{Dockerfile,build-glassqml.sh,build-wtype.sh} | sha256sum)
 image="localhost/aerial-lock-lint:${digest%% *}"
 if ! timeout 30s podman image inspect "$image" >/dev/null 2>&1; then
     # Podman build has no --pids-limit: cap the whole build's cgroup instead.
