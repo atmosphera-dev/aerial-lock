@@ -444,7 +444,7 @@ and writes nothing.
   locker; keep password input methods disabled and use the plain keyboard
   method for those prompts. Long video locks have shown approximately 19 MB/h
   RSS growth under continuous track changes. Nested Hyprland synthetic input
-  also has coverage limits. See [README known limitations](../README.md#known-limitations)
+  also has coverage limits. See [known limitations](reference.md#known-limitations)
   for symptoms and workarounds.
 - **No PAM account-management phase.** The exec-isolated `aerial-lock-auth` runs
   `pam_authenticate` only, so interactive account-management flows (e.g. an
