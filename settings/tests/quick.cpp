@@ -16,6 +16,7 @@
 #include <QTouchEvent>
 #include <QApplication>
 #include <future>
+#include <limits>
 using namespace Aerial::Settings;
 class QuickHarness : public SettingsController {
     Q_OBJECT
@@ -30,6 +31,7 @@ public:
     QPointer<QQuickWindow> touchWindow;
     QPointer<const QPointingDevice> touchDevice;
     std::optional<Aerial::Client::ServiceConnection::Snapshot> overviewFixtureBackup;
+    quint64 fixtureActivityReads = 0;
     SourceRows referenceRows{this};
     QAbstractItemModel *referenceSources() { return &referenceRows; }
     QString fixtureDirectory() const { return fixture.root.path(); }
@@ -221,6 +223,8 @@ public:
         snapshot.activity = records;
         snapshot.activityAvailable = activityAvailable;
         snapshot.activityError = activityError;
+        // Each substituted page is a read of its own, unlike any real one.
+        snapshot.activityRead = std::numeric_limits<quint64>::max() - ++fixtureActivityReads;
         emit fixture.service->changed();
     }
     Q_INVOKABLE void restoreOverviewFixture()

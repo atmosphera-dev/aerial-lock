@@ -289,6 +289,7 @@ void ServiceConnection::sampleActivity()
         staged.activity = std::move(page.rows);
         staged.activityHistoryId = std::move(page.historyId);
         staged.activityGeneration = page.generation;
+        staged.activityRead = page.read;
         staged.activityError = staged.activityAvailable ? std::move(page.error) : QString();
         settled(Activity);
     });
@@ -443,10 +444,14 @@ void ServiceConnection::listActivity(qulonglong before, uint limit, QObject *lif
     });
 }
 
-void ServiceConnection::requestActivity(qulonglong before, uint limit, std::function<void(ActivityPage)> complete)
+void ServiceConnection::requestActivity(qulonglong before, uint limit, std::function<void(ActivityPage)> receive)
 {
     const auto epoch = generation;
-    watch(client->ListActivityPage(before, limit), [this, epoch, before, limit, complete = std::move(complete)](const QDBusMessage &message) {
+    const auto complete = [read = ++activityReads, receive = std::move(receive)](ActivityPage page) {
+        page.read = read;
+        receive(std::move(page));
+    };
+    watch(client->ListActivityPage(before, limit), [this, epoch, before, limit, complete](const QDBusMessage &message) {
         if (epoch != generation) { complete({{}, {}, localError("OwnerChanged")}); return; }
         const QDBusPendingReply<QString, qulonglong, SourceList> reply(message);
         if (reply.error().type() == QDBusError::UnknownMethod) {

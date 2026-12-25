@@ -48,6 +48,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(QVariantMap viewfinder READ viewfinder NOTIFY changed)
     Q_PROPERTY(bool activityAvailable READ activityAvailable NOTIFY changed)
     Q_PROPERTY(bool activityMore READ activityMore NOTIFY changed)
+    Q_PROPERTY(bool activityRetry READ activityRetry NOTIFY changed)
     Q_PROPERTY(bool decoderWarning READ decoderWarning NOTIFY changed)
     Q_PROPERTY(QString decoderWarningError READ decoderWarningError NOTIFY changed)
     Q_PROPERTY(Aerial::Settings::RecentColors *recentColors READ recentColors CONSTANT)
@@ -86,7 +87,8 @@ public:
     QVariantMap viewfinder() const;
     std::shared_ptr<PosterIndex> posterIndex() const { return posters; }
     bool activityAvailable() const { return service.snapshot().activityAvailable; }
-    bool activityMore() const { return nextActivityCursor && !loadingActivity && activityReadError.isEmpty(); }
+    bool activityMore() const { return nextActivityCursor && !loadingActivity && !revalidateActivity && activityReadError.isEmpty(); }
+    bool activityRetry() const;
     bool decoderWarning() const { return decodeWarning.visible(); }
     QString decoderWarningError() const { return decodeWarning.error(); }
     RecentColors *recentColors() { return &recentColorModel; }
@@ -94,6 +96,7 @@ public:
     Q_INVOKABLE void dismissDecodeWarning() { decodeWarning.dismiss(); }
     Q_INVOKABLE QVariantMap activity(const QString &filter = {}) const;
     Q_INVOKABLE void loadMoreActivity();
+    Q_INVOKABLE void retryActivity();
     Q_INVOKABLE void clearActivity();
     Q_INVOKABLE void retryActivitySource(const QString &source);
     Q_INVOKABLE void performOutcomeAction(const QString &action, const QStringList &scope);
@@ -164,6 +167,7 @@ private:
     void resetActivityPages();
     void reloadActivityPages();
     bool acceptsActivityPage(const Client::ServiceConnection::ActivityPage &page);
+    QString activityProblem() const;
     void sampleTransferRate(const QVariantMap &transfer);
     bool videoInventoryInputsMatch() const;
     void finishVideoInventory();
@@ -190,7 +194,8 @@ private:
     struct ActivityReload { QVariantList rows; qsizetype pages = 1; };
     std::optional<ActivityReload> activityReload;
     bool loadingActivity = false, activityExtended = false, revalidateActivity = false;
-    QString activityError, activityReadError;
+    quint64 sampledActivityRead = 0, failedActivityRead = 0;
+    QString activityError, activityPageError, activityReadError;
     QString stillMode, stillPath;
     QFutureWatcher<QVariantMap> videoReader;
     QVariantMap backgroundVideos;

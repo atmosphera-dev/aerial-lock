@@ -53,8 +53,10 @@ Module {
         Property { name: "clockFontChoices"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
         Property { name: "activityAvailable"; type: "bool"; isReadonly: true; notify: "changed" }
         Property { name: "activityMore"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "activityRetry"; type: "bool"; isReadonly: true; notify: "changed" }
         Method { name: "activity"; type: "QVariantMap"; Parameter { name: "filter"; type: "QString" } }
         Method { name: "loadMoreActivity" }
+        Method { name: "retryActivity" }
         Method { name: "clearActivity" }
         Method { name: "retryActivitySource"; Parameter { name: "source"; type: "QString" } }
         Method {
