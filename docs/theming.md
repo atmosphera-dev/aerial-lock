@@ -58,11 +58,14 @@ Authentication submit controls (arrow/UNLOCK/ENTER KEY) use the shared input cor
 
 ### Editing and previewing in the Aerial app
 
-On the Lock screen page, click a built-in tile's **Edit** pencil to copy its
-QML into `~/.config/aerial-lock/themes/` under the same name. Nothing opens
-automatically, and upgrades do not update the copy. Once a copy exists, the
-tile shows **Reset**. Confirming Reset deletes only that copy, so Aerial uses
-the built-in again. User-only tiles have neither action.
+On the **Lock screen** page, click **Edit** on any built-in theme to get
+your own copy in `~/.config/aerial-lock/themes/`. Open the QML file in your
+favorite editor and save your changes to see them live in Aerial's preview.
+Click **Reset** and confirm to delete your copy and return to the original.
+
+The copy keeps the original filename. Aerial doesn't open an editor for you,
+and upgrades don't change your copy. Themes you create from scratch under
+new names have neither **Edit** nor **Reset**.
 
 The hero and tiles render the actual QML over a still image with a sample
 lock context. They do not accept password input or execute power actions.
@@ -502,7 +505,8 @@ external-file decode at their own display boundary.
 
 The input core handles Qt editing/composition events, but that is not a promise
 that a platform IME's candidate windows work on lock surfaces. Stock Fcitx has
-a known limitation for visible-echo PAM prompts; see the README before enabling
+a known limitation for visible-echo PAM prompts; see
+[known limitations](reference.md#known-limitations) before enabling
 input methods for password fields.
 
 ## Topic preference

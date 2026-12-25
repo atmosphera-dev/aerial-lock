@@ -11,7 +11,8 @@ compositor you created; the VM's outer desktop is a separate session.
 
 ## Prerequisites (inside the test VM)
 
-- niri or Hyprland installed, plus the build/runtime dependencies in the README
+- niri or Hyprland installed, plus the build/runtime dependencies in the
+  [technical reference](reference.md#installation)
 - `ghostty`, `alacritty` or `kitty` (the launcher picks the first present)
 - `grim` and `wtype` for capture and text entry
 - aerial-lock from this repo, with `make install` run in the guest
@@ -85,7 +86,8 @@ the session locked; the installed supervisor retries within three total
 attempts, then switches to the native emergency client. Known startup failures
 switch immediately; emergency crashes have a separate three-attempt budget.
 It never automatically unlocks. Guard startup refusal is 72; a
-running monitor failure is 71. See README recovery for supervisor exit 3 and
+running monitor failure is 71. See
+[recovery](reference.md#recovery-last-resort) for supervisor exit 3 and
 its distinction between never engaged and uncertain engagement.
 
 ### T5: close the nested window
@@ -148,7 +150,7 @@ Failed live lockers remain BLOCKED. See Tests/README.md for fixture ownership.
   multi-output lane uses render-backed virtual outputs and compositor IPC for
   its launch path. Do not report that as physical-output or native-key coverage.
 - Stock Fcitx candidate popups on visible-echo PAM prompts are a known product
-  limitation; see the README. Synthetic Qt IME events do not prove that path.
+  limitation; see [known limitations](reference.md#known-limitations). Synthetic Qt IME events do not prove that path.
 - Screenshots: `grim` per display; the nested session's own display gives
   the sandbox's actual rendering.
 - Focus the nested window (`niri msg action focus-window`) before sending

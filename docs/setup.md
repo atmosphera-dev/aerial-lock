@@ -3,7 +3,7 @@
 Install aerial-lock first (see [installation](../README.md#installation)). Run
 `aerial-lock` from a terminal in your Wayland session and unlock with your
 password before changing automatic locking. Keep a TTY or SSH recovery route
-available; see [recovery](../README.md#recovery-last-resort).
+available; see [recovery](reference.md#recovery-last-resort).
 
 ## Settings runtime layout
 
@@ -124,14 +124,14 @@ Enable it from the graphical session:
 systemctl --user enable --now aerial-idle.service
 ```
 
-Follow [idle/session integration](../README.md#idle-suspend-and-session-integration)
+Follow [idle/session integration](reference.md#idle-suspend-and-session-integration)
 for the session environment and timeout configuration. The default inactivity
 timeout is **zero** (off); check `aerial-idle --print-config`.
 
 Disable the other shell/daemon's automatic lock and lock-before-sleep paths
 before enabling aerial-idle. If you keep swayidle or hypridle as the owner,
 leave aerial-idle disabled and use the existing
-[alternatives without aerial-idle](../README.md#alternatives-without-aerial-idle).
+[alternatives without aerial-idle](reference.md#alternatives-without-aerial-idle).
 Those examples also explain foreground waiting and explicit unlock handling.
 
 After setup, test the key, `loginctl lock-session`, the configured idle timeout,
@@ -151,7 +151,7 @@ The user manager needs the session's `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`.
 Atmosphera detects Aerial's `app.atmosphera.Locker1` v2 service on the session
 bus. It can wait for compositor-confirmed protection before suspend and
 observe authenticated unlock on Hyprland. See the
-[Atmosphera locker service](../README.md#atmosphera-locker-service) section.
+[Atmosphera locker service](reference.md#atmosphera-locker-service) section.
 Plain `aerial-lock` commands and `aerial-idle.service` work as before;
 `aerial-locker.service` does not configure idle or suspend policy.
 
@@ -351,7 +351,7 @@ Sources: [`default/hypr/bindings/utilities.lua:144`][omarchy-key],
 
 If your installation still has `~/.config/hypr/hypridle.conf` launching
 `omarchy-system-lock`/hyprlock, keep hypridle as the owner and leave aerial-idle
-disabled. Apply the [hypridle alternative](../README.md#alternatives-without-aerial-idle):
+disabled. Apply the [hypridle alternative](reference.md#alternatives-without-aerial-idle):
 replace `lock_cmd` and `before_sleep_cmd`, and change the lock listener's
 `on-timeout` to `loginctl lock-session`. Keep the existing `after_sleep_cmd`,
 and set `inhibit_sleep = 3`: hypridle's automatic mode only waits for the lock

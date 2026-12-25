@@ -444,7 +444,7 @@ and writes nothing.
   locker; keep password input methods disabled and use the plain keyboard
   method for those prompts. Long video locks have shown approximately 19 MB/h
   RSS growth under continuous track changes. Nested Hyprland synthetic input
-  also has coverage limits. See [README known limitations](../README.md#known-limitations)
+  also has coverage limits. See [known limitations](reference.md#known-limitations)
   for symptoms and workarounds.
 - **No PAM account-management phase.** The exec-isolated `aerial-lock-auth` runs
   `pam_authenticate` only, so interactive account-management flows (e.g. an
@@ -483,7 +483,8 @@ another PAM policy. Invalid/out-of-range watchdogs use 60000 ms with a warning.
 Neither client changes PAM throttling or writes configuration during recovery.
 The emergency UI supports only the first hidden prompt; other interactions fail
 closed with nontext feedback. Its keyboard/Compose path has no platform IME,
-clipboard or accessibility support. See README for the complete UI limitations.
+clipboard or accessibility support. See
+[known limitations](reference.md#known-limitations) for the complete UI limitations.
 
 An explicit supervisor D-Bus `Release()` or SIGUSR1 request releases gracefully
 without PAM and disables further respawns for that episode. aerial-idle forwards
