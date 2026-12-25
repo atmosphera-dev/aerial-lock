@@ -2,6 +2,7 @@
 #include <QImage>
 #include <QSaveFile>
 #include <QAbstractItemModelTester>
+#include <cstdio>
 #include <limits>
 #include <sys/stat.h>
 using namespace Aerial;
@@ -642,7 +643,7 @@ private slots:
         const auto path = themes + "/Macintosh.qml";
         for (const auto &name : {"../Macintosh.qml", "User.qml", "macintosh.qml", "Macintosh.qml/"}) {
             QVERIFY(!settings.copyBuiltinTheme(name));
-            QVERIFY(!settings.removeUserTheme(name));
+            QVERIFY(!settings.removeUserTheme(name, "1"));
         }
         QVERIFY(!QFileInfo::exists(themes));
         QVERIFY(settings.copyBuiltinTheme("Macintosh.qml"));
@@ -664,13 +665,34 @@ private slots:
         QVERIFY(other.open(QIODevice::WriteOnly));
         other.write("keep");
         other.close();
-        QVERIFY(!settings.removeUserTheme("User.qml"));
+        QVERIFY(!settings.removeUserTheme("User.qml", "1"));
         QVERIFY(settings.themes()->rows().first().toMap().value("userCopy").toBool());
-        QVERIFY(settings.removeUserTheme("Macintosh.qml"));
+        const auto version = [&settings] { return settings.themes()->rows().first().toMap().value("version").toString(); };
+        const auto replace = [&](const QByteArray &bytes) {
+            QFile next(themes + "/next");
+            return next.open(QIODevice::WriteOnly) && next.write(bytes) == bytes.size() && next.flush()
+                && ::rename(QFile::encodeName(next.fileName()).constData(), QFile::encodeName(path).constData()) == 0;
+        };
+        // A refusal refreshes the row, so it can come before the edit is noticed.
+        QVERIFY(!settings.removeUserTheme("Macintosh.qml", {}));
+        const auto shown = version();
+        QVERIFY(!shown.isEmpty());
+        QVERIFY(replace("swapped"));
+        QVERIFY(!settings.removeUserTheme("Macintosh.qml", shown));
+        QVERIFY(!settings.removeUserTheme("Macintosh.qml", shown));
+        QVERIFY(copied.open(QIODevice::ReadOnly));
+        QCOMPARE(copied.readAll(), QByteArray("swapped"));
+        copied.close();
+        const auto current = version();
+        QVERIFY(current != shown);
+        // Late notifications about the same file do not outdate the answer.
+        QTest::qWait(50);
+        QCOMPARE(version(), current);
+        QVERIFY(settings.removeUserTheme("Macintosh.qml", current));
         QVERIFY(!copied.exists());
         QVERIFY(other.exists());
         QVERIFY(!settings.themes()->rows().first().toMap().value("userCopy").toBool());
-        QVERIFY(!settings.removeUserTheme("Macintosh.qml"));
+        QVERIFY(!settings.removeUserTheme("Macintosh.qml", shown));
     }
 };
 QTEST_GUILESS_MAIN(PagesTest)

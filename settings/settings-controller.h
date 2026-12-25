@@ -99,7 +99,7 @@ public:
     Q_INVOKABLE void performOutcomeAction(const QString &action, const QStringList &scope);
     Q_INVOKABLE QVariantMap themePreview(const QString &theme, const QDateTime &at) const;
     Q_INVOKABLE bool copyBuiltinTheme(const QString &name) { return themeCatalog.copyBuiltinTheme(name); }
-    Q_INVOKABLE bool removeUserTheme(const QString &name) { return themeCatalog.removeUserTheme(name); }
+    Q_INVOKABLE bool removeUserTheme(const QString &name, const QString &version) { return themeCatalog.removeUserTheme(name, version); }
     Q_INVOKABLE void setClockFont(const QString &theme, const QString &family);
     Q_INVOKABLE QUrl clockFontFile(const QString &relative) const;
     Q_INVOKABLE QString clockFontSample(const QDateTime &at) const;

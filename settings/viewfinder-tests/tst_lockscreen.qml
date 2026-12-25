@@ -425,10 +425,41 @@ Item {
             } finally {
                 drawer.close()
                 tryCompare(drawer, "visible", false)
-                if (copied()) Harness.removeUserTheme(name)
+                if (copied()) Harness.removeUserTheme(name, lock.themes.find(row => row.name === name).version)
                 if (lock.fixedTheme !== before)
                     chooseTheme(before)
                 tryVerify(() => !Harness.controls.theme.pending)
+            }
+        }
+
+        function test_reset_keeps_a_copy_replaced_after_the_question() {
+            const name = "Macintosh.qml"
+            const drawer = findChild(lock, "resetThemeDrawer")
+            const copy = () => lock.themes.find(row => row.name === name)
+            function askAndConfirm(meanwhile) {
+                lock.editOrResetTheme(copy())
+                tryCompare(drawer, "opened", true)
+                meanwhile()
+                mouseClick(findChild(drawer.contentItem, "confirmThemeReset"))
+                tryCompare(drawer, "opened", false)
+            }
+            verify(!copy().userCopy)
+            try {
+                Harness.writePreviewTheme(name, "red")
+                tryVerify(() => copy().userCopy)
+                const asked = copy().version
+                askAndConfirm(() => Harness.writePreviewTheme(name, "blue"))
+                compare(lock.themeActionMessage, "Could not reset Macintosh.")
+                tryVerify(() => copy().userCopy && copy().version !== asked)
+                // Asking again covers the version that is there now.
+                askAndConfirm(() => {})
+                compare(lock.themeActionMessage, "")
+                tryVerify(() => !copy().userCopy)
+            } finally {
+                drawer.close()
+                tryCompare(drawer, "visible", false)
+                Harness.writePreviewTheme(name, "")
+                tryVerify(() => !copy().userCopy)
             }
         }
 

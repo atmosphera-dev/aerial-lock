@@ -3,6 +3,7 @@
 #include <QFileSystemWatcher>
 #include <QSet>
 #include <array>
+#include <sys/stat.h>
 
 namespace Aerial::Settings {
 class ThemeCatalog : public QObject {
@@ -14,15 +15,19 @@ public:
     QVariantList rows() const { return themes; }
     QVariantList clockFonts() const { return fonts; }
     bool copyBuiltinTheme(const QString &name);
-    bool removeUserTheme(const QString &name);
+    // Deletes the copy only while it is still the version its row showed.
+    bool removeUserTheme(const QString &name, const QString &version);
 signals:
     void changed();
     void clockFontsChanged();
 private:
+    using FileIdentity = std::array<qint64, 8>;
     struct FileRevision {
-        std::array<qint64, 8> identity{};
+        FileIdentity identity{};
         quint64 revision = 0;
     };
+    static FileIdentity fileIdentity(const struct stat &file);
+    static QString fileVersion(const FileIdentity &identity);
     static FileRevision observeFile(const QString &path, const FileRevision &previous, bool notified,
                                     quint64 &nextRevision);
     bool isInstalledBuiltin(const QString &name) const;

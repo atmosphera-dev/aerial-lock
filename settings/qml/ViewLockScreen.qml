@@ -134,6 +134,7 @@ ViewPage {
         if (row.userCopy) {
             resetTheme.themeName = row.name
             resetTheme.themeTitle = row.title
+            resetTheme.themeVersion = row.version
             resetTheme.open()
         } else if (!controller.copyBuiltinTheme(row.name)) {
             themeActionMessage = qsTr("Could not create an edited copy of %1.").arg(row.title)
@@ -702,6 +703,8 @@ ViewPage {
         objectName: "resetThemeDrawer"
         property string themeName: ""
         property string themeTitle: ""
+        // The version on disk when the question was asked; only that one is deleted.
+        property string themeVersion: ""
         title: qsTr("Reset %1?").arg(themeTitle)
         onOpened: cancelThemeReset.forceActiveFocus()
         VF.Txt {
@@ -718,7 +721,7 @@ ViewPage {
                 kind: "destructive"
                 text: qsTr("Reset")
                 onClicked: {
-                    if (!root.controller.removeUserTheme(resetTheme.themeName))
+                    if (!root.controller.removeUserTheme(resetTheme.themeName, resetTheme.themeVersion))
                         root.themeActionMessage = qsTr("Could not reset %1.").arg(resetTheme.themeTitle)
                     resetTheme.close()
                 }
