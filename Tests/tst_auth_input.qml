@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import AerialLock.Services as ThemeApi
 import "../Services" as Services
 import "../Modules/Lock" as LockModule
 
@@ -14,6 +15,16 @@ Item {
     Component {
         id: contextComponent
         Services.LockContext {}
+    }
+
+    // What a theme written against either import may declare.
+    Component {
+        id: typedDraftComponent
+        QtObject {
+            required property Services.LockContext context
+            readonly property Services.AuthInputState legacyDraft: context?.auth.input ?? null
+            readonly property ThemeApi.AuthInputState namedDraft: context?.auth.input ?? null
+        }
     }
 
     Component {
@@ -54,6 +65,18 @@ Item {
             failOnWarning(/.*/)
             ctx = createTemporaryObject(contextComponent, root)
             model = ctx.auth.input
+        }
+
+        function test_themes_can_type_the_draft_with_either_import() {
+            const theme = createTemporaryObject(typedDraftComponent, root, {context: ctx})
+            verify(theme !== null)
+            compare(theme.legacyDraft, model)
+            compare(theme.namedDraft, model)
+            const writer = model.registerWriter()
+            verify(model.claimWriter(writer))
+            verify(model.applyEdit(writer, model.revision, "draft", 5, 5))
+            compare(theme.legacyDraft.text, "draft")
+            compare(theme.namedDraft.text, "draft")
         }
 
         function test_initial_state() {
