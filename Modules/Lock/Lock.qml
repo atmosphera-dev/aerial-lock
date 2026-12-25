@@ -166,9 +166,12 @@ Scope {
     readonly property string stillPath: stillClip.path ?? ""
     readonly property bool stillsOnBattery: root.config.data.lockScreen?.video?.stillOnBattery ?? false
     property string lastKnownPower: "unknown"
+    // The picture last on screen: `position` continues its still schedule,
+    // `resumeAt` is where video picks it up (for a still, its frame's own time).
     property var lastPresentedMedia: null
+    // Where the next player starts. Each player reads it once, on load, so
+    // saving it never reloads one that is already playing.
     property var videoResume: ({})
-    readonly property var presentationItems: rotateForVideoResume(bgItems, videoResume.clip ?? "")
     readonly property string videoState: BackgroundChain.videoState({
         videoEnabled: root.config.data.lockScreen?.video?.enabled ?? true,
         videoOnBattery: root.config.data.lockScreen?.video?.onBattery ?? true,
@@ -190,6 +193,9 @@ Scope {
     onVideoStateChanged: {
         if (videoState !== "plays" && sourceCache.resolved)
             logger.i("playback", "video off reason=" + (videoState === "off" ? "setting" : videoState))
+        // Power can return before the first still commits.
+        if (videoState === "battery-stills")
+            saveVideoResume()
         Qt.callLater(root.retireStillHandoff)
     }
     readonly property var selectedSurface: {
@@ -247,8 +253,8 @@ Scope {
                 return
             // If power changes again before video presents, this is still
             // the last visible position. A decoded video alone cannot replace it.
-            root.rememberPresentedMedia(currentFrame.path, currentFrame.position)
-            root.videoResume = {clip: currentFrame.path, time: currentFrame.actualAt}
+            root.rememberPresentedMedia(currentFrame.path, currentFrame.position, currentFrame.actualAt)
+            root.saveVideoResume()
             root.logger.d("StillSlideshow", "presented " + JSON.stringify({
                 path: currentFrame.path, at: currentFrame.actualAt, start: currentFrame.start, end: currentFrame.end,
                 caption: currentFrame.caption, accent: String(currentFrame.accent)
@@ -264,14 +270,20 @@ Scope {
         function onPositionChanged() { root.rememberPresentedVideo() }
     }
 
-    function rememberPresentedMedia(path: string, position: real): void {
-        lastPresentedMedia = {path, position}
+    function rememberPresentedMedia(path: string, position: real, resumeAt: real): void {
+        root.lastPresentedMedia = {path, position, resumeAt}
+    }
+
+    function saveVideoResume(): void {
+        const media = root.lastPresentedMedia
+        if (media)
+            root.videoResume = {clip: media.path, time: media.resumeAt}
     }
 
     function rememberPresentedVideo(): void {
         const video = selectedBackground
         if (root.videoState === "plays" && video?.presented && video.currentFilename)
-            rememberPresentedMedia(video.currentFilename, video.position)
+            root.rememberPresentedMedia(video.currentFilename, video.position, video.position)
     }
 
     function rotateForVideoResume(items: var, path: string): var {
@@ -613,7 +625,7 @@ Scope {
     Binding { target: lockContext.video; property: "duration"; value: root.stillDetails?.duration ?? root.selectedBackground?.duration ?? 0 }
     Binding { target: lockContext.video; property: "hasVideo"; value: !!root.stillDetails || (root.selectedBackground?.hasVideo ?? false) }
     Binding { target: lockContext.video; property: "path"; value: root.stillDetails?.path ?? root.selectedBackground?.currentFilename ?? "" }
-    Binding { target: lockContext.video; property: "accent"; value: stillSlideshow.currentFrame ? stillSlideshow.accentColor
+    Binding { target: lockContext.video; property: "accent"; value: root.stillDetails ? stillSlideshow.accentColor
             : root.selectedBackground ? root.selectedBackground.accentColor : "transparent" }
 
     function dismissRequested() {
@@ -1012,9 +1024,10 @@ Scope {
                     bgLoader.reportPowerSource(lockSurface.screen)
                     // LockBackground.applySource() runs on the items change;
                     // the list is final by the time the Loader activates.
-                    background.initialStill = root.videoResume.clip ? root.videoResume
+                    const resume = root.videoResume
+                    background.initialStill = resume.clip ? resume
                         : lockSurface.pictureKind === "still" ? root.stillClip : ({})
-                    background.items = Qt.binding(function () { return root.presentationItems })
+                    background.items = Qt.binding(function () { return root.rotateForVideoResume(root.bgItems, resume.clip ?? "") })
                     background.playbackFailed.connect(function (path) {
                         sourceCache.playbackFailed(path)
                     })
