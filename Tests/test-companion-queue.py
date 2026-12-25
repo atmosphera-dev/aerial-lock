@@ -13,11 +13,15 @@ import time
 from fixture_files import publish
 
 
+def output_of(process):
+    return Path(process.log_path).read_text(errors="replace")[-4000:]
+
+
 def wait(predicate, label, process=None):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         if process and process.poll() is not None:
-            raise AssertionError("companion exited: " + label)
+            raise AssertionError(f"companion exited with {process.returncode}: {label}\n{output_of(process)}")
         result = predicate()
         if result:
             return result
@@ -88,6 +92,7 @@ with tempfile.TemporaryDirectory(prefix="companion-queue-") as temporary:
             env["XDG_" + kind + "_HOME" if kind != "RUNTIME" else "XDG_RUNTIME_DIR"] = str(path)
         log = (profile / "service.log").open("wb")
         process = subprocess.Popen([sys.argv[1]], env=env, stdout=log, stderr=subprocess.STDOUT)
+        process.log_path = log.name
         processes.append((process, log))
         return process, profile, config
 
@@ -132,6 +137,7 @@ with tempfile.TemporaryDirectory(prefix="companion-queue-") as temporary:
         previous = len(read(jobs)["jobs"])
         with (profile / "restart.log").open("wb") as log:
             process = subprocess.Popen([sys.argv[1]], env=env, stdout=log, stderr=subprocess.STDOUT)
+            process.log_path = log.name
             processes.append((process, None))
             wait(lambda: len(read(jobs)["jobs"]) > previous and all("finishedAt" in job for job in read(jobs)["jobs"].values()), "restart reconciliation", process)
             assert len([1 for method, path in requests if method == "GET" and path.endswith(".mp4")]) == 2
