@@ -646,6 +646,15 @@ set_target_properties(aerial-locker-test PROPERTIES AUTOMOC ON)
 target_compile_definitions(aerial-locker-test PRIVATE AERIAL_LOCKER_COMMAND="$<TARGET_FILE:locker1-service-probe>")
 target_link_libraries(aerial-locker-test PRIVATE Qt6::Core Qt6::DBus PkgConfig::WAYLAND)
 add_test(NAME locker1-service-probe COMMAND dbus-run-session -- "$<TARGET_FILE:locker1-service-probe>")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/aerial-locker.moc"
+    COMMAND Qt6::moc "${AERIAL_LOCK_SOURCE}/locker/aerial-locker.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/aerial-locker.moc"
+    DEPENDS "${AERIAL_LOCK_SOURCE}/locker/aerial-locker.cpp")
+add_executable(locker1-launch-probe locker1-launch-probe.cpp "${CMAKE_CURRENT_BINARY_DIR}/aerial-locker.moc"
+    "${AERIAL_LOCK_SOURCE}/common/locker1-state.cpp" "${AERIAL_LOCK_SOURCE}/common/supervisor-query.cpp")
+set_target_properties(locker1-launch-probe PROPERTIES AUTOMOC ON)
+target_include_directories(locker1-launch-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(locker1-launch-probe PRIVATE Qt6::Core Qt6::DBus Qt6::Network Qt6::Test PkgConfig::WAYLAND)
+add_test(NAME locker1-launch COMMAND dbus-run-session -- "$<TARGET_FILE:locker1-launch-probe>")
 add_executable(idle-bus-fixture idle-bus-fixture.cpp "${AERIAL_LOCK_SOURCE}/common/config-document.cpp")
 target_link_libraries(idle-bus-fixture PRIVATE Qt6::Core Qt6::DBus)
 add_test(NAME idle-config
