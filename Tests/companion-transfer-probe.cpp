@@ -33,8 +33,11 @@
 #include <QtTest>
 #include <cstring>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -49,6 +52,16 @@ extern "C" DIR *__wrap_fdopendir(int fd)
 {
     ++enumerations;
     return __real_fdopendir(fd);
+}
+
+// Qt's fork fallback releases a new child with this call. Dying here is the
+// worst moment for the parent.
+static bool dieAtChildRelease = false;
+extern "C" int eventfd_write(int fd, eventfd_t value)
+{
+    if (dieAtChildRelease) _exit(0);
+    static const auto real = reinterpret_cast<int (*)(int, eventfd_t)>(dlsym(RTLD_NEXT, "eventfd_write"));
+    return real(fd, value);
 }
 
 static QString diskFixtureRoot;
@@ -1436,6 +1449,29 @@ private slots:
         QVERIFY(!log.clear());
         QVERIFY(QFileInfo(link).isSymLink());
         QVERIFY(log.page(0, 10).rows.isEmpty());
+    }
+
+    void workerNeverOutlivesItsParentWithTheLock()
+    {
+        QTemporaryDir directory;
+        const auto path = QFile::encodeName(directory.filePath("owner.lock"));
+        const int held = open(path.constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        QVERIFY(held >= 0 && flock(held, LOCK_EX | LOCK_NB) == 0);
+        const auto parent = fork();
+        QVERIFY(parent >= 0);
+        if (!parent) {
+            dieAtChildRelease = true;
+            LocalProbe worker(probe);
+            worker.start(open("/dev/null", O_RDONLY | O_CLOEXEC));
+            _exit(0);
+        }
+        int status = 0;
+        QCOMPARE(waitpid(parent, &status, 0), parent);
+        QVERIFY(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        close(held); // Only a worker stuck before its exec can still hold the lock.
+        const int next = open(path.constData(), O_RDWR | O_CLOEXEC);
+        const auto release = qScopeGuard([next] { close(next); });
+        QTRY_COMPARE(flock(next, LOCK_EX | LOCK_NB), 0);
     }
 
     void posterSkipsDarkFirstFrame()
