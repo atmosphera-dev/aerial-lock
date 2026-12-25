@@ -2388,6 +2388,23 @@ private slots:
         QCOMPARE(OwnedDirectory(paths.cache).read(relative, 1000000), bytes);
         QCOMPARE(ContentSnapshot(paths.cache).entries().size(), 1);
     }
+    void clipListUsesTheReadableInventory()
+    {
+        QTemporaryDir directory; HttpFixture server;
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths);
+        CacheStore writer(paths.cache); writer.configure(1000000, 0);
+        const auto clip = rep(server.url("/clip.mp4"));
+        QVERIFY(seedQueueClip(writer, clip, 1));
+        CacheStore blocked(paths.cache); QVERIFY(!blocked.valid());
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        CompanionService service(config, QDBusConnection::sessionBus()); service.bind(&state, &blocked, nullptr, nullptr);
+        QCOMPARE(service.readyClips(), uint(1));
+        const auto clips = service.ListClips();
+        QCOMPARE(clips.size(), 1);
+        QCOMPARE(clips.first().value("key").toString(), clip.key);
+        QCOMPARE(clips.first().value("bytes").toULongLong(), qulonglong(media.size()));
+    }
     void requestDeadlines()
     {
         HttpFixture server; HttpTransport network;

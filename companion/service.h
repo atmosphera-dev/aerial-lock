@@ -100,6 +100,7 @@ private:
     void syncJobs(bool refreshExisting = false);
     void syncJob(const QString &id, const QJsonObject &record);
     CacheUsage usageSnapshot() const;
+    QJsonArray visibleEntries() const;
     void refreshInventory();
     void publishContentChange();
     QDBusObjectPath jobPath(const QString &id);
