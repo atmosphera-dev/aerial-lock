@@ -1014,6 +1014,15 @@ private slots:
         for (const auto &entry : settings.notices()->entries()) serviceNotice |= entry.toMap().value("id") == "service";
         QVERIFY(!serviceNotice); QCOMPARE(settings.notices()->idle(), idle);
     }
+    void usedStorageNamesItsUnitWhenTheLimitUsesAnother()
+    {
+        const FormatSettings binary({{"region", "en_US"}, {"sizes", "binary"}}), german({{"region", "de_DE"}});
+        constexpr quint64 MiB = 1ULL << 20, GiB = 1ULL << 30;
+        QCOMPARE(CacheController::usedLabel(800 * MiB, 10 * GiB, binary), QString("MiB of 10.0 GiB used"));
+        QCOMPARE(CacheController::usedLabel(3 * GiB, 10 * GiB, binary), QString("of 10.0 GiB used"));
+        QCOMPARE(CacheController::usedLabel(0, 10000000000ULL, german), QString("bytes of 10,0 GB used"));
+        QCOMPARE(CacheController::usedLabel(7200000000ULL, 10000000000ULL, german), QString("of 10,0 GB used"));
+    }
     void unavailableNoticeActionsHaveNoLabel()
     {
         Fixture f; QVERIFY(f.start());

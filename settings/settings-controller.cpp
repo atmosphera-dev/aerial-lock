@@ -437,7 +437,8 @@ QVariantMap SettingsController::viewfinder() const
     const auto transfer = StatusModel::transfer(snapshot);
     const auto next = QDateTime::fromSecsSinceEpoch(facts.value("NextCheck").toLongLong());
     const auto time = next.isValid() && next > QDateTime::currentDateTime() ? format.timeText(next.time()) : QString("Soon");
-    const auto used = format.bytesParts(facts.value("ManagedBytes").toULongLong());
+    const auto managed = facts.value("ManagedBytes").toULongLong(), capacity = facts.value("MaxBytes").toULongLong();
+    const auto used = format.bytesParts(managed);
     const auto seconds = transfer.value("TotalKnown").toBool() ? rate.timeLeft(transfer.value("TotalBytes").toULongLong()) : std::nullopt;
     const auto received = transfer.value("ReceivedBytes").toULongLong();
     const auto total = transfer.value("TotalBytes").toULongLong();
@@ -454,7 +455,7 @@ QVariantMap SettingsController::viewfinder() const
     const auto chosenLimit = leaf(snapshot.effective, "cache.maxBytes").toVariant().toULongLong();
     return {{"newest", clips.newest()}, {"sourcePosters", clips.newestBySource()}, {"sourceCounts", clips.readyBySource()},
         {"ready", format.numberText(facts.value("ReadyClips").toUInt())}, {"nextCheck", time}, {"stored", used.first}, {"storedUnit", used.second},
-        {"limit", format.bytesText(facts.value("MaxBytes").toULongLong())}, {"rate", bytesPerSecond > 0 ? format.numberText(bytesPerSecond / (1024 * 1024), 1) : QString()},
+        {"limit", format.bytesText(capacity)}, {"usedLabel", CacheController::usedLabel(managed, capacity, format)}, {"rate", bytesPerSecond > 0 ? format.numberText(bytesPerSecond / (1024 * 1024), 1) : QString()},
         {"timeLeft", seconds ? QVariant::fromValue(*seconds) : QVariant()}, {"transferSize", format.bytesText(received) + " of " + size},
         {"transferTitle", transfer.value("Details").toMap().value("assetTitle", "Downloading video")},
         {"percent", format.numberText(percent) + "%"},
