@@ -225,7 +225,10 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
                     assert outcome() == 's "unlocking"'
                 elif case == "late-signal-release":
                     process.send_signal(signal.SIGUSR1)
-                    assert outcome() == 's "unlocking"'
+                    # The first reply shows the handler has run, the second that
+                    # the event loop has since taken the release request.
+                    for _ in range(2):
+                        assert outcome() == 's "unlocking"'
         finally:
             for name in ("begin", "continue", "close", "extra", "exit"):
                 (root / name).touch()
