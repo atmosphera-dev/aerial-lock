@@ -1059,6 +1059,24 @@ Item {
             close(center.y, expectY, "minute label on the reading axis (y)")
         }
 
+        function test_clockwork_jumps_after_a_gap() {
+            load("Clockwork.qml")
+            ctx._clockTimer.stop()
+            ctx.clock.now = new Date(2026, 8, 26, 6, 25, 10)
+            tryVerify(() => theme.secondAngle === theme.secondTarget && theme.minuteAngle === theme.minuteTarget)
+            ctx.clock.now = new Date(2026, 8, 26, 6, 25, 11)
+            verify(theme.secondAngle !== theme.secondTarget, "an ordinary tick still animates")
+
+            // Hours later, but only one second further on the dial.
+            ctx.clock.now = new Date(2026, 8, 26, 10, 5, 12)
+            compare(theme.secondTarget, -72)
+            compare(theme.secondAngle, theme.secondTarget)
+            compare(theme.minuteAngle, theme.minuteTarget)
+            verify(theme.minuteTarget <= 0 && theme.minuteTarget > -360)
+            ctx.clock.now = new Date(2026, 8, 26, 10, 5, 13)
+            verify(theme.secondAngle !== theme.secondTarget, "the next tick animates again")
+        }
+
         function test_clockwork_mark_overlap() {
             load("Clockwork.qml")
             const scale = region("clockContainer").obj
