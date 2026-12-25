@@ -277,6 +277,9 @@ class Session:
             sources = [{"type": "file", "name": "remediation-motion", "source": str(file)}]
         (config / "config.json").write_text(json.dumps({"sources": sources,
             "theme": "Macintosh.qml", "preferredResolution": 1080}))
+        # An empty override keeps the bundled labels without the missing-file warning.
+        (config / "i18n").mkdir(exist_ok=True)
+        (config / "i18n/en.json").write_text("{}")
 
     def start_drm(self):
         self.assert_outer()

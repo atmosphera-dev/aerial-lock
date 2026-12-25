@@ -535,6 +535,7 @@ add_test(NAME installed-wrappers
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-installed-wrappers.py"
             "${AERIAL_LOCK_SOURCE}")
 add_test(NAME source-tree COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-source-tree.py")
+add_test(NAME driver-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-driver-config.py")
 add_test(NAME harness-descriptor COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-harness-descriptor.py")
 add_test(NAME build-config-workspace-reuse
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-build-config-workspace.py")
