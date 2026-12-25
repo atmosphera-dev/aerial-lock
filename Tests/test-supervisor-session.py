@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from logged_process import LoggedProcess
 from private_runtime import PrivateRuntime
 from process_state import process_exited
 
@@ -175,8 +176,7 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
         except subprocess.CalledProcessError:
             return ""
 
-    with subprocess.Popen([str(SUPERVISOR)], env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True) as process:
+    with LoggedProcess([str(SUPERVISOR)], root / "supervisor.log", env=env) as process:
         try:
             wait_for(owner, 8, "supervisor export")
             sender = owner()
@@ -234,7 +234,7 @@ def check_unlock_case(case, root, display, path, trace, address, service, object
                 (root / name).touch()
         try:
             code = process.wait(20)
-            log = process.stdout.read()
+            log = process.output()
             assert code == (2 if case == "purge" else 0), (case, code, log)
             if case == "inherited":
                 assert not process_exited(int((root / "holder").read_text())), "the holder must outlive the episode"
@@ -325,14 +325,14 @@ with tempfile.TemporaryDirectory(prefix="aerial-supervisor-") as directory, \
                     AERIAL_LOCK_PLUGIN_ROOT=str(root))
 
         def start(display):
-            process = subprocess.Popen([str(SUPERVISOR)], env=dict(base, WAYLAND_DISPLAY=display),
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            process = LoggedProcess([str(SUPERVISOR)], root / f"supervisor-{len(supervisors)}.log",
+                                    env=dict(base, WAYLAND_DISPLAY=display))
             supervisors.append(process)
             return process
 
         def finish(process, timeout):
             code = process.wait(timeout)
-            return code, process.stdout.read()
+            return code, process.output()
 
         def launches(display):
             return sorted(path.name for path in marks.glob(display + ".*"))
@@ -452,10 +452,8 @@ with tempfile.TemporaryDirectory(prefix="aerial-supervisor-") as directory, \
         print("SUPERVISOR_SESSION_SCOPE same_session_confirmed=3 foreign_report_ignored=1 "
               "dead_locker_unconfirmed=1 never_engaged=4 impostors=2 failing=4 other_session_launched=1")
     finally:
-        (control / "release").touch()
         for process in supervisors:
-            if process.poll() is None:
-                process.wait(20)
+            process.stop()
         for impostor in impostors:
             if impostor.poll() is None:
                 impostor.terminate()

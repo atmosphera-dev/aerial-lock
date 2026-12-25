@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from logged_process import LoggedProcess
 from private_runtime import PrivateRuntime, assert_socket_paths
 from process_state import require_process
 
@@ -44,7 +45,6 @@ def await_file(name):
         assert time.monotonic() < deadline, name
         time.sleep(0.01)
 while True:
-    if (p / "stop").exists(): raise SystemExit(0)
     if (p / "die").exists(): raise SystemExit(70)
     if report is None and (p / "engage").exists():
         report = socket.socket(socket.AF_UNIX)
@@ -75,7 +75,7 @@ while True:
     bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1",
                             "--address=unix:path=" + str(runtime / "bus")],
                            stdout=subprocess.PIPE, text=True)
-    processes, listeners, cases = [], [], []
+    processes, listeners = [], []
     try:
         assert select.select([bus.stdout], [], [], 10)[0]
         address = bus.stdout.readline().strip()
@@ -97,15 +97,14 @@ while True:
             assert_socket_paths(runtime / name)
             case = root / name
             case.mkdir()
-            cases.append(case)
             listener = socket.socket(socket.AF_UNIX)
             listener.bind(str(runtime / name))
             listener.listen(32)
             listeners.append(listener)
             if not engaging: (case / "engage").touch()
             case_env = dict(env, WAYLAND_DISPLAY=name, RELEASE_CASE=str(case), RELEASE_EXIT=str(code))
-            process = subprocess.Popen([str(terminal_probe if probe else supervisor)], env=case_env,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            process = LoggedProcess([str(terminal_probe if probe else supervisor)],
+                                    case / "supervisor.log", env=case_env)
             processes.append(process)
             wait_for(lambda: (case / "launches").exists(), name + " runner")
             mask = int(next(line.split()[1] for line in (case / "mask").read_text().splitlines()
@@ -114,7 +113,7 @@ while True:
             expected_state = 's "engaging"' if engaging else 's "locked"'
 
             def has_expected_state():
-                assert process.poll() is None, process.stdout.read()
+                assert process.poll() is None, process.output()
                 return state(name) == expected_state
 
             wait_for(has_expected_state, name + " state")
@@ -122,7 +121,7 @@ while True:
 
         def settled(case, process, expected=0, received=True, scheduled_before_release=False):
             code = process.wait(10)
-            output = process.stdout.read()
+            output = process.output()
             print(output, end="")
             assert code == expected, (code, output)
             assert len((case / "launches").read_text().splitlines()) == 1, "no respawn after release"
@@ -175,8 +174,7 @@ while True:
         for confirms in (True, False):
             name = "duplicate-ok" if confirms else "duplicate-timeout"
             case, process, case_env = start_case(name, engaging=True)
-            duplicate = subprocess.Popen([str(supervisor)], env=case_env, stdout=subprocess.PIPE,
-                                         stderr=subprocess.STDOUT, text=True)
+            duplicate = LoggedProcess([str(supervisor)], case / "duplicate.log", env=case_env)
             processes.append(duplicate)
             def signal_blocked():
                 with require_process(duplicate.pid):
@@ -189,7 +187,7 @@ while True:
             assert duplicate.poll() is None and process.poll() is None
             assert state(name) == 's "engaging"' and not (case / "received").exists()
             if confirms: (case / "engage").touch()
-            assert duplicate.wait(15) == (0 if confirms else 4), duplicate.stdout.read()
+            assert duplicate.wait(15) == (0 if confirms else 4), duplicate.output()
             assert call(name, "Release").returncode == 0
             if not confirms: (case / "engage").touch()
             settled(case, process)
@@ -242,9 +240,7 @@ while True:
                 settled(case, process)
         print("SUPERVISOR_RELEASE all contract cases passed")
     finally:
-        for case in cases: (case / "stop").touch()
-        for process in processes:
-            if process.poll() is None: process.wait(15)
+        for process in processes: process.stop()
         bus.terminate()
         bus.wait(10)
         for listener in listeners: listener.close()

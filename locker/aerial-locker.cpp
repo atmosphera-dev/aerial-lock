@@ -64,10 +64,7 @@ public:
           m_bus(QDBusConnection(QString())) {
         m_startGrace.setSingleShot(true);
         m_startGrace.setInterval(StartGraceMs);
-        connect(&m_startGrace, &QTimer::timeout, this, [this] {
-            if (m_launchGeneration == m_episodeGeneration)
-                launchFailed();
-        });
+        connect(&m_startGrace, &QTimer::timeout, this, &Locker::launchFailed);
         m_queryRetry.setSingleShot(true);
         connect(&m_queryRetry, &QTimer::timeout, this, [this] { querySupervisor(m_pendingQuery); });
     }
@@ -190,6 +187,7 @@ private:
     {
         if (!resubscribe && owner == m_owner) return;
         dropSubscription();
+        retireLaunch();
         const auto generation = ++m_episodeGeneration;
         const bool changed = owner != m_owner;
         if (changed && !m_owner.isEmpty())
@@ -197,7 +195,6 @@ private:
         m_owner = owner;
         if (owner.isEmpty()) return;
 
-        m_startGrace.stop();
         replyToWaiting(true);
         m_state.onSupervisorEngaging();
         m_episodeSubscription = std::make_unique<EpisodeSubscription>(
@@ -334,19 +331,27 @@ private:
 
     void startLaunch()
     {
-        const auto generation = m_launchGeneration = m_episodeGeneration;
+        const auto attempt = ++m_launchAttempt;
         m_startGrace.start();
         Aerial::launchLock(this, m_bus, QByteArrayLiteral(AERIAL_LOCKER_COMMAND), m_shell, m_shellOverride,
-                           QStringLiteral("aerial-locker"), [this, generation](bool started) {
-            if (generation != m_episodeGeneration) return;
+                           QStringLiteral("aerial-locker"), [this, attempt](bool started) {
+            if (attempt != m_launchAttempt) return;
             if (started) replyToWaiting(true);
             else launchFailed();
         });
     }
 
-    void launchFailed()
+    // Neither the grace timer nor a late completion of this attempt may settle
+    // a request that a later attempt serves.
+    void retireLaunch()
     {
         m_startGrace.stop();
+        ++m_launchAttempt;
+    }
+
+    void launchFailed()
+    {
+        retireLaunch();
         replyToWaiting(false);
         dispatch(m_state.onLaunchFailed());
     }
@@ -370,7 +375,7 @@ private:
     QString m_owner;
     quint64 m_episodeGeneration = 0;
     quint64 m_observationRevision = 0;
-    quint64 m_launchGeneration = 0;
+    quint64 m_launchAttempt = 0;
     bool m_claimed = false;
     bool m_reconnecting = false;
     QTimer m_startGrace;
