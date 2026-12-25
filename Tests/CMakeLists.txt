@@ -630,11 +630,16 @@ add_executable(locker1-state-probe locker1-state-probe.cpp "${AERIAL_LOCK_SOURCE
 set_target_properties(locker1-state-probe PROPERTIES AUTOMOC ON)
 target_link_libraries(locker1-state-probe PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME locker1-state-probe COMMAND locker1-state-probe)
+add_executable(supervisor-query-probe supervisor-query-probe.cpp "${AERIAL_LOCK_SOURCE}/common/supervisor-query.cpp")
+set_target_properties(supervisor-query-probe PROPERTIES AUTOMOC ON)
+target_link_libraries(supervisor-query-probe PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
+add_test(NAME locker1-supervisor-query COMMAND supervisor-query-probe)
 add_executable(locker1-service-probe locker1-service-probe.cpp)
 set_target_properties(locker1-service-probe PROPERTIES AUTOMOC ON)
 target_link_libraries(locker1-service-probe PRIVATE Qt6::Core Qt6::DBus Qt6::Network Qt6::Test)
 add_executable(aerial-locker-test "${AERIAL_LOCK_SOURCE}/locker/aerial-locker.cpp"
-    "${AERIAL_LOCK_SOURCE}/common/locker1-state.cpp" "${AERIAL_LOCK_SOURCE}/common/lock-launcher.cpp")
+    "${AERIAL_LOCK_SOURCE}/common/locker1-state.cpp" "${AERIAL_LOCK_SOURCE}/common/supervisor-query.cpp"
+    "${AERIAL_LOCK_SOURCE}/common/lock-launcher.cpp")
 set_target_properties(aerial-locker-test PROPERTIES AUTOMOC ON)
 target_compile_definitions(aerial-locker-test PRIVATE AERIAL_LOCKER_COMMAND="$<TARGET_FILE:locker1-service-probe>")
 target_link_libraries(aerial-locker-test PRIVATE Qt6::Core Qt6::DBus PkgConfig::WAYLAND)

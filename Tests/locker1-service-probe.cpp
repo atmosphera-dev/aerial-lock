@@ -18,6 +18,10 @@ const QString ContractPath = "/app/atmosphera/Locker";
 const QString ContractInterface = "app.atmosphera.Locker1";
 const QString SupervisorPath = "/org/aeriallock/Supervisor";
 const QString SupervisorInterface = "org.aeriallock.Supervisor";
+// Long enough for the slowest retry the locker can be waiting on.
+constexpr int RetryWaitMs = 15000;
+// Covers a lost call and the next retry, so a chain still running would show.
+constexpr int QuietMs = 2000;
 
 class SupervisorPeer : public QObject, protected QDBusContext {
     Q_OBJECT
@@ -63,6 +67,7 @@ public:
     QString state = "engaging";
     int outcomeCalls = 0;
     int stateCalls = 0;
+    int unanswered = 0;
     bool hold = false;
     bool legacy = false;
 
@@ -72,7 +77,10 @@ public slots:
         ++outcomeCalls;
         if (legacy)
             sendErrorReply("org.freedesktop.DBus.Error.UnknownMethod", "legacy supervisor");
-        else if (hold) {
+        else if (unanswered > 0) {
+            --unanswered;
+            setDelayedReply(true);
+        } else if (hold) {
             setDelayedReply(true);
             m_held = message();
         }
@@ -143,9 +151,40 @@ private:
         return value;
     }
 
+    bool startLocker(QProcess &locker, const QLocalServer &display)
+    {
+        auto env = processEnv();
+        env.insert("WAYLAND_DISPLAY", display.fullServerName());
+        env.insert("LOCKER1_PROBE_LAUNCH_MARKER", m_fixture.filePath("unexpected-launch"));
+        locker.setProcessEnvironment(env);
+        locker.setProcessChannelMode(QProcess::ForwardedChannels);
+        locker.start(QCoreApplication::applicationDirPath() + "/aerial-locker-test", {});
+        return locker.waitForStarted() && QTest::qWaitFor([this] { return !owner().isEmpty(); });
+    }
+
+    bool stopLocker(QProcess &locker)
+    {
+        locker.terminate();
+        return locker.waitForFinished() && locker.exitStatus() == QProcess::NormalExit && locker.exitCode() == 0
+            && !QFile::exists(m_fixture.filePath("unexpected-launch"));
+    }
+
 private slots:
     void secured(const QString &id) { m_events << "secured:" + id; }
     void unlocked(const QString &id) { m_events << "unlocked:" + id; }
+
+    void initTestCase()
+    {
+        QVERIFY(m_bus.connect({}, ContractPath, ContractInterface, "Secured", this, SLOT(secured(QString))));
+        QVERIFY(m_bus.connect({}, ContractPath, ContractInterface, "Unlocked", this, SLOT(unlocked(QString))));
+    }
+
+    void init()
+    {
+        QTRY_VERIFY(owner().isEmpty());
+        QCoreApplication::processEvents();
+        m_events.clear();
+    }
 
     void namedDisplayWithStaleDescriptor()
     {
@@ -184,7 +223,7 @@ private slots:
         locker.setProcessChannelMode(QProcess::ForwardedChannels);
         locker.start(QCoreApplication::applicationDirPath() + "/aerial-locker-test", {});
         QVERIFY(locker.waitForStarted());
-        QTRY_COMPARE(peer.outcomeCalls, 1);
+        QTRY_VERIFY(peer.outcomeCalls >= 1);
         QTRY_VERIFY(!owner().isEmpty());
         QCOMPARE(request("adopted").type(), QDBusMessage::ReplyMessage);
         QCOMPARE(requestState("adopted"), "pending");
@@ -199,13 +238,127 @@ private slots:
         QTRY_VERIFY(owner().isEmpty());
     }
 
+    void unansweredSnapshotIsRetried()
+    {
+        QLocalServer display;
+        QVERIFY(display.listen(m_fixture.filePath("retry")));
+        SupervisorPeer peer(display.fullServerName(), "retry-supervisor");
+        peer.state = "locked";
+        peer.unanswered = 1;
+        QVERIFY(peer.claim());
+        QProcess locker;
+        QVERIFY(startLocker(locker, display));
+        QCOMPARE(request("retried").type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE_WITH_TIMEOUT(requestState("retried"), "secure", RetryWaitMs);
+        QVERIFY(peer.outcomeCalls >= 2);
+        peer.publish("unlocking");
+        peer.publish("unlocked");
+        QTRY_COMPARE(m_events, (QStringList{"secured:retried", "unlocked:retried"}));
+        QCOMPARE(requestState("retried"), "unlocked");
+        QVERIFY(stopLocker(locker));
+    }
+
+    void legacyLockWithoutSignal()
+    {
+        QLocalServer display;
+        QVERIFY(display.listen(m_fixture.filePath("legacy")));
+        SupervisorPeer peer(display.fullServerName(), "legacy-supervisor");
+        peer.legacy = true;
+        QVERIFY(peer.claim());
+        QProcess locker;
+        QVERIFY(startLocker(locker, display));
+        QTRY_VERIFY(peer.stateCalls >= 1);
+        QCOMPARE(request("polled").type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(requestState("polled"), "pending");
+        peer.state = "locked";
+        QTRY_COMPARE_WITH_TIMEOUT(requestState("polled"), "secure", RetryWaitMs);
+        QTRY_COMPARE(m_events, QStringList{"secured:polled"});
+        QVERIFY(stopLocker(locker));
+    }
+
+    void signalEndsRetries()
+    {
+        QLocalServer display;
+        QVERIFY(display.listen(m_fixture.filePath("signal")));
+        SupervisorPeer peer(display.fullServerName(), "signal-supervisor");
+        peer.hold = true;
+        QVERIFY(peer.claim());
+        QProcess locker;
+        QVERIFY(startLocker(locker, display));
+        QTRY_VERIFY_WITH_TIMEOUT(peer.outcomeCalls >= 2, RetryWaitMs);
+        QCOMPARE(request("signalled").type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(requestState("signalled"), "pending");
+        peer.publish("locked");
+        peer.finishSnapshot("engaging");
+        QTRY_COMPARE(requestState("signalled"), "secure");
+        // Any further query would be answered, and would take the lock back.
+        peer.hold = false;
+        peer.state = "engaging";
+        QCoreApplication::processEvents();
+        const int calls = peer.outcomeCalls;
+        QTest::qWait(QuietMs);
+        QCOMPARE(peer.outcomeCalls, calls);
+        QCOMPARE(request("joined").type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(requestState("joined"), "secure");
+        QTRY_COMPARE(m_events, (QStringList{"secured:signalled", "secured:joined"}));
+        QVERIFY(stopLocker(locker));
+    }
+
+    void ownerChangeEndsRetries()
+    {
+        QLocalServer display;
+        QVERIFY(display.listen(m_fixture.filePath("owner")));
+        SupervisorPeer peer(display.fullServerName(), "old-supervisor");
+        peer.hold = true;
+        QVERIFY(peer.claim());
+        QProcess locker;
+        QVERIFY(startLocker(locker, display));
+        QTRY_VERIFY_WITH_TIMEOUT(peer.outcomeCalls >= 2, RetryWaitMs);
+        QCOMPARE(request("before").type(), QDBusMessage::ReplyMessage);
+        peer.release();
+        peer.finishSnapshot("locked");
+        SupervisorPeer replacement(display.fullServerName(), "new-supervisor");
+        QVERIFY(replacement.claim());
+        QTRY_VERIFY(replacement.outcomeCalls >= 1);
+        QCOMPARE(requestState("before"), "failed");
+        QCOMPARE(request("after").type(), QDBusMessage::ReplyMessage);
+        // The old peer still answers on its unique name if it is asked.
+        peer.hold = false;
+        peer.state = "locked";
+        const int calls = peer.outcomeCalls;
+        QTest::qWait(QuietMs);
+        QCOMPARE(peer.outcomeCalls, calls);
+        QCOMPARE(requestState("after"), "pending");
+        QCOMPARE(m_events, QStringList());
+        QVERIFY(stopLocker(locker));
+    }
+
+    void supervisorExitEndsRetries()
+    {
+        QLocalServer display;
+        QVERIFY(display.listen(m_fixture.filePath("exit")));
+        SupervisorPeer peer(display.fullServerName(), "leaving-supervisor");
+        peer.hold = true;
+        QVERIFY(peer.claim());
+        QProcess locker;
+        QVERIFY(startLocker(locker, display));
+        QTRY_VERIFY_WITH_TIMEOUT(peer.outcomeCalls >= 2, RetryWaitMs);
+        QCOMPARE(request("left").type(), QDBusMessage::ReplyMessage);
+        peer.release();
+        QTRY_COMPARE(requestState("left"), "failed");
+        QCoreApplication::processEvents();
+        const int calls = peer.outcomeCalls;
+        QTest::qWait(QuietMs);
+        QCOMPARE(peer.outcomeCalls, calls);
+        QCOMPARE(m_events, QStringList());
+        QVERIFY(stopLocker(locker));
+    }
+
     void endToEnd()
     {
         QVERIFY(m_fixture.isValid() && m_bus.isConnected());
         QVERIFY(m_display.listen(m_fixture.filePath("wayland")));
         m_launchLog.setFileName(m_fixture.filePath("launches"));
-        QVERIFY(m_bus.connect({}, ContractPath, ContractInterface, "Secured", this, SLOT(secured(QString))));
-        QVERIFY(m_bus.connect({}, ContractPath, ContractInterface, "Unlocked", this, SLOT(unlocked(QString))));
 
         QProcess locker;
         locker.setProcessEnvironment(processEnv());
@@ -320,14 +473,14 @@ private slots:
         peer.hold = true;
         const int priorSnapshots = peer.outcomeCalls;
         QVERIFY(peer.claim());
-        QTRY_COMPARE(peer.outcomeCalls, priorSnapshots + 1);
+        QTRY_VERIFY(peer.outcomeCalls > priorSnapshots);
         QCOMPARE(request("stale").type(), QDBusMessage::ReplyMessage);
         QCOMPARE(requestState("stale"), "pending");
         peer.release();
         SupervisorPeer replacement(m_display.fullServerName(), "supervisor-replacement");
         replacement.legacy = true;
         QVERIFY(replacement.claim());
-        QTRY_COMPARE(replacement.stateCalls, 1);
+        QTRY_VERIFY(replacement.stateCalls >= 1);
         peer.publish("locked");
         peer.finishSnapshot("locked");
         QCOMPARE(requestState("stale"), "failed");

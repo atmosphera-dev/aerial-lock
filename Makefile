@@ -66,7 +66,7 @@ CONTENT_OBJS := $(SNAPSHOT_OBJS) $(OBJDIR)/source-resolver.o $(OBJDIR)/catalogue
 PROBE_OBJS := $(OBJDIR)/media-probe.o
 LOCK_LAUNCHER_OBJS := $(OBJDIR)/lock-launcher.o
 IDLE_OBJS := $(OBJDIR)/aerial-idle-main.o $(OBJDIR)/aerial-idle-proto.o $(LOCK_LAUNCHER_OBJS) $(CONFIG_OBJS)
-LOCKER_OBJS := $(OBJDIR)/aerial-locker-main.o $(OBJDIR)/locker1-state.o $(LOCK_LAUNCHER_OBJS)
+LOCKER_OBJS := $(OBJDIR)/aerial-locker-main.o $(OBJDIR)/locker1-state.o $(OBJDIR)/supervisor-query.o $(LOCK_LAUNCHER_OBJS)
 COMPANION_CONTENT_OBJS := $(CONTENT_OBJS) $(OBJDIR)/http-operation.o $(OBJDIR)/manifest-store.o $(OBJDIR)/local-probe.o $(OBJDIR)/transfer.o $(OBJDIR)/planner-state.o $(OBJDIR)/acquisition-planner.o $(OBJDIR)/transfer-queue.o $(OBJDIR)/activity-log.o
 COMPANION_OBJS := $(OBJDIR)/aerial-main.o $(OBJDIR)/config-repository.o $(OBJDIR)/aerial-service.o $(OBJDIR)/companion_adaptor.o $(OBJDIR)/job-object.o $(OBJDIR)/job_adaptor.o $(OBJDIR)/policy-monitor.o $(OBJDIR)/acquisition-outcome.o $(CONFIG_OBJS) $(COMPANION_CONTENT_OBJS)
 CLIENT_BUILD := $(OBJDIR)/client
@@ -339,13 +339,16 @@ idle/aerial-idle: $(IDLE_OBJS)
 locker/aerial-locker.moc: locker/aerial-locker.cpp
 	/usr/lib/qt6/moc $< -o $@
 
-$(OBJDIR)/aerial-locker-main.o: locker/aerial-locker.cpp locker/aerial-locker.moc common/lock-launcher.h common/locker1-state.h common/async-dbus.h native/session-identity.h native/shell-dir.h
+$(OBJDIR)/aerial-locker-main.o: locker/aerial-locker.cpp locker/aerial-locker.moc common/lock-launcher.h common/locker1-state.h common/supervisor-query.h common/async-dbus.h native/session-identity.h native/shell-dir.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< \
 		-DAERIAL_LOCKER_DATADIR='"$(DATADIR)"' -DAERIAL_LOCKER_COMMAND='"$(BINDIR)/aerial-lock"' \
 		$$(pkg-config --cflags Qt6Core Qt6DBus wayland-client) -o $@
 
 $(OBJDIR)/locker1-state.o: common/locker1-state.cpp common/locker1-state.h
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/supervisor-query.o: common/supervisor-query.cpp common/supervisor-query.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core Qt6DBus) -o $@
 
 locker/aerial-locker: $(LOCKER_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -o $@ $(LOCKER_OBJS) $$(pkg-config --libs Qt6Core Qt6DBus wayland-client)
