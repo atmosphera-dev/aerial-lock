@@ -118,6 +118,7 @@ private:
     CacheStore &cache;
     PlannerState &state;
     ActivityLog activity;
+    QStringList uncommittedBatches; // Finished jobs whose batch could not be committed yet.
     QStringList currentOutcomeScope;
     QString currentOutcome, currentOutcomeOperation;
     QJsonObject observationResults;

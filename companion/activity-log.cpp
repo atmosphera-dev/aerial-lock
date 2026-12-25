@@ -1,11 +1,11 @@
 #include "activity-log.h"
+#include "../common/content-snapshot.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
-#include <QScopeGuard>
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
@@ -17,7 +17,10 @@
 namespace Aerial {
 namespace {
 constexpr auto marker = ".seeded";
-constexpr auto pending = ".pending";
+constexpr auto legacyPending = ".pending"; // The single batch of releases up to 0.5.3.
+constexpr auto pendingPrefix = ".pending-";
+constexpr auto committedPrefix = ".committed-";
+constexpr auto receiptsFile = "planner-v1.json";
 constexpr auto stateFile = "state.json";
 
 quint64 stateCounter(const QJsonObject &object, const QString &json, const QString &name)
@@ -80,46 +83,124 @@ bool validRow(const QJsonObject &row)
         && row.value("severity") == outcomeSeverityId(descriptor.severity)
         && (!row.value("open").toBool() || descriptor.severity == OutcomeSeverity::Action);
 }
+
+// The records of a usable document, whether or not each record is valid.
+std::optional<QJsonArray> documentRecords(const QByteArray &bytes)
+{
+    const auto document = QJsonDocument::fromJson(bytes).object();
+    const auto records = document.value("records");
+    if (document.value("schema") != 1 || !records.isArray()) return {};
+    return records.toArray();
 }
 
-ActivityLog::ActivityLog(const QString &stateRoot) : activity(stateRoot + "/activity", true) {}
+// A batch also carries recoveries, and its rows have no cursor yet.
+bool validBatchRow(QJsonObject row)
+{
+    if (!row.value("recovery").toBool()) {
+        row["id"] = "1";
+        return validRow(row);
+    }
+    const auto scope = strings(row.value("scope"));
+    return row.value("outcome").isString() && row.value("lastAt").toInteger(-1) >= 0
+        && row.value("scope").isArray() && scope == canonicalOutcomeScope(scope)
+        && (!row.contains("targets") || row.value("targets").isArray());
+}
+
+QString batchName(const char *prefix, const QString &jobId)
+{
+    return prefix + contentDigest(jobId.toUtf8());
+}
+
+QJsonArray validRows(const QJsonArray &rows)
+{
+    QJsonArray valid;
+    for (const auto &row : rows) if (validRow(row.toObject())) valid.append(row);
+    return valid;
+}
+}
+
+ActivityLog::ActivityLog(const QString &stateRoot)
+    : root(stateRoot), activity(std::make_unique<OwnedDirectory>(stateRoot + "/activity", true)) {}
+
+// The entry step of every operation: directory attached, lock held, and
+// metadata loaded or repaired. No state means the log cannot be changed.
+struct ActivityLog::Session {
+    explicit Session(const ActivityLog &log) : fd(log.lock())
+    {
+        if (fd >= 0) state = log.loadState();
+    }
+    ~Session() { if (fd >= 0) close(fd); }
+    Q_DISABLE_COPY(Session)
+    const int fd;
+    std::optional<State> state;
+};
 
 int ActivityLog::lock() const
 {
-    if (!activity.attached()) return -1;
-    const int fd = activity.open(".lock", O_RDWR | O_CREAT);
+    if (!activity->attached()) activity = std::make_unique<OwnedDirectory>(root + "/activity", true);
+    const int fd = activity->open(".lock", O_RDWR | O_CREAT);
     if (fd < 0) return -1;
-    if (flock(fd, LOCK_EX) == 0) return fd;
+    // The directory may have been replaced while another process held the lock.
+    if (flock(fd, LOCK_EX) == 0 && activity->attached()) return fd;
     close(fd);
     return -1;
 }
 
+ActivityLog::File ActivityLog::classify(const QString &name, const std::function<bool(const QByteArray &)> &valid) const
+{
+    File file;
+    switch (activity->inspect(name, file.identity)) {
+    case OwnedDirectory::Entry::Absent: return file;
+    case OwnedDirectory::Entry::Unsafe: file.state = FileState::Unsafe; return file;
+    case OwnedDirectory::Entry::File: break;
+    }
+    // OwnedDirectory bounds reads by allocating the requested limit up front.
+    // Use the observed file length, not the largest representable JSON size.
+    bool ok = false;
+    file.bytes = activity->read(name, file.identity.st_size, &ok);
+    // A read that fails part way can return the earlier bytes without an error.
+    if (!ok || file.bytes.size() != file.identity.st_size) file.state = FileState::Unavailable;
+    else file.state = valid(file.bytes) ? FileState::Valid : FileState::Damaged;
+    return file;
+}
+
+std::optional<ActivityLog::State> ActivityLog::parseState(const QByteArray &bytes)
+{
+    const auto object = QJsonDocument::fromJson(bytes).object();
+    const auto id = object.value("historyId").toString();
+    if (object.size() != 4 || object.value("schema") != 1 || QUuid(id).isNull()) return {};
+    const auto json = QString::fromUtf8(bytes);
+    const auto generation = stateCounter(object, json, "generation");
+    const auto nextCursor = stateCounter(object, json, "nextCursor");
+    if (!generation || !nextCursor) return {};
+    return State{QUuid(id).toString(QUuid::WithoutBraces), generation, nextCursor};
+}
+
 std::optional<ActivityLog::State> ActivityLog::loadState() const
 {
-    struct stat identity{};
-    switch (activity.inspect(stateFile, identity)) {
-    case OwnedDirectory::Entry::Unsafe: return {};
-    case OwnedDirectory::Entry::File: {
-        bool ok = false;
-        const auto bytes = activity.read(stateFile, 4096, &ok);
-        if (!ok) return {};
-        const auto object = QJsonDocument::fromJson(bytes).object();
-        const auto id = object.value("historyId").toString();
-        if (object.size() != 4 || object.value("schema") != 1 || QUuid(id).isNull()) return {};
-        const auto json = QString::fromUtf8(bytes);
-        const auto generation = stateCounter(object, json, "generation");
-        const auto nextCursor = stateCounter(object, json, "nextCursor");
-        if (!generation || !nextCursor) return {};
-        return State{QUuid(id).toString(QUuid::WithoutBraces), generation, nextCursor};
+    const auto file = classify(stateFile, [](const QByteArray &bytes) { return parseState(bytes).has_value(); });
+    switch (file.state) {
+    case FileState::Valid: return parseState(file.bytes);
+    case FileState::Unavailable:
+    case FileState::Unsafe: return {};
+    // Everything in it can be rebuilt, under a new history ID so that no old
+    // cursor can collide. A crash before the rebuild leaves the absent case.
+    case FileState::Damaged: if (!setAside(stateFile, file.identity)) return {}; break;
+    case FileState::Absent: break;
     }
-    case OwnedDirectory::Entry::Absent: break;
-    }
+    return rebuildState();
+}
+
+std::optional<ActivityLog::State> ActivityLog::rebuildState() const
+{
     State state{QUuid::createUuid().toString(QUuid::WithoutBraces)};
     QSet<quint64> seen;
     for (const auto &name : segments()) {
-        bool ok = false;
-        const auto rows = readSegment(name, ok);
-        if (!ok) continue;
+        auto status = FileState::Absent;
+        const auto rows = readSegment(name, nullptr, status);
+        // Its rows can still come back, and their cursors are unknown. Reusing
+        // one would hide a row, so wait until every month has been read.
+        if (status != FileState::Valid) return {};
         QJsonArray retained;
         for (const auto &row : rows) {
             const auto id = cursor(row.toObject());
@@ -140,7 +221,7 @@ bool ActivityLog::writeState(const State &state) const
 {
     const auto json = QStringLiteral(R"({"schema":1,"historyId":"%1","generation":%2,"nextCursor":%3})")
         .arg(QUuid(state.historyId).toString(QUuid::WithoutBraces)).arg(state.generation).arg(state.nextCursor);
-    return activity.replace(stateFile, json.toUtf8());
+    return activity->replace(stateFile, json.toUtf8());
 }
 
 bool ActivityLog::advanceGeneration(State &state) const
@@ -165,45 +246,69 @@ QStringList ActivityLog::segments() const
 {
     static const QRegularExpression segment(R"(\A[0-9]{4}-(?:0[1-9]|1[0-2])\.json\z)");
     QStringList names;
-    for (const auto &name : QDir(activity.path()).entryList({"*.json"}, QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name))
+    for (const auto &name : QDir(activity->path()).entryList({"*.json"}, QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot, QDir::Name))
         if (segment.match(name).hasMatch()) names.prepend(name);
     return names;
 }
 
-QJsonArray ActivityLog::readSegment(const QString &name, bool &ok) const
+QJsonArray ActivityLog::readSegment(const QString &name, State *state, FileState &status) const
 {
-    struct stat identity{};
-    switch (activity.inspect(name, identity)) {
-    case OwnedDirectory::Entry::Absent: ok = true; return {};
-    case OwnedDirectory::Entry::Unsafe: ok = false; return {};
-    case OwnedDirectory::Entry::File: break;
-    }
-    // OwnedDirectory bounds reads by allocating the requested limit up front.
-    // Use the observed file length, not the largest representable JSON size.
-    auto bytes = activity.read(name, identity.st_size, &ok);
-    if (!ok) return {};
-    const auto document = QJsonDocument::fromJson(bytes).object();
-    const auto rows = document.value("records");
-    ok = document.value("schema") == 1 && rows.isArray();
-    if (ok) for (const auto &row : rows.toArray()) {
-        if (!validRow(row.toObject())) { ok = false; break; }
-    }
-    return ok ? rows.toArray() : QJsonArray{};
+    QJsonArray rows;
+    const auto file = classify(name, [&rows](const QByteArray &bytes) {
+        const auto records = documentRecords(bytes);
+        if (records) rows = validRows(*records);
+        return records && rows.size() == records->size();
+    });
+    status = file.state;
+    if (status == FileState::Absent || (status == FileState::Damaged && repairSegment(name, file, rows, state)))
+        status = FileState::Valid;
+    return status == FileState::Valid ? rows : QJsonArray{};
 }
 
 bool ActivityLog::writeSegment(const QString &name, const QJsonArray &rows) const
 {
-    return activity.replace(name, QJsonDocument(QJsonObject{{"schema", 1}, {"records", rows}}).toJson(QJsonDocument::Compact));
+    return activity->replace(name, QJsonDocument(QJsonObject{{"schema", 1}, {"records", rows}}).toJson(QJsonDocument::Compact));
 }
 
-bool ActivityLog::preserveUnreadable(const QString &name, State &state) const
+QString ActivityLog::unreadableName(const QString &name) const
 {
-    struct stat identity{};
-    if (!activity.identity(name, identity)) return false;
-    const auto retained = name + ".unreadable-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz");
-    if (!advanceGeneration(state) || !activity.rename(name, retained, &identity)) return false;
-    qWarning("Unreadable Activity segment preserved as %s", qPrintable(retained));
+    const auto base = name + ".unreadable-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz");
+    auto candidate = base;
+    struct stat existing{};
+    for (int i = 1; activity->inspect(candidate, existing) == OwnedDirectory::Entry::File; ++i)
+        candidate = base + '-' + QString::number(i);
+    return candidate;
+}
+
+bool ActivityLog::setAside(const QString &name, const struct stat &identity) const
+{
+    const auto kept = unreadableName(name);
+    if (!activity->rename(name, kept, &identity)) return false;
+    qWarning("Unreadable Activity file preserved as %s", qPrintable(kept));
     return true;
+}
+
+bool ActivityLog::repairSegment(const QString &name, const File &damaged, const QJsonArray &rows, State *state) const
+{
+    const auto fence = [&] { return !state || advanceGeneration(*state); };
+    if (rows.isEmpty()) {
+        // Without any segment left, the next start must import the job
+        // receipts again. Record that first, so a crash cannot lose it.
+        struct stat seeded{};
+        if (segments() == QStringList{name} && activity->identity(marker, seeded) && !activity->remove(marker, seeded)) return false;
+        return fence() && setAside(name, damaged.identity);
+    }
+    const auto kept = unreadableName(name);
+    if (activity->createFile(kept, damaged.bytes) && fence() && writeSegment(name, rows)) {
+        qWarning("Unreadable Activity file preserved as %s", qPrintable(kept));
+        return true;
+    }
+    // Drop the copy only while the damaged original is still in place, so
+    // repeated failures cannot pile up copies.
+    struct stat current{};
+    if (activity->inspect(name, current) == OwnedDirectory::Entry::File && OwnedDirectory::same(current, damaged.identity))
+        removeOwned(kept);
+    return false;
 }
 
 QJsonObject ActivityLog::coalesceIncident(const QJsonObject &open, const QJsonObject &next)
@@ -232,18 +337,17 @@ QJsonObject ActivityLog::coalesceIncident(const QJsonObject &open, const QJsonOb
 
 ActivityLog::Page ActivityLog::page(quint64 before, uint limit) const
 {
-    const int fd = lock();
-    if (fd < 0) return {{}, {}, 0, false, "StorageError"};
-    const auto release = qScopeGuard([fd] { close(fd); });
-    auto state = loadState();
+    Session session(*this);
+    if (session.fd < 0) return {{}, {}, 0, false, "StorageError"};
+    auto &state = session.state;
     Page result;
     result.ok = state.has_value();
     quint64 highest = 0;
     QMap<quint64, QJsonObject> selected;
     for (const auto &name : segments()) {
-        bool ok = false;
-        const auto month = readSegment(name, ok);
-        if (!ok) { result.ok = false; continue; }
+        auto status = FileState::Absent;
+        const auto month = readSegment(name, state ? &*state : nullptr, status);
+        if (status != FileState::Valid) { result.ok = false; continue; }
         for (qsizetype i = month.size(); i > 0; --i) {
             const auto record = month.at(i - 1).toObject();
             const auto id = cursor(record);
@@ -265,11 +369,9 @@ ActivityLog::Page ActivityLog::page(quint64 before, uint limit) const
 
 bool ActivityLog::append(const QJsonObject &record, bool *changed)
 {
-    const int fd = lock();
-    if (fd < 0) return false;
-    const auto release = qScopeGuard([fd] { close(fd); });
-    auto state = loadState();
-    return state && appendRecord(record, *state, changed);
+    Session session(*this);
+    // Older jobs first: a late failure must not reopen what this row resolves.
+    return session.state && replayCommitted(*session.state, changed) && appendRecord(record, *session.state, changed);
 }
 
 bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *changed)
@@ -283,9 +385,9 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
     bool replay = false;
     quint64 highest = 0;
     for (const auto &segment : segments()) {
-        bool ok = false;
-        const auto rows = readSegment(segment, ok);
-        if (!ok) continue;
+        auto status = FileState::Absent;
+        const auto rows = readSegment(segment, &state, status);
+        if (status != FileState::Valid) continue;
         for (auto it = rows.constEnd(); it != rows.constBegin();) {
             const auto row = (*--it).toObject();
             const auto id = cursor(row);
@@ -344,10 +446,9 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
 bool ActivityLog::writeRecord(const QString &name, const QJsonObject &record, State &state, bool rewrite)
 {
     if (!validRow(record)) return false;
-    bool ok = false;
-    auto records = readSegment(name, ok);
-    if (!ok && !preserveUnreadable(name, state)) return false;
-    if (rewrite && ok && !advanceGeneration(state)) return false;
+    auto status = FileState::Absent;
+    auto records = readSegment(name, &state, status);
+    if (status != FileState::Valid || (rewrite && !advanceGeneration(state))) return false;
     for (qsizetype i = records.size(); i > 0; --i)
         if (cursor(records[i - 1].toObject()) == cursor(record)) records.removeAt(i - 1);
     records.append(record);
@@ -356,65 +457,204 @@ bool ActivityLog::writeRecord(const QString &name, const QJsonObject &record, St
 
 bool ActivityLog::clear()
 {
-    const int fd = lock();
-    if (fd < 0) return false;
-    const auto release = qScopeGuard([fd] { close(fd); });
-    auto state = loadState();
-    if (!state) return false;
-    state->historyId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    if (!advanceGeneration(*state) || !activity.replace(marker, "1\n") || !removeStaged()) return false;
-    bool cleared = true;
-    for (const auto &name : segments()) {
-        struct stat identity{};
-        if (!activity.identity(name, identity) || !activity.remove(name, identity)) cleared = false;
+    Session session(*this);
+    // What cannot be read need not survive a clear, so it must not block one.
+    if (session.fd >= 0 && !session.state && removeOwned(stateFile) && activity->replace(marker, "1\n")) {
+        for (const auto &name : segments()) removeOwned(name);
+        session.state = loadState();
     }
+    if (!session.state) return false;
+    auto &state = *session.state;
+    state.historyId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!advanceGeneration(state) || !activity->replace(marker, "1\n")) return false;
+    bool cleared = clearBatches();
+    for (const auto &name : segments()) if (!removeOwned(name)) cleared = false;
     return cleared;
+}
+
+QStringList ActivityLog::batchNames(const QString &prefix) const
+{
+    static const QRegularExpression digest(R"(\A[0-9a-f]{64}\z)");
+    QStringList names;
+    for (const auto &name : QDir(activity->path()).entryList({prefix + '*'},
+             QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name))
+        if (digest.match(name.mid(prefix.size())).hasMatch()) names.append(name);
+    return names;
+}
+
+QStringList ActivityLog::pendingNames() const
+{
+    auto names = batchNames(pendingPrefix);
+    names.append(legacyPending);
+    return names;
+}
+
+ActivityLog::FileState ActivityLog::readBatch(const QString &name, Batch &batch) const
+{
+    const auto file = classify(name, [&](const QByteArray &bytes) {
+        const auto document = QJsonDocument::fromJson(bytes).object();
+        const auto records = documentRecords(bytes);
+        batch.job = document.value("job").toString();
+        if (!records || batch.job.isEmpty() || (name != legacyPending && !name.endsWith(batchName("-", batch.job)))) return false;
+        batch.records = *records;
+        batch.order = document.value("order").toInteger();
+        for (const auto &record : *records) batch.at = std::max(batch.at, record.toObject().value("lastAt").toInteger());
+        return true;
+    });
+    batch.name = name;
+    batch.identity = file.identity;
+    return file.state;
 }
 
 bool ActivityLog::stage(const QString &jobId, const QJsonArray &records)
 {
-    const int fd = lock();
-    if (fd < 0) return false;
-    const auto release = qScopeGuard([fd] { close(fd); });
-    struct stat identity{};
-    const auto status = activity.inspect(pending, identity);
-    if (status == OwnedDirectory::Entry::Unsafe) return false;
-    const auto data = QJsonDocument(QJsonObject{{"schema", 1}, {"job", jobId}, {"records", records}}).toJson(QJsonDocument::Compact);
-    if (status == OwnedDirectory::Entry::File) return activity.read(pending, identity.st_size) == data;
-    return activity.replace(pending, data);
+    const Session session(*this);
+    if (session.fd < 0) return false;
+    const auto name = batchName(pendingPrefix, jobId);
+    // An uncommitted job can still end differently, so its latest records win.
+    if (records.isEmpty()) return removeOwned(name);
+    // Receipts have whole seconds. Keep the order of jobs that share one.
+    qint64 order = 1;
+    for (const auto &prior : batchNames(committedPrefix)) {
+        Batch batch;
+        if (readBatch(prior, batch) == FileState::Valid) order = std::max(order, batch.order + 1);
+    }
+    return activity->replace(name, QJsonDocument(QJsonObject{{"schema", 1}, {"job", jobId}, {"order", order},
+        {"records", records}}).toJson(QJsonDocument::Compact));
 }
 
-bool ActivityLog::removeStaged()
+bool ActivityLog::commitStaged(const QString &jobId)
 {
+    const Session session(*this);
+    return session.fd >= 0 && activity->rename(batchName(pendingPrefix, jobId), batchName(committedPrefix, jobId));
+}
+
+bool ActivityLog::replay(bool *changed)
+{
+    Session session(*this);
+    return session.state && replayCommitted(*session.state, changed);
+}
+
+QSet<QString> ActivityLog::storedEvents(State &state) const
+{
+    QSet<QString> events;
+    for (const auto &name : segments()) {
+        auto status = FileState::Absent;
+        for (const auto &row : readSegment(name, &state, status))
+            for (const auto &event : strings(row.toObject().value("events"))) events.insert(event);
+    }
+    return events;
+}
+
+qsizetype ActivityLog::replayStart(const QJsonArray &records, const QSet<QString> &stored)
+{
+    // Rows are stored in order. Everything up to the last stored one has been
+    // applied; repeating its recoveries would resolve this job's own problems.
+    for (qsizetype i = records.size(); i > 0; --i)
+        for (const auto &event : strings(records.at(i - 1).toObject().value("events")))
+            if (stored.contains(event)) return i;
+    return 0;
+}
+
+bool ActivityLog::replayCommitted(State &state, bool *changed)
+{
+    QList<Batch> batches;
+    for (const auto &name : batchNames(committedPrefix)) {
+        Batch batch;
+        switch (readBatch(name, batch)) {
+        case FileState::Valid: batches.append(batch); break;
+        case FileState::Absent: break;
+        case FileState::Damaged: if (!setAside(name, batch.identity)) return false; break;
+        // It may hold older rows than any other batch, so the others wait.
+        case FileState::Unavailable: return false;
+        // Never ours, so it owes the log nothing.
+        case FileState::Unsafe: qWarning("Ignoring unsafe Activity batch %s", qPrintable(name)); break;
+        }
+    }
+    if (batches.isEmpty()) return true;
+    std::sort(batches.begin(), batches.end(), [](const Batch &a, const Batch &b) {
+        return a.at != b.at ? a.at < b.at : a.order != b.order ? a.order < b.order : a.name < b.name;
+    });
+    const auto stored = storedEvents(state);
+    for (const auto &batch : std::as_const(batches)) {
+        for (auto i = replayStart(batch.records, stored); i < batch.records.size(); ++i) {
+            const auto row = batch.records.at(i).toObject();
+            if (validBatchRow(row) && !appendRecord(row, state, changed)) return false;
+        }
+        const bool intact = std::all_of(batch.records.begin(), batch.records.end(),
+            [](const QJsonValue &row) { return validBatchRow(row.toObject()); });
+        if (!(intact ? activity->remove(batch.name, batch.identity) : setAside(batch.name, batch.identity))) return false;
+        if (changed) *changed = true;
+    }
+    return true;
+}
+
+bool ActivityLog::removeOwned(const QString &name) const
+{
+    // Inspecting needs no read permission, unlike opening the file.
     struct stat identity{};
-    switch (activity.inspect(pending, identity)) {
+    switch (activity->inspect(name, identity)) {
     case OwnedDirectory::Entry::Absent: return true;
-    case OwnedDirectory::Entry::File: return activity.remove(pending, identity);
+    case OwnedDirectory::Entry::File: return activity->remove(name, identity);
     case OwnedDirectory::Entry::Unsafe: return false;
     }
     return false;
 }
 
-bool ActivityLog::recoverStaged(const QJsonObject &jobs)
+bool ActivityLog::recoverStaged(const QJsonObject &jobs, bool *changed)
 {
-    const int fd = lock();
-    if (fd < 0) return false;
-    const auto release = qScopeGuard([fd] { close(fd); });
-    struct stat identity{};
-    switch (activity.inspect(pending, identity)) {
-    case OwnedDirectory::Entry::Absent: return true;
-    case OwnedDirectory::Entry::Unsafe: return false;
-    case OwnedDirectory::Entry::File: break;
+    Session session(*this);
+    if (session.fd < 0) return false;
+    bool settled = true;
+    for (const auto &name : pendingNames()) {
+        Batch batch;
+        const auto status = readBatch(name, batch);
+        if (status == FileState::Absent) continue;
+        if (status == FileState::Damaged) settled &= setAside(name, batch.identity);
+        else if (status != FileState::Valid) settled = false;
+        // Only finished receipts expire, so a missing one means the job ended.
+        else if (!jobs.contains(batch.job) || jobs.value(batch.job).toObject().contains("finishedAt"))
+            settled &= activity->rename(name, batchName(committedPrefix, batch.job), &batch.identity);
+        else settled &= activity->remove(name, batch.identity);
     }
-    const auto staged = QJsonDocument::fromJson(activity.read(pending, identity.st_size)).object();
-    const auto jobId = staged.value("job").toString();
-    auto state = loadState();
-    if (!state) return false;
-    if (jobId.isEmpty() || staged.value("schema") != 1 || !staged.value("records").isArray())
-        return preserveUnreadable(pending, *state);
-    if (jobs.value(jobId).toObject().contains("finishedAt"))
-        for (const auto &row : staged.value("records").toArray()) if (!appendRecord(row.toObject(), *state)) return false;
-    return removeStaged();
+    return session.state && replayCommitted(*session.state, changed) && settled;
+}
+
+bool ActivityLog::owesBatch(const QString &jobId) const
+{
+    Batch batch;
+    for (const auto *prefix : {pendingPrefix, committedPrefix}) {
+        const auto status = readBatch(batchName(prefix, jobId), batch);
+        if (status == FileState::Valid || status == FileState::Unavailable) return true;
+    }
+    return readBatch(legacyPending, batch) == FileState::Valid && batch.job == jobId;
+}
+
+bool ActivityLog::clearBatches() const
+{
+    // A batch whose job has not committed belongs to the history after this
+    // clear. Only the receipts can tell; without them, keep every such batch.
+    QSet<QString> uncommitted;
+    const OwnedDirectory planner(root);
+    struct stat identity{};
+    bool known = planner.inspect(receiptsFile, identity) == OwnedDirectory::Entry::Absent;
+    if (!known) {
+        const auto document = QJsonDocument::fromJson(planner.read(receiptsFile, identity.st_size, &known)).object();
+        known = known && !document.isEmpty();
+        const auto jobs = document.value("jobs").toObject();
+        for (auto it = jobs.begin(); it != jobs.end(); ++it)
+            if (!it.value().toObject().contains("finishedAt")) uncommitted.insert(batchName(pendingPrefix, it.key()));
+    }
+    bool cleared = true;
+    for (const auto &name : batchNames(committedPrefix)) cleared &= removeOwned(name);
+    for (const auto &name : pendingNames()) {
+        Batch batch;
+        const bool keep = name == legacyPending
+            ? readBatch(name, batch) == FileState::Valid && (!known || uncommitted.contains(batchName(pendingPrefix, batch.job)))
+            : !known || uncommitted.contains(name);
+        if (!keep) cleared &= removeOwned(name);
+    }
+    return cleared;
 }
 
 QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, const QJsonObject &sourceNames, bool legacySeed)
@@ -540,34 +780,32 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
 
 bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
 {
-    struct stat identity{};
-    const int fd = lock();
-    if (fd < 0) return false;
-    const auto release = qScopeGuard([fd] { close(fd); });
-    auto state = loadState();
+    Session session(*this);
+    auto &state = session.state;
     if (!state) return false;
-    const auto namesOnDisk = segments();
-    bool readable = false;
-    for (const auto &name : namesOnDisk) {
-        bool ok = false;
-        readSegment(name, ok);
-        if (!ok) { if (!preserveUnreadable(name, *state)) return false; }
-        else readable = true;
+    for (const auto &name : segments()) {
+        auto status = FileState::Absent;
+        readSegment(name, &*state, status);
+        if (status != FileState::Valid) return false;
     }
-    if (activity.identity(marker, identity)) {
-        if (readable || namesOnDisk.isEmpty()) return true;
-        // All segments were quarantined. A failed reseed must be resumable too.
-        if (!activity.remove(marker, identity)) return false;
-    }
+    // Repair removes the marker when it had to set every segment aside.
+    struct stat seeded{};
+    if (activity->identity(marker, seeded)) return true;
+    // Importing the job of a batch that cannot be read yet would hide its rows.
+    Batch unread;
+    if (readBatch(legacyPending, unread) == FileState::Unavailable) return false;
     if (!jobs.isEmpty() && !advanceGeneration(*state)) return false;
     auto ordered = jobs.keys();
     std::stable_sort(ordered.begin(), ordered.end(), [&](const QString &a, const QString &b) {
         return jobs.value(a).toObject().value("finishedAt").toInteger() < jobs.value(b).toObject().value("finishedAt").toInteger();
     });
     for (const auto &id : ordered) {
+        // A batch is complete, an import is not. Importing the job first would
+        // make its replay take the missing rows for stored ones.
+        if (owesBatch(id)) continue;
         for (const auto &row : fromJob(id, jobs.value(id).toObject(), names, true))
             if (!appendRecord(row.toObject(), *state)) return false;
     }
-    return activity.replace(marker, "1\n");
+    return activity->replace(marker, "1\n");
 }
 }

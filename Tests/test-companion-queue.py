@@ -166,15 +166,23 @@ with tempfile.TemporaryDirectory(prefix="companion-queue-") as temporary:
             expected = (1, "", storage_error), (1, "[]\n", storage_error)
             assert unreadable == {"directory": expected, "hard link": expected}, unreadable
 
-            # Damaged metadata does not hide the rows that are still readable.
+            # A month that cannot be read does not hide the rows that can.
             publish(segment, saved)
             _, intact_text, _ = read_activity()
             intact_rows = readback("activity")
             assert intact_text and intact_rows == history, intact_rows
-            publish(activity_log / "state.json", "{broken")
+            unsafe = activity_log / "2001-01.json"
+            unsafe.mkdir()
             assert read_activity() == (1, intact_text, storage_error)
             status, output, errors = read_activity("--json")
             assert (status, json.loads(output), errors) == (1, intact_rows, storage_error), (status, output, errors)
+            unsafe.rmdir()
+
+            # Damaged metadata is set aside and rebuilt without losing a row.
+            publish(activity_log / "state.json", "{broken")
+            assert read_activity() == (0, intact_text, "")
+            assert readback("activity") == intact_rows
+            assert [kept.read_text() for kept in activity_log.glob("state.json.unreadable-*")] == ["{broken"]
             stop(process)
         before = len(requests)
         process, profile, _ = start("empty", [], 1000000)
