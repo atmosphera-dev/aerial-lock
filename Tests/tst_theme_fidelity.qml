@@ -5,6 +5,7 @@ import "../Services" as Services
 import "../Modules/Lock" as LockModule
 import "../Themes/preview" as Preview
 import "../Modules/Lock/DetailsPlacement.js" as DetailsPlacement
+import "fixtures" as Fixtures
 
 // d44 theme fidelity: element inventory and mapped-rectangle geometry of
 // the four qylock-derived themes against the frozen inventory
@@ -32,6 +33,20 @@ Item {
         LockModule.AuthStatusCaption { fieldFontPixelSize: 16 }
     }
 
+    Component {
+        id: parkingWindowComponent
+        Window {
+            id: parkingWindow
+            required property Services.LockContext context
+            property alias rig: rig
+            width: 1280
+            height: 800
+            color: "#182028"
+            Fixtures.PanelParkingRig { id: rig; anchors.fill: parent; context: parkingWindow.context }
+        }
+    }
+    Component { id: frameSpyComponent; SignalSpy { signalName: "frameSwapped" } }
+
     Component { id: detailsComponent; LockModule.DetailsLayer {} }
     Component { id: legacyDetailsComponent; LockModule.VideoDetails { width: 160 } }
     Component { id: previewComponent; Preview.Scene {} }
@@ -57,6 +72,7 @@ Item {
 
         property var ctx: null
         property var theme: null
+        property var parkingWindow: null
 
         readonly property var clockThemes: ["Macintosh.qml", "Windows7.qml", "MaterialYou.qml",
                                             "Enfield.qml", "Clockwork.qml"]
@@ -475,6 +491,44 @@ Item {
             caret.destroy()
         }
 
+        function test_parked_panel_draws_nothing_data() {
+            return bundledThemes.concat("fallback").map(filename => ({tag: filename}))
+        }
+
+        function test_parked_panel_draws_nothing(data) {
+            const input = ctx.auth.input
+            ctx.video.hasVideo = true
+            ctx.video.name = "Clip"
+            parkingWindow = parkingWindowComponent.createObject(null, {context: ctx})
+            const rig = parkingWindow.rig
+            parkingWindow.show()
+            parkingWindow.requestActivate()
+            tryCompare(parkingWindow, "active", true)
+            rig.load(data.tag)
+            tryCompare(rig.host, "settled", true)
+            tryVerify(() => input.activeWriter === input.themeWriter)
+            // Minimal shows its field, and so its caret, only for a draft.
+            verify(input.applyEdit(input.activeWriter, input.revision, "a", 1, 1))
+            const frames = createTemporaryObject(frameSpyComponent, root, {target: parkingWindow})
+            // Control: with the monitor on, at least the caret draws.
+            wait(500)
+            frames.clear()
+            tryVerify(() => frames.count > 0)
+
+            rig.power = "off"
+            tryCompare(rig, "panelPresented", false)
+            verify(rig.sink.hasActiveFocus)
+            wait(500) // the frame that removes the panel
+            frames.clear()
+            wait(2500) // two clock ticks and two caret blinks
+            compare(frames.count, 0)
+            compare(input.text, "a")
+
+            rig.power = "on"
+            tryVerify(() => rig.host.parent !== null)
+            tryVerify(() => frames.count > 0)
+        }
+
         function test_failure_motion_data() {
             var rows = []
             for (let i = 0; i < bundledThemes.length; i++) {
@@ -633,6 +687,15 @@ Item {
         }
 
         function cleanup() {
+            if (parkingWindow) {
+                parkingWindow.destroy()
+                parkingWindow = null
+                wait(0)
+                // Later tests type into the test window again.
+                const main = root.Window.window
+                main.requestActivate()
+                tryCompare(main, "active", true)
+            }
             if (theme) {
                 theme.destroy()
                 theme = null

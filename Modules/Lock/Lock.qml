@@ -204,6 +204,18 @@ Scope {
     readonly property LockBackground selectedBackground: selectedSurface ? selectedSurface.background : null
     readonly property var surfacePower: collectSurfacePower(usableSurfaces())
     readonly property bool allOutputsOff: Object.values(surfacePower).every(power => power === "off")
+    // The one decision whether anything of the panel is drawn. The theme, the
+    // details, the clock and the panel output's input sink all follow it.
+    // Deferred both ways: a waking key first reaches the hidden editor, and an
+    // ending composition publishes its commit before the panel leaves.
+    property bool panelPresented: true
+    readonly property bool panelWanted: PlaybackDemand.panelPresented({
+        power: selectedSurface?.observer?.power ?? "unknown",
+        inputSinceOff: selectedSurface?.observer?.inputSinceOff ?? false,
+        settled: themeHost.settled,
+        composing: lockContext.auth.input.compositionActive
+    })
+    onPanelWantedChanged: Qt.callLater(root.reconcilePresentation)
     readonly property bool videoHandoffReady: {
         const surfaces = usableSurfaces()
         return surfaces.length > 0 && surfaces.every(record => record.background?.presented)
@@ -363,6 +375,7 @@ Scope {
 
     LockContext {
         id: lockContext
+        clockActive: root.panelPresented
         displaySleepAllowed: root.locked && root.secure && !root.tearingDown && !root.unlockHandled
         onDisplaySleepRequested: root.requestDisplaySleep()
 
@@ -708,9 +721,20 @@ Scope {
     function attachPanel() {
         if (root.tearingDown)
             return
-        var selected = root.selectedSurface
-        themeHost.attachTo(selected ? selected.attachment : null, root.selectedBackground)
+        var selected = root.panelPresented ? root.selectedSurface : null
+        themeHost.attachTo(selected ? selected.attachment : null, selected ? root.selectedBackground : null)
         root.publishThemeTopics()
+    }
+
+    function reconcilePresentation() {
+        if (root.tearingDown || root.panelPresented === root.panelWanted)
+            return
+        // Updates the clock and the input sink before the panel moves.
+        root.panelPresented = root.panelWanted
+        root.attachPanel()
+        // The window is already active: focus the field in this same turn,
+        // so no key can arrive between the draft's transfer and its focus.
+        themeHost.focusInput()
     }
 
     // d40: the theme's topic preference is known once its content is loaded
@@ -1032,7 +1056,7 @@ Scope {
                 // focus scope, with no Loader or extra FocusScope in between.
                 AuthInputSink {
                     id: surfaceInput
-                    panelAttached: themeHost.settled && root.selectedSurface !== null
+                    panelAttached: root.panelPresented && themeHost.settled && root.selectedSurface !== null
                                    && root.selectedSurface.surface === lockSurface
                     input: lockContext.auth.input
                     inputBusy: lockContext.auth.inProgress || lockContext.power.interactionActive
@@ -1050,7 +1074,7 @@ Scope {
                 z: 1
                 context: lockContext
                 showingVideoOrStill: bgLoader.background?.presented || !!stillSlideshow.currentFrame || lockSurface.pictureKind === "still"
-                theme: root.selectedSurface?.surface === lockSurface ? themeHost.detailsTheme : null
+                theme: root.panelPresented && root.selectedSurface?.surface === lockSurface ? themeHost.detailsTheme : null
             }
 
             // Stop playback before shell.qml tears the lock tree down on

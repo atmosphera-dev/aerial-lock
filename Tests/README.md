@@ -258,6 +258,12 @@ QtTest's `findChild` or a name-only traversal when counting instances). Assert
 visibility, geometry, text and interface properties only after selecting the
 named object; those mutable properties must not decide which object is tested.
 
+`fixtures/PanelParkingRig.qml` assembles one lock surface around the real theme
+host, input sink and details layer, with the monitor's power as a property.
+`tst_surface_input.qml` uses it to check that a parked panel keeps the draft and
+the waking key, `tst_theme_fidelity.qml` that it draws no frames. The rig repeats
+`Lock.qml`'s wiring; only a real lock proves that file.
+
 Use `-input Tests/tst_theme_host.qml` to select just one suite. The test-only
 `imports/Quickshell` modules let standalone QtTest load ThemeHost's types
 without Quickshell's executable-linked plugins. They supply only its inactive
