@@ -19,6 +19,7 @@ Services.LockContext {
         Binding { target: root.clock; property: "meridiem"; value: root.fixture.clock?.meridiem ?? "" },
         Binding { target: root.clock; property: "timeText"; value: root.fixture.clock?.timeText ?? "" },
         Binding { target: root.clock; property: "longDate"; value: root.fixture.clock?.longDate ?? "" },
+        Binding { target: root.clock; property: "monthDay"; value: root.fixture.clock?.monthDay ?? "" },
         Binding { target: root.clock; property: "weekday"; value: root.fixture.clock?.weekday ?? "" },
         Binding { target: root.clock; property: "fontFamily"; value: LockModule.ClockFontLogic.resolve(root.fixture.clockFonts ?? ({}), root.fixture.theme ?? "", root.catalogue) },
         Binding { target: root.clock; property: "fontCatalogue"; value: root.catalogue },

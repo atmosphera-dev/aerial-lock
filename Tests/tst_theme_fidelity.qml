@@ -120,11 +120,12 @@ Item {
         function test_recreated_preview_uses_fixture_time() {
             const time = new Date(2026, 3, 15, 20, 42)
             for (let i = 0; i < 2; ++i) {
-                const projection = createTemporaryObject(previewContextComponent, root, {fixture: {clock: {now: time}}})
+                const projection = createTemporaryObject(previewContextComponent, root, {fixture: {clock: {now: time, monthDay: "15 April"}}})
                 verify(projection !== null)
                 compare(projection.clock.now.getTime(), time.getTime())
                 compare(projection.clock.time, time.toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
                 compare(projection.clock.date, time.toLocaleDateString(Qt.locale(), Locale.ShortFormat))
+                compare(projection.clock.monthDay, "15 April")
                 projection.destroy()
             }
         }
@@ -368,6 +369,7 @@ Item {
             ctx.clock.minutes = "08"
             ctx.clock.meridiem = "AM"
             ctx.clock.longDate = "Dec 10, 2026"
+            ctx.clock.monthDay = "Dec 10, 2026"
             ctx.clock.weekday = "Thursday"
             ctx.video.hasVideo = true
             ctx.details.showName = false
@@ -1193,6 +1195,16 @@ Item {
             verify(date.y > pill.y + pill.h - 1, "orbital narrow: date below the pill")
             // The auth column centers independently of the font settle.
             close(region("authColumn").cx, 492 / 2, "orbital narrow: auth centered", 2.5)
+        }
+
+        function test_clockwork_names_the_weekday_once() {
+            ctx._clockTimer.stop()
+            ctx.clock.longDate = "Sonntag, 6. Dezember"
+            ctx.clock.monthDay = "6. Dezember"
+            ctx.clock.weekday = "Sonntag"
+            load("Clockwork.qml")
+            compare(region("clockDate").obj.text, "6. DEZEMBER")
+            compare(region("clockWeekday").obj.text, "SONNTAG")
         }
 
         function test_clockwork_clock_glass() {

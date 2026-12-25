@@ -73,6 +73,7 @@ ShellRoot {
         cfg.data = Object.assign({}, original, {formats: {region: "de_DE", clock: "24"}})
         const twentyFour = !lock.context.clock.use12Hour && lock.context.clock.hours === "20"
                            && lock.context.clock.meridiem === "" && lock.context.clock.longDate === "Sonntag, 6. Dezember"
+                           && lock.context.clock.monthDay === "6. Dezember"
         cfg.data = original
         return twelve && twentyFour
     }

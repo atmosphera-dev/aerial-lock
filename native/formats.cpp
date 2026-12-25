@@ -21,6 +21,7 @@ QVariantMap Formats::clockParts(const QDateTime &now, const QVariantMap &config)
     return {{"use12Hour", settings.use12Hour()}, {"hours", settings.hoursText(time, !settings.use12Hour())},
         {"minutes", settings.minutesText(time)}, {"meridiem", settings.meridiemText(time)},
         {"timeText", settings.timeText(time)}, {"longDate", settings.longDateText(now.date())},
+        {"monthDay", settings.monthDayText(now.date())},
         {"weekday", settings.effectiveLocale().dayName(now.date().dayOfWeek(), QLocale::LongFormat)}};
 }
 }

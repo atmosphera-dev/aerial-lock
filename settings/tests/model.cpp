@@ -237,6 +237,7 @@ private slots:
         QVERIFY(!theme.value("inputEnabled").toBool());
         QCOMPARE(theme.value("clock").toMap().value("timeText").toString(),
                  QLocale("en_US").toString(QTime(20, 5), QLocale::ShortFormat));
+        QCOMPARE(theme.value("clock").toMap().value("monthDay").toString(), formats.monthDayText(now.date()));
         QCOMPARE(theme.value("clipName").toString(), "New film");
         QCOMPARE(theme.value("backdrop").toUrl(), QUrl("file:///wallpaper.png"));
         QVERIFY(ThemePreview::build(AERIAL_SETTINGS_TEST_SOURCE, {}, formats, now, "../evil.qml", {}, {}).isEmpty());

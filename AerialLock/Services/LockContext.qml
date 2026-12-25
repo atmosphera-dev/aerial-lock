@@ -100,6 +100,7 @@ QtObject {
         property string meridiem: ""
         property string timeText: hours + ":" + minutes
         property string longDate: Qt.formatDate(now, "dddd, MMMM d")
+        property string monthDay: Qt.formatDate(now, "MMMM d")
         property string weekday: Qt.formatDate(now, "dddd")
         property string fontFamily: ""
         property string fontChoice: fontFamily

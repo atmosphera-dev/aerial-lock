@@ -60,6 +60,27 @@ private slots:
         QCOMPARE(ja.bytesParts(1ULL << 30).second, "GiB");
         QCOMPARE(ja.bytesText(1000, "decimal"), "1.0 kB");
     }
+
+    void monthDayOmitsTheWeekday()
+    {
+        const QDate date(2026, 12, 6);
+        const QList<QPair<QString, QString>> texts{{"en_US", "December 6"}, {"en_GB", "6 December"},
+            {"de_DE", "6. Dezember"}, {"ja_JP", QStringLiteral("12\u67086\u65e5")}};
+        for (const auto &[name, text] : texts)
+            QCOMPARE(FormatSettings({{"region", name}}).monthDayText(date), text);
+        // A weekday can also come last, bring a word of its own, or be followed
+        // by one that belongs to the day.
+        const QList<QPair<QString, QString>> monthDays{{"es_ES", "d 'de' MMMM"}, {"da_DK", "'den' d. MMMM"},
+            {"hu_HU", "MMMM d."}, {"tr_TR", "d MMMM"}, {"ar_EG", "d MMMM"}, {"ko_KR", QStringLiteral("MMMM d\uc77c")}};
+        for (const auto &[name, pattern] : monthDays) {
+            const FormatSettings formats({{"region", name}});
+            QCOMPARE(formats.effectiveLocale().name(), name);
+            QCOMPARE(formats.monthDayText(date), formats.effectiveLocale().toString(date, pattern));
+        }
+        const FormatSettings mn({{"region", "mn_MN"}});
+        QVERIFY(mn.longDateText(date).endsWith(QStringLiteral("\u0433\u0430\u0440\u0430\u0433")));
+        QVERIFY(mn.monthDayText(date).endsWith("6"));
+    }
 };
 
 QTEST_APPLESS_MAIN(FormatSettingsProbe)
