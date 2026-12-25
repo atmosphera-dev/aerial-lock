@@ -20,6 +20,7 @@ ViewPage {
     readonly property string primary: facts.primaryActionId ?? ""
     readonly property bool outcomeAction: (facts.outcomeAction ?? "") !== ""
     readonly property var recent: view.recent ?? []
+    readonly property string activityError: controller.activityAvailable ? view.activityError ?? "" : ""
 
     function openAppPanel(): void {
         const flick = contentItem as Flickable
@@ -232,7 +233,7 @@ ViewPage {
                     VF.Readout { Layout.fillWidth: true; text: "Recent activity" }
                     VF.Button { objectName: "openViewActivity"; kind: "quiet"; small: true; glyph: "history"; text: "Open Activity"; onClicked: root.openActivity() }
                 }
-                VF.Txt { Layout.fillWidth: true; visible: root.recent.length === 0; text: root.controller.activityAvailable ? "Nothing yet. Downloads and checks appear here." : "Restart the service to see activity"; color: VF.Viewfinder.ink2 }
+                VF.Txt { Layout.fillWidth: true; visible: root.recent.length === 0 && !root.activityError; text: root.controller.activityAvailable ? "Nothing yet. Downloads and checks appear here." : "Restart the service to see activity"; color: VF.Viewfinder.ink2 }
                 Repeater {
                     model: root.recent
                     ViewActivityRow {
@@ -245,6 +246,7 @@ ViewPage {
                         onActionRequested: (action, scope) => root.controller.performOutcomeAction(action, scope)
                     }
                 }
+                VF.Txt { Layout.fillWidth: true; visible: root.activityError !== ""; text: root.activityError; color: VF.Viewfinder.rec }
                 Item { Layout.fillHeight: true }
             }
         }

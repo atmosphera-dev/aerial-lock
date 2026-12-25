@@ -207,7 +207,8 @@ public:
         return StatusModel::project(snapshot);
     }
     Q_INVOKABLE void publishOverviewFixture(const QVariantMap &properties, const QVariantList &jobs,
-                                            const QVariantList &records, bool activityAvailable)
+                                            const QVariantList &records, bool activityAvailable,
+                                            const QString &activityError = {})
     {
         // This observer fixture substitutes a coherent client snapshot, not a
         // QML projection. Click/CLI, history publication and reconnection use
@@ -219,6 +220,7 @@ public:
         snapshot.jobs = jobs;
         snapshot.activity = records;
         snapshot.activityAvailable = activityAvailable;
+        snapshot.activityError = activityError;
         emit fixture.service->changed();
     }
     Q_INVOKABLE void restoreOverviewFixture()

@@ -145,6 +145,34 @@ TestCase {
         ];
     }
 
+    function visibleText(scope, prefix) {
+        if (!scope.visible) return null;
+        if (typeof scope.text === "string" && scope.text.startsWith(prefix)) return scope;
+        for (const child of scope.children) {
+            const match = visibleText(child, prefix);
+            if (match) return match;
+        }
+        return null;
+    }
+    function test_overviewReportsActivityReadError() {
+        const storageError = "org.aeriallock.Aerial1.Error.StorageError";
+        const message = "Couldn't read activity: StorageError";
+        Harness.publishOverviewFixture({}, [], [], true);
+        verify(visibleText(overview, "Nothing yet") !== null);
+        compare(visibleText(overview, "Couldn't read activity"), null);
+
+        Harness.publishOverviewFixture({}, [], [], true, storageError);
+        compare(visibleText(overview, message)?.text, message);
+        compare(visibleText(overview, "Nothing yet"), null);
+
+        // A failed read keeps the rows that were already loaded.
+        Harness.publishOverviewFixture({}, [], history(), true);
+        compare(visibleText(overview, "Couldn't read activity"), null);
+        Harness.publishOverviewFixture({}, [], [], true, storageError);
+        compare(visibleText(overview, message)?.text, message);
+        verify(find(overview, "activity-303").visible);
+    }
+
     function test_edgeSamplerDetectsPhysicalPixels_data() {
         return [{ tag: "1x", scale: 1 }, { tag: "1.5x", scale: 1.5 }, { tag: "2x", scale: 2 }];
     }
