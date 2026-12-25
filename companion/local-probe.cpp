@@ -16,7 +16,11 @@ LocalProbe::LocalProbe(const QString &executable, QObject *parent)
     connect(&deadline, &QTimer::timeout, this, &LocalProbe::cancel);
     child->setStandardInputFile(QProcess::nullDevice());
     child->setStandardErrorFile(QProcess::nullDevice());
-    child->setUnixProcessParameters({QProcess::UnixProcessFlag::CloseFileDescriptors, 6});
+    // Without UseVFork, a child modifier makes Qt fork a worker that waits for
+    // a go-ahead. If this process dies first, the worker waits forever and
+    // keeps every inherited lock. The modifier below only makes system calls.
+    child->setUnixProcessParameters({QProcess::UnixProcessFlag::CloseFileDescriptors
+                                     | QProcess::UnixProcessFlag::UseVFork, 6});
     connect(child, &QProcess::readyReadStandardOutput, this, &LocalProbe::drainOutput);
     connect(child, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) settle(false);
