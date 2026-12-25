@@ -1168,6 +1168,75 @@ private slots:
         QCOMPARE(activityReceipts(log.page(0, 10).rows), (QStringList{"later", "bad-2", "bad-1"}));
     }
 
+    void activityRebuildWaitsForEveryMonth()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.append(cleanupRow("first", 1)));
+        QVERIFY(log.append(cleanupRow("second", 2)));
+        const auto month = root.filePath("activity/2026-02.json"), parked = root.filePath("parked");
+        QVERIFY(QFile::rename(month, parked) && QDir().mkdir(month));
+        QVERIFY(OwnedDirectory(root.filePath("activity")).replace("state.json", "{broken"));
+        QVERIFY(!log.page(0, 10).ok);
+        QVERIFY(!log.append(cleanupRow("third", 3)));
+        QVERIFY(QDir().rmdir(month) && QFile::rename(parked, month));
+        QVERIFY(log.append(cleanupRow("third", 3)));
+        const auto page = log.page(0, 10);
+        QVERIFY(page.ok);
+        QCOMPARE(activityReceipts(page.rows), (QStringList{"third", "second", "first"}));
+        QCOMPARE(activityIds(page.rows), (QStringList{"3", "2", "1"}));
+    }
+
+    void activityImportLeavesOwedBatchesToReplay()
+    {
+        const QJsonObject job{{"kind", "manual"}, {"state", "failed"}, {"finishedAt", 100}, {"errorCode", "DiskPressure"},
+            {"outcome", "disk-full"}, {"scope", QJsonArray{"cache"}}, {"sources", QJsonArray{"source"}},
+            {"scopedResults", QJsonObject{{"source/asset", QJsonObject{{"sourceId", "source"}, {"code", "ProbeFailed"},
+                {"outcome", "video-invalid"}}}}}};
+        const QJsonObject jobs{{"job", job}};
+        const auto records = ActivityLog::fromJob("job", job);
+        const auto outcomes = [](const ActivityLog &log) {
+            QStringList result;
+            for (const auto &row : log.page(0, 10).rows) result.append(row.toObject().value("outcome").toString());
+            return result;
+        };
+        QTemporaryDir expected, root;
+        ActivityLog control(expected.path()), log(root.path());
+        QVERIFY(control.stage("job", records) && control.recoverStaged(jobs));
+        QCOMPARE(outcomes(control), (QStringList{"disk-full", "video-invalid"}));
+        QVERIFY(log.stage("job", records) && log.commitStaged("job"));
+        QVERIFY(log.seedFrom(jobs));
+        QVERIFY(log.recoverStaged(jobs));
+        QCOMPARE(outcomes(log), outcomes(control));
+    }
+
+    void activityRetriesFailedCommits()
+    {
+        QTemporaryDir directory;
+        HttpFixture server;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths);
+        CacheStore cache(paths.cache);
+        HttpTransport network;
+        qint64 now = 100000;
+        const auto clock = [&now] { return now; };
+        PlannerState state(paths.state, clock, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, clock);
+        queue.start();
+        const auto first = queue.refresh();
+        const auto blocker = paths.state + "/activity/.committed-" + contentDigest(first.toUtf8());
+        QVERIFY(QDir().mkdir(blocker));
+        QTRY_VERIFY(ended(queue, first));
+        QVERIFY(ActivityLog(paths.state).page(0, 10).rows.isEmpty());
+        QVERIFY(QDir().rmdir(blocker));
+        now += 8 * 86400; // The next save expires the first receipt.
+        const auto second = queue.refresh();
+        QTRY_VERIFY(ended(queue, second));
+        QVERIFY(!state.jobs().contains(first));
+        QCOMPARE(activityReceipts(ActivityLog(paths.state).page(0, 10).rows), (QStringList{second, first}));
+    }
+
     void activityReplayStartsAfterTheLastStoredRow()
     {
         const QJsonArray records{QJsonObject{{"recovery", true}}, QJsonObject{{"events", QJsonArray{"a"}}},

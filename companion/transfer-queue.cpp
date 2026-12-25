@@ -596,6 +596,8 @@ void TransferQueue::save(std::function<void()> continuation)
 void TransferQueue::retryPersistence()
 {
     if (!afterPersistence) return;
+    // Once its receipt expires, only this list still says that a job finished.
+    uncommittedBatches.removeIf([this](const QString &job) { return activity.commitStaged(job); });
     const bool ending = terminal(current);
     const auto records = ending ? ActivityLog::fromJob(active, current, activitySourceNames()) : QJsonArray{};
     // Write the activity intent before the terminal receipt is visible. The
@@ -631,6 +633,7 @@ void TransferQueue::retryPersistence()
     afterPersistence = {};
     if (ending) {
         const bool committed = !records.isEmpty() && staged && activity.commitStaged(active);
+        if (!records.isEmpty() && staged && !committed) uncommittedBatches.append(active);
         bool replayed = false;
         const bool stored = activity.replay(&replayed);
         if (!records.isEmpty() && !(committed && stored)) qWarning("Could not record completed job in Activity");

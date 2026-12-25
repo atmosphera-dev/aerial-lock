@@ -198,9 +198,9 @@ std::optional<ActivityLog::State> ActivityLog::rebuildState() const
     for (const auto &name : segments()) {
         auto status = FileState::Absent;
         const auto rows = readSegment(name, nullptr, status);
-        // Its rows can still be recovered later, so their cursors are not free.
-        if (status == FileState::Damaged) return {};
-        if (status != FileState::Valid) continue;
+        // Its rows can still come back, and their cursors are unknown. Reusing
+        // one would hide a row, so wait until every month has been read.
+        if (status != FileState::Valid) return {};
         QJsonArray retained;
         for (const auto &row : rows) {
             const auto id = cursor(row.toObject());
@@ -458,8 +458,11 @@ bool ActivityLog::writeRecord(const QString &name, const QJsonObject &record, St
 bool ActivityLog::clear()
 {
     Session session(*this);
-    // Metadata of ours that cannot be opened need not survive a clear either.
-    if (session.fd >= 0 && !session.state && removeOwned(stateFile)) session.state = loadState();
+    // What cannot be read need not survive a clear, so it must not block one.
+    if (session.fd >= 0 && !session.state && removeOwned(stateFile) && activity->replace(marker, "1\n")) {
+        for (const auto &name : segments()) removeOwned(name);
+        session.state = loadState();
+    }
     if (!session.state) return false;
     auto &state = *session.state;
     state.historyId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -615,6 +618,16 @@ bool ActivityLog::recoverStaged(const QJsonObject &jobs, bool *changed)
         else settled &= activity->remove(name, batch.identity);
     }
     return session.state && replayCommitted(*session.state, changed) && settled;
+}
+
+bool ActivityLog::owesBatch(const QString &jobId) const
+{
+    Batch batch;
+    for (const auto *prefix : {pendingPrefix, committedPrefix}) {
+        const auto status = readBatch(batchName(prefix, jobId), batch);
+        if (status == FileState::Valid || status == FileState::Unavailable) return true;
+    }
+    return readBatch(legacyPending, batch) == FileState::Valid && batch.job == jobId;
 }
 
 bool ActivityLog::clearBatches() const
@@ -784,6 +797,9 @@ bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
         return jobs.value(a).toObject().value("finishedAt").toInteger() < jobs.value(b).toObject().value("finishedAt").toInteger();
     });
     for (const auto &id : ordered) {
+        // A batch is complete, an import is not. Importing the job first would
+        // make its replay take the missing rows for stored ones.
+        if (owesBatch(id)) continue;
         for (const auto &row : fromJob(id, jobs.value(id).toObject(), names, true))
             if (!appendRecord(row.toObject(), *state)) return false;
     }

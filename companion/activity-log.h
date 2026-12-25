@@ -83,6 +83,7 @@ private:
     FileState readBatch(const QString &name, Batch &batch) const;
     QSet<QString> storedEvents(State &state) const;
     bool replayCommitted(State &state, bool *changed);
+    bool owesBatch(const QString &jobId) const;
     bool clearBatches() const;
     const QString root;
     mutable std::unique_ptr<OwnedDirectory> activity;
