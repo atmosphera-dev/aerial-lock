@@ -4,12 +4,16 @@
 #include <QDBusContext>
 #include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
+#include <QDir>
 #include <QFileInfo>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <functional>
+#include <sys/un.h>
+#include <utility>
 
 namespace {
 
@@ -22,6 +26,10 @@ const QString SupervisorInterface = "org.aeriallock.Supervisor";
 constexpr int RetryWaitMs = 15000;
 // Covers a lost call and the next retry, so a chain still running would show.
 constexpr int QuietMs = 2000;
+// QLocalServer keeps two bytes of sun_path, even for a socket in a directory.
+constexpr qsizetype SocketPathLimit = sizeof(sockaddr_un::sun_path) - 2;
+
+bool fitsSocketPath(const QString &path) { return QFile::encodeName(path).size() <= SocketPathLimit; }
 
 class SupervisorPeer : public QObject, protected QDBusContext {
     Q_OBJECT
@@ -53,6 +61,13 @@ public:
     {
         state = value;
         emit EpisodeStateChanged(value);
+        flush();
+    }
+
+    // Everything sent so far is on its way to the locker once the bus answers,
+    // ahead of any call the probe makes afterwards.
+    void flush()
+    {
         m_bus.call(QDBusMessage::createMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
                                                   "org.freedesktop.DBus", "GetId"), QDBus::Block, 500);
     }
@@ -62,6 +77,7 @@ public:
         Q_ASSERT(m_held.type() == QDBusMessage::MethodCallMessage);
         m_bus.send(m_held.createReply(QVariantList{value}));
         m_held = QDBusMessage();
+        flush();
     }
 
     QString state = "engaging";
@@ -70,12 +86,17 @@ public:
     int unanswered = 0;
     bool hold = false;
     bool legacy = false;
+    // Runs once inside Outcome(). What it sends overtakes a reply the locker is
+    // still waiting for, which a reply held until later cannot promise.
+    std::function<void()> beforeReply;
 
 public slots:
     Q_SCRIPTABLE QString Outcome()
     {
         ++outcomeCalls;
-        if (legacy)
+        if (beforeReply)
+            std::exchange(beforeReply, {})();
+        else if (legacy)
             sendErrorReply("org.freedesktop.DBus.Error.UnknownMethod", "legacy supervisor");
         else if (unanswered > 0) {
             --unanswered;
@@ -151,6 +172,27 @@ private:
         return value;
     }
 
+    // Checked before any process starts: a failed bind does not name the cause.
+    bool listen(QLocalServer &server, const QString &name)
+    {
+        const auto path = m_sockets.filePath(name);
+        if (!fitsSocketPath(path)) {
+            qCritical().noquote() << "Socket path is longer than" << SocketPathLimit << "bytes:" << path;
+            return false;
+        }
+        return server.listen(path);
+    }
+
+    // The bus answers after every signal it routed earlier, also those of a
+    // connection the locker has since closed. They are queued for this object
+    // by then, so an absent signal was never sent.
+    QStringList deliveredEvents()
+    {
+        owner();
+        QCoreApplication::sendPostedEvents(this);
+        return m_events;
+    }
+
     bool startLocker(QProcess &locker, const QLocalServer &display)
     {
         auto env = processEnv();
@@ -172,9 +214,18 @@ private:
 private slots:
     void secured(const QString &id) { m_events << "secured:" + id; }
     void unlocked(const QString &id) { m_events << "unlocked:" + id; }
+    // Qt queues this reply and the signals above for one object in the order
+    // they arrive. A QDBusPendingCallWatcher made after the call can lag.
+    void lateReplied(const QDBusMessage &reply)
+    {
+        m_lateReply = reply;
+        m_events << "reply:late";
+    }
+    void lateFailed(const QDBusError &error, const QDBusMessage &) { m_events << "error:late:" + error.name(); }
 
     void initTestCase()
     {
+        QVERIFY2(m_sockets.isValid(), qPrintable(m_sockets.errorString()));
         QVERIFY(m_bus.connect({}, ContractPath, ContractInterface, "Secured", this, SLOT(secured(QString))));
         QVERIFY(m_bus.connect({}, ContractPath, ContractInterface, "Unlocked", this, SLOT(unlocked(QString))));
     }
@@ -186,11 +237,25 @@ private slots:
         m_events.clear();
     }
 
+    void socketPathLimit()
+    {
+        const auto padded = [this](qsizetype bytes) {
+            const QString prefix = m_sockets.path() + '/';
+            return prefix + QString(bytes - QFile::encodeName(prefix).size(), 'a');
+        };
+        QVERIFY(fitsSocketPath(padded(SocketPathLimit)));
+        QVERIFY(!fitsSocketPath(padded(SocketPathLimit + 1)));
+        // The limit is in encoded bytes, not characters.
+        QVERIFY(!fitsSocketPath(padded(SocketPathLimit - 1) + QChar(0x00e9)));
+        QLocalServer longest;
+        QVERIFY2(longest.listen(padded(SocketPathLimit)), qPrintable(longest.errorString()));
+    }
+
     void namedDisplayWithStaleDescriptor()
     {
         QVERIFY(m_fixture.isValid() && m_bus.isConnected());
         QLocalServer display;
-        QVERIFY(display.listen(m_fixture.filePath("named")));
+        QVERIFY(listen(display, "named"));
         auto env = processEnv();
         env.insert("WAYLAND_DISPLAY", display.fullServerName());
         env.insert("WAYLAND_SOCKET", "not-a-descriptor");
@@ -210,7 +275,7 @@ private slots:
     {
         QVERIFY(m_fixture.isValid() && m_bus.isConnected());
         QLocalServer display;
-        QVERIFY(display.listen(m_fixture.filePath("startup-wayland")));
+        QVERIFY(listen(display, "startup-wayland"));
         SupervisorPeer peer(display.fullServerName(), "startup-supervisor");
         peer.hold = true;
         QVERIFY(peer.claim());
@@ -227,9 +292,12 @@ private slots:
         QTRY_VERIFY(!owner().isEmpty());
         QCOMPARE(request("adopted").type(), QDBusMessage::ReplyMessage);
         QCOMPARE(requestState("adopted"), "pending");
-        peer.publish("locked");
-        QTRY_COMPARE(requestState("adopted"), "secure");
-        peer.finishSnapshot("engaging");
+        peer.beforeReply = [&peer] { emit peer.EpisodeStateChanged("locked"); };
+        QTRY_COMPARE_WITH_TIMEOUT(requestState("adopted"), "secure", RetryWaitMs);
+        peer.flush();
+        // The late "engaging" would leave "adopted" secure, but not a new request.
+        QCOMPARE(request("fresh").type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(requestState("fresh"), "secure");
         QCOMPARE(requestState("adopted"), "secure");
         QVERIFY(!QFile::exists(marker));
         locker.terminate();
@@ -241,7 +309,7 @@ private slots:
     void unansweredSnapshotIsRetried()
     {
         QLocalServer display;
-        QVERIFY(display.listen(m_fixture.filePath("retry")));
+        QVERIFY(listen(display, "retry"));
         SupervisorPeer peer(display.fullServerName(), "retry-supervisor");
         peer.state = "locked";
         peer.unanswered = 1;
@@ -261,7 +329,7 @@ private slots:
     void legacyLockWithoutSignal()
     {
         QLocalServer display;
-        QVERIFY(display.listen(m_fixture.filePath("legacy")));
+        QVERIFY(listen(display, "legacy"));
         SupervisorPeer peer(display.fullServerName(), "legacy-supervisor");
         peer.legacy = true;
         QVERIFY(peer.claim());
@@ -279,7 +347,7 @@ private slots:
     void signalEndsRetries()
     {
         QLocalServer display;
-        QVERIFY(display.listen(m_fixture.filePath("signal")));
+        QVERIFY(listen(display, "signal"));
         SupervisorPeer peer(display.fullServerName(), "signal-supervisor");
         peer.hold = true;
         QVERIFY(peer.claim());
@@ -307,7 +375,7 @@ private slots:
     void ownerChangeEndsRetries()
     {
         QLocalServer display;
-        QVERIFY(display.listen(m_fixture.filePath("owner")));
+        QVERIFY(listen(display, "owner"));
         SupervisorPeer peer(display.fullServerName(), "old-supervisor");
         peer.hold = true;
         QVERIFY(peer.claim());
@@ -315,28 +383,36 @@ private slots:
         QVERIFY(startLocker(locker, display));
         QTRY_VERIFY_WITH_TIMEOUT(peer.outcomeCalls >= 2, RetryWaitMs);
         QCOMPARE(request("before").type(), QDBusMessage::ReplyMessage);
-        peer.release();
-        peer.finishSnapshot("locked");
         SupervisorPeer replacement(display.fullServerName(), "new-supervisor");
-        QVERIFY(replacement.claim());
-        QTRY_VERIFY(replacement.outcomeCalls >= 1);
+        // Unanswered, so that it cannot correct a wrongly accepted old reply.
+        replacement.hold = true;
+        bool replaced = false;
+        peer.state = "locked";
+        peer.beforeReply = [&] {
+            peer.release();
+            replaced = replacement.claim();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(replacement.outcomeCalls >= 1, RetryWaitMs);
+        QVERIFY(replaced);
+        peer.flush();
         QCOMPARE(requestState("before"), "failed");
         QCOMPARE(request("after").type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(requestState("after"), "pending");
+        replacement.hold = false;
         // The old peer still answers on its unique name if it is asked.
         peer.hold = false;
-        peer.state = "locked";
         const int calls = peer.outcomeCalls;
         QTest::qWait(QuietMs);
         QCOMPARE(peer.outcomeCalls, calls);
         QCOMPARE(requestState("after"), "pending");
-        QCOMPARE(m_events, QStringList());
+        QCOMPARE(deliveredEvents(), QStringList());
         QVERIFY(stopLocker(locker));
     }
 
     void supervisorExitEndsRetries()
     {
         QLocalServer display;
-        QVERIFY(display.listen(m_fixture.filePath("exit")));
+        QVERIFY(listen(display, "exit"));
         SupervisorPeer peer(display.fullServerName(), "leaving-supervisor");
         peer.hold = true;
         QVERIFY(peer.claim());
@@ -350,14 +426,14 @@ private slots:
         const int calls = peer.outcomeCalls;
         QTest::qWait(QuietMs);
         QCOMPARE(peer.outcomeCalls, calls);
-        QCOMPARE(m_events, QStringList());
+        QCOMPARE(deliveredEvents(), QStringList());
         QVERIFY(stopLocker(locker));
     }
 
     void endToEnd()
     {
         QVERIFY(m_fixture.isValid() && m_bus.isConnected());
-        QVERIFY(m_display.listen(m_fixture.filePath("wayland")));
+        QVERIFY(listen(m_display, "wayland"));
         m_launchLog.setFileName(m_fixture.filePath("launches"));
 
         QProcess locker;
@@ -409,10 +485,10 @@ private slots:
         QTRY_COMPARE(m_events, (QStringList{"secured:first", "secured:second"}));
         QCOMPARE(requestState("first"), "secure");
         m_events.clear();
-        QDBusPendingCallWatcher late(m_bus.asyncCall(method("LockRequest", {"late"}), 1500));
-        connect(&late, &QDBusPendingCallWatcher::finished, this, [this] { m_events << "reply:late"; });
+        QVERIFY(m_bus.callWithCallback(method("LockRequest", {"late"}), this, SLOT(lateReplied(QDBusMessage)),
+                                       SLOT(lateFailed(QDBusError,QDBusMessage)), 1500));
         QTRY_COMPARE(m_events, (QStringList{"reply:late", "secured:late"}));
-        QCOMPARE(late.reply().type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(m_lateReply.type(), QDBusMessage::ReplyMessage);
         QCOMPARE(request("late").type(), QDBusMessage::ReplyMessage);
 
         peer.publish("unlocking");
@@ -441,7 +517,7 @@ private slots:
         QTRY_VERIFY(hasReplacement(firstOwner));
         const auto secondOwner = owner();
         QCOMPARE(requestState("crash"), "failed");
-        QVERIFY(!m_events.contains("unlocked:crash"));
+        QVERIFY(!deliveredEvents().contains("unlocked:crash"));
 
         QVERIFY(peer.claim());
         peer.publish("engaging");
@@ -451,7 +527,7 @@ private slots:
         peer.release();
         QTRY_COMPARE(requestState("pending-crash"), "failed");
         QCOMPARE(owner(), secondOwner);
-        QVERIFY(!m_events.contains("unlocked:pending-crash"));
+        QVERIFY(!deliveredEvents().contains("unlocked:pending-crash"));
 
         for (const auto &id : {QString("unauthenticated"), QString("release")}) {
             const QString previousOwner = owner();
@@ -463,7 +539,7 @@ private slots:
             peer.publish("failed");
             QTRY_VERIFY(hasReplacement(previousOwner));
             QCOMPARE(requestState(id), "failed");
-            QVERIFY(!m_events.contains("unlocked:" + id));
+            QVERIFY(!deliveredEvents().contains("unlocked:" + id));
             peer.release();
         }
 
@@ -487,7 +563,7 @@ private slots:
         QCOMPARE(request("legacy").type(), QDBusMessage::ReplyMessage);
         QCOMPARE(requestState("legacy"), "pending");
         QCOMPARE(launches(), "start\nstart\n");
-        QVERIFY(!m_events.contains("secured:stale"));
+        QVERIFY(!deliveredEvents().contains("secured:stale"));
 
         while (m_display.hasPendingConnections()) delete m_display.nextPendingConnection();
         m_display.close();
@@ -497,10 +573,13 @@ private slots:
 
 private:
     QTemporaryDir m_fixture;
+    // Short, so that a long TMPDIR still leaves room for the socket names.
+    QTemporaryDir m_sockets{QDir::tempPath() + "/aiXXXXXX"};
     QLocalServer m_display;
     QFile m_launchLog;
     QDBusConnection m_bus = QDBusConnection::sessionBus();
     QStringList m_events;
+    QDBusMessage m_lateReply;
 };
 
 }
