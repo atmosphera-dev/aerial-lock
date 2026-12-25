@@ -4,6 +4,7 @@ import QtQuick.Templates as T
 
 T.Slider {
     id: root
+    required property string label
     property var stops: []
     property int minorPerStop: 4
     // A controlled ruler uses Slider state only during input. At rest, the
@@ -22,6 +23,19 @@ T.Slider {
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     readonly property color activeInk: enabled ? Viewfinder.accent : Viewfinder.disabledAccent
+    Accessible.name: label
+    Accessible.onIncreaseAction: step(1)
+    Accessible.onDecreaseAction: step(-1)
+    // Slider's own accessible steps change the value without moved(), so the
+    // caller never hears of them. Report them like a pressed and released key.
+    function step(direction: int): void {
+        if (!enabled) return
+        const previous = value
+        if (direction > 0) increase()
+        else decrease()
+        if (value !== previous) moved()
+        syncAppliedStop()
+    }
     function syncAppliedStop(): void {
         if (!pressed && appliedStop >= 0) value = appliedStop
     }

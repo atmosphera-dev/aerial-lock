@@ -38,7 +38,7 @@ Item {
         VF.SwitchCell { Layout.fillWidth: true; title: "Wi-Fi"; glyph: "wifi"; checked: true }
         VF.Dial { id: dial; Layout.fillWidth: true; currentIndex: 0; choices: ["Day", "Week", "Month", "Never"]; onSelected: index => currentIndex = index }
         VF.Stepper { value: "5 min" }
-        VF.Ruler { id: ruler; Layout.fillWidth: true; Layout.minimumWidth: 220; stops: ["2", "5", "10", "25", "Unlimited"] }
+        VF.Ruler { id: ruler; label: "Speed"; Layout.fillWidth: true; Layout.minimumWidth: 220; stops: ["2", "5", "10", "25", "Unlimited"] }
         VF.Field { id: field; Layout.fillWidth: true; label: "Pack address"; placeholderText: "https://"; error: "Check the address" }
         VF.ChoiceTile { id: selectedTile; Layout.fillWidth: true; text: "Community pack"; detail: "A pack address (URL)"; glyph: "globe"; checked: true }
         VF.SettingRow { id: setting; Layout.fillWidth: true; title: "Lock screen"; glyph: "lock"; VF.Button { text: "Open"; small: true } }

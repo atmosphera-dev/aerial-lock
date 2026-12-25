@@ -126,6 +126,7 @@ ViewPage {
         VF.Ruler {
             readonly property var descriptor: root.controls["acquisition.downloadSpeedLimit"] ?? ({})
             objectName: "viewSpeedLimit"
+            label: qsTr("Download speed limit")
             Layout.fillWidth: true
             stops: (descriptor.choices ?? []).map(choice => choice.label)
             value: Math.max(0, descriptor.selected ?? 0)
@@ -171,6 +172,7 @@ ViewPage {
             id: storageRuler
             readonly property var presets: root.limit.presets ?? []
             objectName: "viewStorageLimit"
+            label: qsTr("Storage limit")
             Layout.fillWidth: true
             stops: presets.map(choice => choice.label).concat(qsTr("Custom"))
             appliedStop: root.limit.selected ?? -1

@@ -2,6 +2,7 @@
 #include "interactive-runtime.h"
 #include "poster-provider.h"
 #include <Appearance.h>
+#include <QAccessible>
 #include <QtQuickTest/quicktest.h>
 #include <QQmlEngine>
 #include <QSaveFile>
@@ -86,6 +87,21 @@ public:
     {
         const auto path = fixture.paths.state + "/settings-decode-dismissed.json";
         return block ? QDir().mkdir(path) : QDir().rmdir(path);
+    }
+    Q_INVOKABLE QString accessibleName(QObject *object)
+    {
+        const auto *interface = QAccessible::queryAccessibleInterface(object);
+        return interface ? interface->text(QAccessible::Name) : QString();
+    }
+    // The entry point of the accessibility bridge. The caller asserts the outcome.
+    Q_INVOKABLE bool accessibleStep(QObject *object, bool up)
+    {
+        auto *interface = QAccessible::queryAccessibleInterface(object);
+        auto *actions = interface ? interface->actionInterface() : nullptr;
+        const auto action = up ? QAccessibleActionInterface::increaseAction() : QAccessibleActionInterface::decreaseAction();
+        if (!actions || !actions->actionNames().contains(action)) return false;
+        actions->doAction(action);
+        return true;
     }
 signals:
     void windowCloseRequested();

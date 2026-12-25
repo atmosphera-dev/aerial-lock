@@ -71,6 +71,48 @@ Item {
             tryCompare(findChild(downloads, "viewStorageCustom"), "visible", false)
         }
 
+        function test_accessible_ruler_steps_are_saved_data() {
+            return [{tag: "speed", ruler: "viewSpeedLimit", name: "Download speed limit",
+                        key: "acquisition.downloadSpeedLimit", start: 5, startStop: 1, next: 10},
+                    {tag: "storage", ruler: "viewStorageLimit", name: "Storage limit",
+                        key: "cache.maxBytes", start: 10000000000, startStop: 2, next: 20000000000}]
+        }
+
+        function test_accessible_ruler_steps_are_saved(row) {
+            root.showingDownloads = true
+            const ruler = findChild(downloads, row.ruler)
+            // The start is also the default. Leave it first, so that seeing it
+            // again proves the outside edit arrived and the step is no conflict.
+            Harness.externalEdit(row.key, String(row.next))
+            tryCompare(ruler, "value", row.startStop + 1)
+            Harness.externalEdit(row.key, String(row.start))
+            tryCompare(ruler, "value", row.startStop)
+            compare(Harness.accessibleName(ruler), row.name)
+            for (const step of [{up: true, stop: row.startStop + 1, saved: row.next},
+                                {up: false, stop: row.startStop, saved: row.start}]) {
+                verify(Harness.accessibleStep(ruler, step.up))
+                tryVerify(() => Harness.saved(row.key) === step.saved, 5000, "accessible step was saved")
+                tryVerify(() => !Harness.controls[row.key].pending)
+                tryCompare(ruler, "value", step.stop)
+            }
+        }
+
+        function test_accessible_step_to_custom_opens_the_drawer() {
+            const key = "cache.maxBytes"
+            root.showingDownloads = true
+            const ruler = findChild(downloads, "viewStorageLimit")
+            const drawer = findChild(downloads, "viewStorageDrawer")
+            Harness.externalEdit(key, "1000000000000")
+            tryCompare(ruler, "value", 8)
+            verify(Harness.accessibleStep(ruler, true))
+            tryCompare(drawer, "opened", true)
+            compare(ruler.value, 8)
+            keyClick(Qt.Key_Escape)
+            tryCompare(drawer, "visible", false)
+            compare(ruler.value, 8)
+            compare(Harness.saved(key), 1000000000000)
+        }
+
         function test_storageSaveErrorStaysVisibleOnPage() {
             const key = "cache.maxBytes"
             root.showingDownloads = true
