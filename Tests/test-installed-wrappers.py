@@ -62,6 +62,32 @@ class InstalledWrappers(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("aerialctl is not installed or is not in PATH", result.stderr)
 
+    def test_locker_ignores_inherited_qt_frame_settings(self):
+        with tempfile.TemporaryDirectory(prefix="aerial-runner-") as directory:
+            root = Path(directory)
+            receipt = root / "receipt.json"
+            for name in ("ConnectionGuard", "SurfaceInput"):
+                plugin = root / f"plugins/generic/libAerialLock{name}.so"
+                plugin.parent.mkdir(parents=True, exist_ok=True)
+                plugin.touch()
+            # Without the timeout only OpenGL has bounded frame waits, so the
+            # two settings belong together.
+            expected = {"QT_WAYLAND_FRAME_CALLBACK_TIMEOUT": "-1", "QSG_RHI_BACKEND": "opengl"}
+            qs = root / "bin/qs"
+            qs.parent.mkdir()
+            qs.write_text("#!" + sys.executable + "\nimport json,os\nfrom pathlib import Path\n"
+                          f"Path({str(receipt)!r}).write_text(json.dumps({{k: os.environ.get(k) for k in {list(expected)!r}}}))\n")
+            qs.chmod(0o700)
+            for inherited in ({}, {"QT_WAYLAND_FRAME_CALLBACK_TIMEOUT": "100", "QSG_RHI_BACKEND": "vulkan"}):
+                env = {k: v for k, v in os.environ.items() if k not in expected}
+                env.update(inherited, PATH=str(qs.parent) + os.pathsep + os.environ["PATH"], XDG_RUNTIME_DIR=str(root))
+                result = subprocess.run(["bash", str(source / "Scripts/aerial-lock-run"), "--shell-dir", str(root),
+                                         "--plugin-root", str(root / "plugins")],
+                                        env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(receipt.read_text()), expected)
+                receipt.unlink()
+
     def test_source_fetch_compatibility(self):
         with tempfile.TemporaryDirectory(prefix="aerial-fetch-wrapper-") as directory:
             root = Path(directory)

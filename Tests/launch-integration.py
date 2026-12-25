@@ -132,6 +132,7 @@ def main():
         channel = Path(env["XDG_RUNTIME_DIR"]) / "aerial-lock" / f"supervisor-{supervisor.process.pid}.sock"
         assert environment[b"AERIAL_LOCK_ENGAGEMENT_SOCKET"] == str(channel).encode()
         assert environment[b"QS_DISABLE_CRASH_HANDLER"] == b"1"
+        assert environment[b"QT_WAYLAND_FRAME_CALLBACK_TIMEOUT"] == b"-1"
         session.type_and_submit()
         log.wait_line(lambda line: ".unlock_and_destroy()" in line, 20)
         assert supervisor.finish(20) == 0
