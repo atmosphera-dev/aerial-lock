@@ -127,9 +127,10 @@ private:
     void storeProbeSidecars(const QJsonObject &entry, const QJsonObject &probe, const QByteArray &poster,
                             const QByteArray &still, bool backfill);
     bool recoverTransaction(QJsonObject *pruneResult = nullptr);
-    bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
+    bool persistIndex(bool reclamation = false, WriteFit *failure = nullptr);
     bool prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation = false,
-        WriteFit *failure = nullptr, quint64 *diskNeeded = nullptr);
+        WriteFit *failure = nullptr);
+    quint64 transactionSpace(const QString &operation, const QJsonObject &entry, const QJsonArray &entries) const;
     struct DetailsCatalogue {
         QJsonObject strings, categoryNames;
         QHash<QString, QJsonObject> representations;

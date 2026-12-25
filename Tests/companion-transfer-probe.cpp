@@ -4652,9 +4652,57 @@ private slots:
         transfer.start();
         QTRY_COMPARE(done.size(), 1);
         QCOMPARE(transfer.error(), QString("DiskPressure"));
-        QCOMPARE(transfer.requiredDiskBytes(), quint64(8192));
+        QCOMPARE(transfer.requiredDiskBytes(), quint64(4 * 4096)); // Every file of the publication.
         QVERIFY(cache.usage().safe);
         QVERIFY(cache.entries().isEmpty());
+    }
+
+    void queueRetriesPublicationWhenAllOfItFits()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        const quint64 unit = 8192;
+        const auto allocated = [&] {
+            quint64 total = 0;
+            QDirIterator files(paths.cache, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            while (files.hasNext()) { files.next(); total += allocatedBytes(files.fileInfo().size(), unit); }
+            return total;
+        };
+        quint64 disk = 1000 * unit;
+        bool taken = false;
+        ConfigRepository config(paths); HttpTransport network;
+        CacheStore cache(paths.cache, std::nullopt, [&](const QString &step) {
+            if (step != "prepared" || std::exchange(taken, true)) return;
+            // Another program leaves room for the receipt and two of the three index files.
+            disk = allocated() + 2 * unit;
+        });
+        diskFixtureRoot = paths.cache;
+        diskFixtureAllocationUnit = unit;
+        diskFixtureAvailable = [&] { return disk - std::min(disk, allocated()); };
+        const auto reset = qScopeGuard([] { diskFixtureRoot.clear(); diskFixtureAllocationUnit = 1; diskFixtureAvailable = {}; });
+        const qint64 now = 100000;
+        PlannerState state(paths.state, [now] { return now; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QCOMPARE(jobs.size(), 1);
+        const auto first = jobs.first().first().toString();
+        QTRY_VERIFY(ended(queue, first));
+        QVERIFY(taken);
+        QCOMPARE(queue.job(first).value("errorCode"), "DiskPressure");
+        QCOMPARE(cache.diskAvailable(), 3 * unit); // The rollback returned the receipt and the index.
+        const auto requests = server.requests.size();
+        for (const auto space : {3 * unit, 4 * unit - 1}) {
+            disk = allocated() + space;
+            for (int i = 0; i < 5; ++i) { queue.evaluate(); queue.ensure(); }
+            QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), requests);
+            QCOMPARE(queue.deferReason(), "DiskPressure");
+        }
+        disk = allocated() + 4 * unit;
+        queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 1);
+        QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 2);
     }
 
     void queueRetriesStorageFailureWithCapacity_data()
