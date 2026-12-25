@@ -494,7 +494,9 @@ private slots:
 
         const QJsonArray cleanup{row("cleanup", february, "cleaned-up")};
         QVERIFY(fresh.stage("uncommitted", cleanup));
-        QVERIFY(fresh.recoverStaged(jobs));
+        auto unfinished = jobs; // A job has a receipt from the start, and only finished ones expire.
+        unfinished["uncommitted"] = QJsonObject{{"state", "downloading"}};
+        QVERIFY(fresh.recoverStaged(unfinished));
         QCOMPARE(fresh.page(0, 500).rows.size(), 1);
         QVERIFY(fresh.stage("job", cleanup));
         ActivityLog recovered(root.path() + "/fresh");
@@ -1139,7 +1141,6 @@ private slots:
         QTRY_VERIFY(ended(*queue, recent));
         QVERIFY(!state->jobs().contains(expired));
         QVERIFY(QDir().rmdir(metadata) && QFile::rename(parked, metadata));
-        ActivityLog(paths.state).stage("never-committed", {cleanupRow("never-committed", 1)});
         queue.reset();
         state.reset();
         state = std::make_unique<PlannerState>(paths.state, clock, [] { return 0; });
@@ -1148,7 +1149,6 @@ private slots:
         const auto page = ActivityLog(paths.state).page(0, 10);
         QVERIFY(page.ok);
         QCOMPARE(activityReceipts(page.rows), (QStringList{recent, expired}));
-        QCOMPARE(keptCopies(paths.state, ".pending-" + contentDigest("never-committed")).size(), 1);
     }
 
     void activityStoresValidRowsOfDamagedBatch()
@@ -1210,8 +1210,16 @@ private slots:
         QCOMPARE(outcomes(log), outcomes(control));
     }
 
+    void activityRetriesFailedCommits_data()
+    {
+        QTest::addColumn<bool>("restart");
+        QTest::newRow("next-save") << false;
+        QTest::newRow("restart-after-expiry") << true;
+    }
+
     void activityRetriesFailedCommits()
     {
+        QFETCH(bool, restart);
         QTemporaryDir directory;
         HttpFixture server;
         server.bodies["/fixture.json"] = manifest({"one"});
@@ -1221,20 +1229,53 @@ private slots:
         HttpTransport network;
         qint64 now = 100000;
         const auto clock = [&now] { return now; };
-        PlannerState state(paths.state, clock, [] { return 0; });
-        TransferQueue queue(config, cache, state, network, probe, {}, clock);
-        queue.start();
-        const auto first = queue.refresh();
+        auto state = std::make_unique<PlannerState>(paths.state, clock, [] { return 0; });
+        auto queue = std::make_unique<TransferQueue>(config, cache, *state, network, probe, QByteArray(), clock);
+        queue->start();
+        const auto first = queue->refresh();
         const auto blocker = paths.state + "/activity/.committed-" + contentDigest(first.toUtf8());
         QVERIFY(QDir().mkdir(blocker));
-        QTRY_VERIFY(ended(queue, first));
+        QTRY_VERIFY(ended(*queue, first));
         QVERIFY(ActivityLog(paths.state).page(0, 10).rows.isEmpty());
-        QVERIFY(QDir().rmdir(blocker));
+        if (!restart) QVERIFY(QDir().rmdir(blocker));
         now += 8 * 86400; // The next save expires the first receipt.
-        const auto second = queue.refresh();
-        QTRY_VERIFY(ended(queue, second));
-        QVERIFY(!state.jobs().contains(first));
-        QCOMPARE(activityReceipts(ActivityLog(paths.state).page(0, 10).rows), (QStringList{second, first}));
+        const auto second = queue->refresh();
+        QTRY_VERIFY(ended(*queue, second));
+        QVERIFY(!state->jobs().contains(first));
+        if (restart) {
+            QCOMPARE(activityReceipts(ActivityLog(paths.state).page(0, 10).rows), QStringList{second});
+            queue.reset();
+            state.reset();
+            QVERIFY(QDir().rmdir(blocker));
+            state = std::make_unique<PlannerState>(paths.state, clock, [] { return 0; });
+            queue = std::make_unique<TransferQueue>(config, cache, *state, network, probe, QByteArray(), clock);
+            queue->start();
+            auto receipts = activityReceipts(ActivityLog(paths.state).page(0, 10).rows);
+            receipts.sort();
+            auto expected = QStringList{first, second};
+            expected.sort();
+            QCOMPARE(receipts, expected);
+        } else {
+            QCOMPARE(activityReceipts(ActivityLog(paths.state).page(0, 10).rows), (QStringList{second, first}));
+        }
+    }
+
+    void activityImportWaitsForUnreadableBatch()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const auto pending = root.filePath("activity/.pending");
+        QVERIFY(log.page(0, 10).ok);
+        QVERIFY(OwnedDirectory(root.filePath("activity")).replace(".pending", QJsonDocument(QJsonObject{{"schema", 1},
+            {"job", "job"}, {"records", QJsonArray{cleanupRow("job", 1)}}}).toJson()));
+        QVERIFY(QFile::setPermissions(pending, {}));
+        if (QFile(pending).open(QIODevice::ReadOnly)) QSKIP("root can read every file");
+        const QJsonObject jobs{{"job", QJsonObject{{"kind", "prune"}, {"state", "succeeded"}, {"finishedAt", 1}}}};
+        QVERIFY(!log.seedFrom(jobs));
+        QVERIFY(QFile::setPermissions(pending, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        QVERIFY(log.seedFrom(jobs));
+        QVERIFY(log.recoverStaged(jobs));
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{"job"});
     }
 
     void activityReplayStartsAfterTheLastStoredRow()
@@ -1326,12 +1367,13 @@ private slots:
         QVERIFY(keptCopies(root.path(), ".pending").isEmpty());
         QVERIFY(files.replace(".pending", legacy("unknown")));
         QVERIFY(log.recoverStaged(jobs));
-        QCOMPARE(keptCopies(root.path(), ".pending"), QList<QByteArray>{legacy("unknown")});
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), (QStringList{"unknown", "finished"}));
+        QVERIFY(keptCopies(root.path(), ".pending").isEmpty());
         QVERIFY(files.replace(".pending", "{broken"));
         QVERIFY(log.recoverStaged(jobs));
         QVERIFY(keptCopies(root.path(), ".pending").contains("{broken"));
         QVERIFY(!activityFiles(root.path()).contains(".pending"));
-        QCOMPARE(log.page(0, 10).rows.size(), 1);
+        QCOMPARE(log.page(0, 10).rows.size(), 2);
     }
 
     void activityReplaysOlderJobsBeforeNewRows()

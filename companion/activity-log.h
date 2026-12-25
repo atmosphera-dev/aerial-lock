@@ -67,7 +67,7 @@ private:
     QJsonArray readSegment(const QString &name, State *state, FileState &status) const;
     bool writeSegment(const QString &name, const QJsonArray &rows) const;
     QString unreadableName(const QString &name) const;
-    bool setAside(const QString &name, const struct stat &identity, const char *reason = "Unreadable Activity file") const;
+    bool setAside(const QString &name, const struct stat &identity) const;
     bool repairSegment(const QString &name, const File &damaged, const QJsonArray &rows, State *state) const;
     bool appendRecord(const QJsonObject &record, State &state, bool *changed = nullptr);
     bool writeRecord(const QString &name, const QJsonObject &record, State &state, bool rewrite);

@@ -280,11 +280,11 @@ QString ActivityLog::unreadableName(const QString &name) const
     return candidate;
 }
 
-bool ActivityLog::setAside(const QString &name, const struct stat &identity, const char *reason) const
+bool ActivityLog::setAside(const QString &name, const struct stat &identity) const
 {
     const auto kept = unreadableName(name);
     if (!activity->rename(name, kept, &identity)) return false;
-    qWarning("%s preserved as %s", reason, qPrintable(kept));
+    qWarning("Unreadable Activity file preserved as %s", qPrintable(kept));
     return true;
 }
 
@@ -612,8 +612,8 @@ bool ActivityLog::recoverStaged(const QJsonObject &jobs, bool *changed)
         if (status == FileState::Absent) continue;
         if (status == FileState::Damaged) settled &= setAside(name, batch.identity);
         else if (status != FileState::Valid) settled = false;
-        else if (!jobs.contains(batch.job)) settled &= setAside(name, batch.identity, "Activity of a job without a receipt");
-        else if (jobs.value(batch.job).toObject().contains("finishedAt"))
+        // Only finished receipts expire, so a missing one means the job ended.
+        else if (!jobs.contains(batch.job) || jobs.value(batch.job).toObject().contains("finishedAt"))
             settled &= activity->rename(name, batchName(committedPrefix, batch.job), &batch.identity);
         else settled &= activity->remove(name, batch.identity);
     }
@@ -791,6 +791,9 @@ bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
     // Repair removes the marker when it had to set every segment aside.
     struct stat seeded{};
     if (activity->identity(marker, seeded)) return true;
+    // Importing the job of a batch that cannot be read yet would hide its rows.
+    Batch unread;
+    if (readBatch(legacyPending, unread) == FileState::Unavailable) return false;
     if (!jobs.isEmpty() && !advanceGeneration(*state)) return false;
     auto ordered = jobs.keys();
     std::stable_sort(ordered.begin(), ordered.end(), [&](const QString &a, const QString &b) {
