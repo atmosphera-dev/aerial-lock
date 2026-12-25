@@ -4662,6 +4662,46 @@ private slots:
         QCOMPARE(jobs.size(), 1);
     }
 
+    void queueForgetsFailureOfSourceThatAnswered_data()
+    {
+        QTest::addColumn<bool>("job");
+        QTest::newRow("observation") << false;
+        QTest::newRow("refresh-job") << true;
+    }
+
+    void queueForgetsFailureOfSourceThatAnswered()
+    {
+        QFETCH(bool, job);
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "too-large"});
+        server.bodies["/too-large.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [&now] { return now; });
+        queue.start(); QTRY_COMPARE(queue.outcome(), "cache-full");
+        server.modes["/fixture.json"] = "retry";
+        for (int i = 0; i < 2; ++i) { now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now); }
+        QCOMPARE(queue.outcome(), "connection-failed");
+
+        // The source is back, with a catalogue that the full cache cannot take.
+        auto assets = QJsonDocument::fromJson(manifest({"one", "too-large"})).object().value("assets").toArray();
+        assets.append(QJsonObject{{"id", "excluded"}, {"url-4K-SDR", "excluded.mp4"},
+            {"pointsOfInterest", QJsonObject{{"0", QString(230000, 'x')}}}});
+        server.bodies["/fixture.json"] = QJsonDocument(QJsonObject{{"assets", assets}}).toJson();
+        server.modes["/fixture.json"] = "full";
+        now += 3600;
+        if (job) {
+            const auto id = queue.refresh(); QTRY_VERIFY(ended(queue, id));
+            QCOMPARE(queue.job(id).value("sourceResults").toObject().value("fixture").toObject().value("code"), "CacheFull");
+        }
+        queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QCOMPARE(queue.outcome(), "cache-full");
+        QCOMPARE(queue.deferReason(), "CacheFull");
+    }
+
     void queueRetiresManifestObservation_data()
     {
         QTest::addColumn<QString>("change");

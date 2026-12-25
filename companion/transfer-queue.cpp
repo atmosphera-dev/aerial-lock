@@ -71,6 +71,10 @@ bool capacityReason(const QString &reason)
     return reason == "CacheFull" || reason == "CacheTooSmall" || reason == "PlaybackProtected" || reason == "DiskPressure";
 }
 
+// A catalogue that only the cache could not take still came from its source, so
+// an older failure of that source no longer holds.
+bool sourceAnswered(const QString &failure) { return failure.isEmpty() || failure == "CacheFull"; }
+
 constexpr auto speedKey = "downloadSpeedLimit";
 double downloadSpeedLimit(const QJsonObject &settings)
 {
@@ -415,12 +419,12 @@ void TransferQueue::finishObservation(const QJsonObject &source, const QString &
         {"errorCode", blocker}, {"outcome", outcomeId(kind)}, {"scope", QJsonArray::fromStringList(scope)},
         {"sources", QJsonArray{id}}, {"scopedResults", QJsonObject{{key, result}}}};
     recordObservationActivity(receipt);
-    if (blocker.isEmpty()) observationResults.remove(key);
-    else if (blocker != "CacheFull") observationResults[key] = result;
+    if (sourceAnswered(blocker)) observationResults.remove(key);
+    else observationResults[key] = result;
     nextObservation();
 }
 
-void TransferQueue::recordObservationActivity(const QJsonObject &receipt)
+bool TransferQueue::recordObservationActivity(const QJsonObject &receipt)
 {
     bool changed = false, stored = true;
     for (const auto &row : ActivityLog::fromJob("observation-" + QUuid::createUuid().toString(QUuid::WithoutBraces), receipt, activitySourceNames())) {
@@ -790,8 +794,8 @@ void TransferQueue::nextManifest()
                            failure.isEmpty() ? std::optional<bool>(response.status != 304 && !sameCatalogue(cached, result)) : std::nullopt,
                            key, failure != "StorageError");
         current["checkedAt"] = clock();
+        if (sourceAnswered(failure)) observationResults.remove(key);
         if (failure.isEmpty()) {
-            observationResults.remove(key);
             const auto settings = capacitySettings(config.document().effective);
             if (capacity && !sameCatalogue(automaticSelection(cached, source, settings), automaticSelection(result, source, settings)))
                 capacity.reset();
