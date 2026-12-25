@@ -1745,8 +1745,16 @@ private slots:
         QCOMPARE(incident().value("sourceIds").toArray(), both); // What happened stays recorded.
     }
 
+    void activityRetriesOverCapRow_data()
+    {
+        QTest::addColumn<bool>("late");
+        QTest::newRow("not written") << false;
+        QTest::newRow("written but not synchronized") << true;
+    }
+
     void activityRetriesOverCapRow()
     {
+        QFETCH(bool, late);
         QTemporaryDir directory; HttpFixture server; server.media = media;
         server.bodies["/fixture.json"] = manifest({"one", "two"});
         const auto paths = queueConfig(directory.path(), {source(server)});
@@ -1757,28 +1765,55 @@ private slots:
         const auto seed = queue.acquire(); QTRY_VERIFY(ended(queue, seed));
         QCOMPARE(cache.entries().size(), 2);
         const auto overCap = [&] {
+            QJsonArray rows;
             for (const auto &value : ActivityLog(paths.state).page(0, 500).rows)
-                if (value.toObject().value("reason") == "OverCap") return value.toObject();
-            return QJsonObject{};
+                if (value.toObject().value("reason") == "OverCap") rows.append(value);
+            return rows;
         };
         // A reader keeps the cache over its cap while Activity cannot be written.
         auto reader = std::make_unique<ContentSnapshot>(paths.cache); QVERIFY(reader->valid());
         const auto metadata = paths.state + "/activity/state.json", parked = directory.filePath("parked");
-        QVERIFY(QFile::rename(metadata, parked) && QDir().mkdir(metadata));
         const auto cap = cache.usage().bytes - media.size() / 2;
-        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", qint64(cap)}}}}).ok());
-        queue.evaluate();
+        const auto lowerCap = [&] {
+            const bool updated = config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", qint64(cap)}}}}).ok();
+            queue.evaluate();
+            return updated;
+        };
+        if (late) {
+            // The row is in place, but its directory cannot be synchronized.
+            // The log is locked by then, so look at its files.
+            int faults = 0;
+            const auto written = [&] {
+                QDirIterator files(paths.state + "/activity", QDir::Files);
+                while (files.hasNext()) {
+                    QFile file(files.next());
+                    if (file.open(QIODevice::ReadOnly) && file.readAll().contains("OverCap")) return true;
+                }
+                return false;
+            };
+            const SyncFault fault([&](int fd) {
+                return QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == paths.state + "/activity"
+                    && written() && ++faults;
+            });
+            QVERIFY(lowerCap());
+            QVERIFY(faults > 0);
+        } else {
+            QVERIFY(QFile::rename(metadata, parked) && QDir().mkdir(metadata));
+            QVERIFY(lowerCap());
+            QVERIFY(QDir().rmdir(metadata) && QFile::rename(parked, metadata));
+        }
         QVERIFY(cache.usage().bytes > cap);
-        QVERIFY(QDir().rmdir(metadata) && QFile::rename(parked, metadata));
-        QVERIFY(overCap().isEmpty());
+        QCOMPARE(overCap().isEmpty(), !late);
 
         for (int i = 0; i < 3; ++i) queue.evaluate();
-        QCOMPARE(overCap().value("open"), true);
-        QCOMPARE(overCap().value("count"), 1);
+        QCOMPARE(overCap().size(), 1);
+        QCOMPARE(overCap().first().toObject().value("open"), true);
+        QCOMPARE(overCap().first().toObject().value("count"), 1);
         reader.reset();
         queue.evaluate();
         QTRY_COMPARE(cache.entries().size(), 1);
-        QCOMPARE(overCap().value("open"), false);
+        QCOMPARE(overCap().size(), 1);
+        QCOMPARE(overCap().first().toObject().value("open"), false);
     }
 
     void activityClearKeepsOnlyUncommittedBatches()
