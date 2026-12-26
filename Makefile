@@ -552,6 +552,7 @@ install: all installed-wrappers
 	install -m 644 Modules/Lock/ThemeHost.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthField.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/LockMessage.qml Modules/Lock/MessagePolicy.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthResponseBytes.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/LockEscapeHandler.qml Modules/Lock/LockEscapePolicy.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"

@@ -30,6 +30,27 @@ public:
     QString source;
     bool permissionsChild = false;
 private slots:
+    void lockMessageDefaultsAndSparseOverride()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto paths = ConfigPaths::environment(source);
+        paths.config = root.filePath("config.json");
+        const auto message = [](const ConfigDocument &document) {
+            return document.effective.value("lockScreen").toObject().value("message").toObject();
+        };
+        const QJsonObject defaults{{"text", ""}, {"show", "always"}};
+        QCOMPARE(message(readConfig(paths)), defaults);
+        writeFile(paths.config, R"({"lockScreen":{"message":{"text":"Contact\nOwner"}}})");
+        const QJsonObject sparse{{"text", "Contact\nOwner"}, {"show", "always"}};
+        QCOMPARE(message(readConfig(paths)), sparse);
+        writeFile(paths.config, R"({"lockScreen":{"message":{"text":"Contact\nOwner","show":"invalid"}}})");
+        const auto invalid = readConfig(paths);
+        QCOMPARE(message(invalid), sparse);
+        QCOMPARE(invalid.settingsDiagnostics.size(), 1);
+        QCOMPARE(invalid.settingsDiagnostics.first().toObject().value("settingPath"), "lockScreen.message.show");
+    }
+
     void effectiveStillMode_data()
     {
         QTest::addColumn<QByteArray>("user");

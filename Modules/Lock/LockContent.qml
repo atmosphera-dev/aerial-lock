@@ -86,6 +86,12 @@ Item {
                 }
             }
 
+            LockMessage {
+                context: root.context
+                width: parent.width
+                font.pixelSize: panel.fontSize
+            }
+
             Rectangle {
                 anchors {
                     left: parent.left

@@ -8,6 +8,8 @@ MinimalPolicy MinimalPolicy.js
 ThemeHost ThemeHost.qml
 AuthField AuthField.qml
 AuthStatusCaption AuthStatusCaption.qml
+LockMessage LockMessage.qml
+MessagePolicy MessagePolicy.js
 AuthEditor AuthEditor.qml
 AuthInputSink AuthInputSink.qml
 internal LockEscapeHandler LockEscapeHandler.qml

@@ -69,6 +69,7 @@ QtObject {
         property string status: ""
         property bool inProgress: false
         property bool isError: false
+        property bool passwordRejected: false
         property bool awaitingResponse: false
         property bool responseVisible: false
         property int maxResponseSize: 0
@@ -123,6 +124,13 @@ QtObject {
         property bool showSource: false
         property string namePosition: "bottom-left"
         property string captionPosition: "bottom-left"
+    }
+
+    property alias message: messageObj
+    property QtObject _messageObj: QtObject {
+        id: messageObj
+        property string text: ""
+        property string show: "always"
     }
 
     property alias video: videoObj

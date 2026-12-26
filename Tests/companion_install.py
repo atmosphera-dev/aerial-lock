@@ -71,7 +71,7 @@ def check_layout(stage, prefix, libexec, bindir=None, settings=True, interactive
     assert "MIT License" in text and "2015-present Guillaume Louel, and contributors" in text
     assert "THE SOFTWARE IS PROVIDED" in text and "SOFTWARE." in text
     modules = stage / prefix.relative_to("/") / "share/aerial-lock/Modules/Lock"
-    for name in ("AuthResponseBytes.js", "MinimalPolicy.js"):
+    for name in ("AuthResponseBytes.js", "MinimalPolicy.js", "MessagePolicy.js", "LockMessage.qml"):
         script = modules / name
         assert script.is_file() and script.stat().st_mode & 0o777 == 0o644, script
     if settings:

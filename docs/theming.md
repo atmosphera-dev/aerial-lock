@@ -181,6 +181,25 @@ Shared building blocks from `AerialLock.Lock`:
   negative (the default) keeps the circle; a value in px rounds the image,
   initials and person fallback identically (used by Windows7's square
   crop).
+
+- **`LockMessage`** displays `context.message.text` as plain text, wrapping to at
+  most four lines with right elision. `maximumWidth` bounds its natural width;
+  set `width` directly for a fixed column. Pass `fieldVisible` if your theme
+  hides its password box (default true). `visible` reserves space whenever text
+  is configured and not off; `shown` controls opacity and accessibility without
+  moving siblings. Use `topPadding`/`bottomPadding` for gaps that disappear when
+  no message is configured. It is independent of the authentication status.
+  Older custom themes and edited built-in copies need to add this component:
+
+  ```qml
+  LockModule.LockMessage {
+      context: root.context
+      width: parent.width
+      fieldVisible: true
+      topPadding: 12
+  }
+  ```
+
 ### Glass
 
 `import GlassQml` to draw a translucent `GlassText`, a custom `GlassMask`,
@@ -213,6 +232,7 @@ request. Reserve styled text for literal theme-owned markup only.
 | `status` | string | Current status message (prompt, "Authenticating…", failure) |
 | `inProgress` | bool | PAM is starting or processing a response; input is disabled. It clears when PAM requests the next response or the attempt ends. |
 | `isError` | bool | The last attempt failed / errored |
+| `passwordRejected` | bool | A PAM Failed or MaxTries result occurred during this lock. Remains true until unlock; errors, timeouts and start failures do not set it. |
 | `awaitingResponse` | bool | PAM is waiting for the user to answer a live prompt, even if the status uses the same text as the idle prompt. |
 | `responseVisible` | bool | The active PAM prompt requests visible input. False outside a live response request, including retries after failure or timeout. |
 | `maxResponseSize` | int | PAM response limit; cap input at `maxResponseSize - 1` (AuthField does) |
@@ -402,6 +422,16 @@ default font source. Existing user themes can continue using their own styling.
 Community packs can carry prose captions. For Apple clips, names and POI
 text resolve against the catalogue strings bundle using the configured
 language, with fallback when a translation is missing.
+
+### `context.message`
+
+`text` is the user's plain text (default empty). `show` is `off`, `always`
+(default), `with-field`, `typing` or `after-failure`. `LockMessage` and
+`MessagePolicy` implement the shared reservation and visibility contract; themes
+choose only placement and styling. Whitespace at the end is not displayed.
+`with-field` follows the component's `fieldVisible`; `typing` follows the shared
+draft and active composition; `after-failure` follows `auth.passwordRejected`.
+The rejection flag starts fresh if the locker process is restarted.
 
 ### `context.details`
 
