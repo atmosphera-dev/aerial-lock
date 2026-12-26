@@ -14,6 +14,10 @@
         "stillOnBattery": {"type": "boolean"}
       }},
       "matchDesktopAppearance": {"type": "boolean"},
+      "message": {"type": "object", "properties": {
+        "text": {"type": "string"},
+        "show": {"type": "string", "enum": ["off", "always", "with-field", "typing", "after-failure"]}
+      }},
       "clockFonts": {"type": "object", "additionalProperties": {"type": "string", "enum": [
         "", "Urbanist", "Albert Sans", "Poppins", "Quicksand", "Rubik", "Barlow Condensed", "Bebas Neue", "Chakra Petch",
         "Exo 2", "Orbitron", "Raleway", "Google Sans", "Inter", "IBM Plex Sans", "Manrope", "Noto Sans", "Outfit", "System font"

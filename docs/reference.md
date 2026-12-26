@@ -177,6 +177,12 @@ dialog first. If the tray is on, it stays available after the window closes.
 - **Video details.** In Lock screen settings, set the video name and caption
   separately. Each can be hidden or placed in one of four corners or the
   centre. Both start at bottom left, with the name above the caption.
+- **Lock screen message.** Add plain text under Lock screen > Message. Choose
+  Off, Always, With password box, While typing or After a wrong password.
+  Line breaks are kept and the display wraps to at most four lines. Each theme
+  chooses its placement, separate from the authentication status. Preview edits
+  immediately; text saves after a short pause or when leaving the box or page.
+  The emergency locker cannot display it.
 - **Storage limit.** Downloads offers decimal presets from 2 GB to 1 TB and a
   custom whole-GB limit. The drive's free space is shown alongside the limit.
   A higher limit is allowed; downloads stop if the drive fills up.

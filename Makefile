@@ -552,6 +552,7 @@ install: all installed-wrappers
 	install -m 644 Modules/Lock/ThemeHost.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthField.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthStatusCaption.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
+	install -m 644 Modules/Lock/LockMessage.qml Modules/Lock/MessagePolicy.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthEditor.qml Modules/Lock/AuthInputSink.qml "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/AuthResponseBytes.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
 	install -m 644 Modules/Lock/LockEscapeHandler.qml Modules/Lock/LockEscapePolicy.js "$(DESTDIR)$(DATADIR)/Modules/Lock/"
@@ -567,7 +568,7 @@ install: all installed-wrappers
 	install -m 644 Themes/Clockwork.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -m 644 Themes/Minimal.qml "$(DESTDIR)$(DATADIR)/Themes/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes/preview"
-	install -m 644 Themes/preview/Scene.qml Themes/preview/PreviewContext.qml Themes/preview/PreviewContents.qml "$(DESTDIR)$(DATADIR)/Themes/preview/"
+	install -m 644 Themes/preview/Scene.qml Themes/preview/PreviewContext.qml Themes/preview/PreviewContents.qml Themes/preview/MessageSample.js "$(DESTDIR)$(DATADIR)/Themes/preview/"
 	# d44 font bundles + attribution/notices (OFL 1.1; see Themes/ATTRIBUTION.md)
 	install -m 644 Themes/ATTRIBUTION.md "$(DESTDIR)$(DATADIR)/Themes/"
 	install -d "$(DESTDIR)$(DATADIR)/Themes/fonts"

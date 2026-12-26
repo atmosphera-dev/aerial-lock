@@ -61,6 +61,25 @@ ShellRoot {
         lock.context.auth.submit()
         check(endpoint.lastResponse === "  synthetic password", "off preserves the leading password spaces")
     }
+    function checkPasswordRejection() {
+        check(!lock.context.auth.passwordRejected, "errors, start failures and timeouts never reject a password")
+        for (const state of [lock.authIdle, lock.authPrompting, lock.authAuthenticating, lock.authError, lock.authSuccess])
+            check(!lock.rejectsPassword(state), "non-rejection state " + state)
+        check(lock.rejectsPassword(lock.authFailed) && lock.rejectsPassword(lock.authMaxTries), "only rejection states qualify")
+        endpoint.completed(AuthContext.Failed)
+        check(lock.context.auth.passwordRejected, "Failed sets the projected rejection flag")
+        endpoint.prompt()
+        check(lock.context.auth.passwordRejected, "rejection survives the next prompt")
+
+        const fresh = controllerComponent.createObject(fixture) as LockModule.Lock
+        check(fresh !== null, "fresh lock controller created")
+        check(!fresh.context.auth.passwordRejected, "new lock starts with no rejection")
+        endpoint.completed(AuthContext.MaxTries)
+        check(fresh.context.auth.passwordRejected, "MaxTries sets the projected rejection flag")
+        endpoint.prompt()
+        check(fresh.context.auth.passwordRejected, "MaxTries survives the next prompt")
+        fresh.destroy()
+    }
     Services.ConfigStore { id: fixtureConfig }
     QtObject {
         id: endpoint
@@ -130,15 +149,17 @@ ShellRoot {
     Loader {
         id: lockLoader
         active: fixtureConfig.ready
-        sourceComponent: Component {
-            LockModule.Lock {
-                config: fixtureConfig
-                logger: Services.Logger
-                locked: false // exercise the real controller without locking this startup fixture
-                pamEndpoint: endpoint
-            }
-        }
+        sourceComponent: controllerComponent
         onLoaded: sequence.start()
+    }
+    Component {
+        id: controllerComponent
+        LockModule.Lock {
+            config: fixtureConfig
+            logger: Services.Logger
+            locked: false // exercise the real controller without locking this startup fixture
+            pamEndpoint: endpoint
+        }
     }
     Loader {
         id: captionLoader
@@ -322,6 +343,7 @@ ShellRoot {
                       "in-flight PAM call without traffic times out")
                 check(!endpoint.active && lock.attemptCancelled, "timed-out PAM call aborted")
                 checkLeadingSpaces()
+                checkPasswordRejection()
                 console.log("LOCK_LIFECYCLE_OUTCOME assertions=" + assertions + " failed=" + failed)
                 Qt.exit(failed ? 1 : 0)
             }

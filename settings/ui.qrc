@@ -17,6 +17,8 @@
 <file>qml/Controls/StorageBar.qml</file>
 <file>qml/Controls/Stepper.qml</file>
 <file>qml/Controls/Field.qml</file>
+<file>qml/Controls/FieldSurface.qml</file>
+<file>qml/Controls/TextBox.qml</file>
 <file>qml/Controls/ColorPlane.qml</file>
 <file>qml/Controls/ColorMarker.qml</file>
 <file>qml/Controls/HueStrip.qml</file>

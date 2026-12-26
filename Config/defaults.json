@@ -5,6 +5,7 @@
     "video": { "enabled": true, "onBattery": true, "stillOnBattery": false },
     "matchDesktopAppearance": false,
     "clockFonts": {},
+    "message": { "text": "", "show": "always" },
     "details": {
       "enabled": true, "source": false,
       "name": { "show": true, "position": "bottom-left" },

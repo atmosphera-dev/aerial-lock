@@ -58,6 +58,7 @@ Scope {
                 .replace("%1", String(lockContext.auth.maxResponseSize - 1))
             : authStatusMessage
     property int authState: authIdle
+    property bool passwordRejected: false
 
     readonly property int authIdle: 0
     readonly property int authPrompting: 1
@@ -83,9 +84,15 @@ Scope {
         return "unknown"
     }
 
+    function rejectsPassword(state): bool {
+        return state === root.authFailed || state === root.authMaxTries
+    }
+
     // The auth owner emits once, before a synchronous PAM callback can move
     // it again. Reasons are fixed labels, never prompts, responses or input.
     function setAuthState(state, reason) {
+        if (root.rejectsPassword(state))
+            root.passwordRejected = true
         if (root.authState === state)
             return
         logger.i("lock-state", "auth " + root.authStateName(root.authState)
@@ -378,6 +385,9 @@ Scope {
     Binding { target: lockContext.details; property: "showSource"; value: root.detailSettings.source ?? false }
     Binding { target: lockContext.details; property: "namePosition"; value: root.detailSettings.name?.position ?? "bottom-left" }
     Binding { target: lockContext.details; property: "captionPosition"; value: root.detailSettings.caption?.position ?? "bottom-left" }
+    Binding { target: lockContext.message; property: "text"; value: root.config.data.lockScreen?.message?.text ?? "" }
+    Binding { target: lockContext.message; property: "show"; value: root.config.data.lockScreen?.message?.show ?? "always" }
+    Binding { target: lockContext.auth; property: "passwordRejected"; value: root.passwordRejected }
 
     readonly property string clockFontChoice: ClockFontLogic.choiceForTheme(
         root.config.data.lockScreen?.clockFonts ?? ({}), root.effectiveTheme)

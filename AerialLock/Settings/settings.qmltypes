@@ -96,6 +96,8 @@ Module {
             Parameter { name: "key"; type: "QString" }
             Parameter { name: "value"; type: "QVariant" }
         }
+        Method { name: "updateMessageDraft"; Parameter { name: "text"; type: "QString" } Parameter { name: "composing"; type: "bool" } }
+        Method { name: "flushMessageDraft" }
         Method { name: "retry" }
         Method { name: "requestWindowClose"; type: "bool" }
         Method { name: "confirmDiscardAndQuit" }

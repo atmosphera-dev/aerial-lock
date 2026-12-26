@@ -404,6 +404,17 @@ FocusScope {
             style: Text.Raised
             styleColor: "#b3000000"
         }
+
+        LockModule.LockMessage {
+            context: root.context
+            width: parent.width
+            topPadding: 10 * root.s
+            font.family: root.uiFont
+            font.pixelSize: Math.max(12, 13 * root.s)
+            color: root.mistWhite
+            style: Text.Raised
+            styleColor: "#b3000000"
+        }
     }
 
     // Footer separator + affordance bar.

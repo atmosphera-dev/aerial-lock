@@ -303,6 +303,16 @@ FocusScope {
             }
         }
 
+        LockModule.LockMessage {
+            context: root.context
+            anchors.horizontalCenter: parent.horizontalCenter
+            maximumWidth: Math.min(420 * root.s, root.width * 0.8)
+            topPadding: 14 * root.s
+            font.family: root.uiFont
+            font.pixelSize: 13 * root.s
+            style: Text.Outline
+            styleColor: "#a0000000"
+        }
     }
 
     // ---- Footer bar ----

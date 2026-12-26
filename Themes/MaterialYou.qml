@@ -355,6 +355,15 @@ FocusScope {
                         }
                     }
 
+                    LockModule.LockMessage {
+                        context: root.context
+                        width: parent.width
+                        horizontalAlignment: Text.AlignLeft
+                        font.family: root.uiFont
+                        font.pixelSize: (root.stacked ? 18 : 12) * root.s
+                        color: root.inkDark
+                    }
+
                     // Field: 336x52s pill.
                     Rectangle {
                         id: fieldFrame

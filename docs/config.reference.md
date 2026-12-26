@@ -53,6 +53,41 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 | `pamWatchdogTimeoutMs` | number | `60000`       | Abort a PAM call that shows no activity for this interval; keep the lock engaged and allow a fresh attempt. Time spent waiting for the user at a prompt never counts. |
 | `ignoreLeadingSpaces` | boolean | `false` | Drop literal spaces at the start of the initial password draft, including pasted text. Spaces after the first other character and answers to interactive PAM prompts are unchanged. Also applies to the emergency locker. |
 
+### Lock screen message
+
+`lockScreen.message.text` is plain text, empty by default. Line breaks are kept;
+text wraps to at most four lines and then elides on the right. There is no
+length limit in configuration. Empty or whitespace-only text occupies no space.
+With text set, each theme reserves its space so showing it never moves the field.
+In Settings, Lock screen > Message previews the current draft immediately.
+Text saves 600 ms after the last keystroke, on focus loss or on leaving the page,
+never during IME composition. Closing immediately after typing flushes the draft
+through the normal unsaved-edits guard.
+In Settings, choose when the message shows before typing a hint, because the text saves as you type.
+
+`lockScreen.message.show` defaults to `always`:
+
+| # | Value | When it is visible |
+|---|---|---|
+| 1 | `off` | Never; the text is kept |
+| 2 | `always` | While the lock screen is visible |
+| 3 | `with-field` | When the theme shows its password box |
+| 4 | `typing` | While the password draft contains text or an active composition |
+| 5 | `after-failure` | After the first rejected password, until unlock |
+
+```json
+{"lockScreen": {"message": {"text": "Authorized users only\nContact the owner", "show": "always"}}}
+```
+
+```sh
+aerialctl config set lockScreen.message '{"text": "Authorized users only\nContact the owner", "show": "after-failure"}'
+```
+
+Only PAM Failed and MaxTries count as rejections, not timeouts, errors or a
+failed PAM start. A locker restarted after a crash forgets earlier rejections.
+The emergency locker cannot draw this text. Custom themes and edited copies
+made before this feature must add `LockMessage` to display it.
+
 ### Background and color
 
 In **Lock screen > Background**, the selected picture is the first step to try

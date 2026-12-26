@@ -1,6 +1,8 @@
 module AerialLock.Lock
 AuthField 1.0 ../../Modules/Lock/AuthField.qml
 AuthStatusCaption 1.0 ../../Modules/Lock/AuthStatusCaption.qml
+LockMessage 1.0 ../../Modules/Lock/LockMessage.qml
+MessagePolicy 1.0 ../../Modules/Lock/MessagePolicy.js
 Avatar 1.0 ../../Modules/Lock/Avatar.qml
 ClockFontFace 1.0 ../../Modules/Lock/ClockFontFace.qml
 singleton ClockFonts 1.0 ../../Modules/Lock/ClockFonts.qml

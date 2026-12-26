@@ -128,6 +128,8 @@ public:
     Q_INVOKABLE void openCacheFolder();
     Q_INVOKABLE void openAboutTarget(const QString &target);
     Q_INVOKABLE void edit(const QString &key, const QVariant &value);
+    Q_INVOKABLE void updateMessageDraft(const QString &text, bool composing);
+    Q_INVOKABLE void flushMessageDraft();
     Q_INVOKABLE void choose(const QString &key, const QString &token);
     Q_INVOKABLE void retry();
     Q_INVOKABLE void dispatchAction(const QString &id, const QString &sourceId = {});
@@ -148,10 +150,12 @@ private:
     struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
     EditBase editBase(const QString &key) const;
     bool overlaps(const Edit &edit) const;
+    bool canDropMessageDraft(const Edit &draft) const;
     QString enqueueEdit(const QString &key, const QVariant &value, EditBase base,
                         std::optional<SolidColorEdit> solidColor = {});
     QString clockFont(const QString &theme) const;
     QJsonObject projectedDetails() const;
+    QJsonObject projectedMessage() const;
     QVariantMap projectEdit(const QString &key) const;
     QVariantMap fallbackBackgroundControl(const QVariantMap &descriptor) const;
     void startImageRequest(bool setStart);
@@ -210,6 +214,9 @@ private:
     QMap<QString, Edit> queued;
     QMap<QString, QVariant> unresolved;
     std::optional<InFlight> activeEdit;
+    std::optional<Edit> messageDraft;
+    bool messageComposing = false;
+    QTimer messageSave;
     QStringList editOrder;
     QVariantMap trayState{{"available", false}, {"on", false}, {"persistent", false}, {"message", "No desktop tray was found."}};
     QMap<QString, quint64> aboutRequests;
