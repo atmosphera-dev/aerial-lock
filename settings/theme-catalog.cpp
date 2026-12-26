@@ -15,6 +15,14 @@ QVariantMap bundledRow(const QString &name)
     if (name == "MaterialYou.qml") title = "Material You";
     return {{"name", name}, {"title", title}};
 }
+
+// The directory itself, or the closest one above it that still exists: that is
+// where a missing directory is seen coming back.
+QString existingDirectory(QString path)
+{
+    while (!QFileInfo(path).isDir() && path != "/") path = QFileInfo(path).absolutePath();
+    return path;
+}
 }
 
 ThemeCatalog::ThemeCatalog(Client::ServiceConnection &service, QObject *parent) : QObject(parent), service(service)
@@ -129,18 +137,18 @@ void ThemeCatalog::sample()
         fonts = readClockFontCatalogue(bundleRoot);
         emit clockFontsChanged();
     }
+    // Watch before listing, so a file added in between still counts as a change.
+    QStringList watches{existingDirectory(bundle), existingDirectory(user), existingDirectory(QFileInfo(user).absolutePath())};
+    watches.removeDuplicates();
+    for (const auto &path : watches) if (!watcher.directories().contains(path)) watcher.addPath(path);
     QMap<QString, QString> files;
     const auto installed = installedBundledThemes(bundleRoot);
     for (const auto &name : installed) files[name] = bundle;
     for (const auto &name : userThemeNames(QFileInfo(config).absolutePath())) files[name] = user;
     auto order = bundledThemeIds();
     for (const auto &name : files.keys()) if (!order.contains(name)) order << name;
-    QVariantList next; QStringList watches;
+    QVariantList next;
     QMap<QString, FileRevision> nextRevisions;
-    for (const auto &root : {bundle, user, QFileInfo(user).absolutePath()}) if (QFileInfo::exists(root)) watches << root;
-    QString ancestor = user;
-    while (!QFileInfo(ancestor).isDir() && ancestor != "/") ancestor = QFileInfo(ancestor).absolutePath();
-    watches << ancestor;
     for (const auto &name : order) {
         if (!files.contains(name)) continue;
         const auto root = files.value(name);
@@ -162,7 +170,6 @@ void ThemeCatalog::sample()
         next << row;
         watches << path;
     }
-    watches.removeDuplicates();
     revisions = std::move(nextRevisions);
     pendingFiles.clear();
     pendingDirectory = false;

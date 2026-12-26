@@ -53,6 +53,14 @@ QString CacheController::storageSize(quint64 value, const FormatSettings &format
     return format.bytesText(value, "decimal");
 }
 
+// Reads on from the used number. The limit's unit serves both unless they differ.
+QString CacheController::usedLabel(quint64 used, quint64 limit, const FormatSettings &format)
+{
+    const auto unit = format.bytesParts(used).second;
+    const QString label = "of " + format.bytesText(limit) + " used";
+    return unit == format.bytesParts(limit).second ? label : unit + ' ' + label;
+}
+
 QVariantMap CacheController::limitFacts(quint64 saved, const FormatSettings &format, bool compact)
 {
     QVariantList presets;

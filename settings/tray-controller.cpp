@@ -175,7 +175,7 @@ TrayController::TrayController(SettingsController &settings, QDBusConnection bus
         const auto id = this->settings.statusModel()->facts().value("primaryActionId").toString();
         if (id == "open-downloads") emit openRequested(SettingsController::DownloadsPage, {});
         else if (id == "open-sources") emit openRequested(SettingsController::SourcesPage, {});
-        else if (!id.isEmpty()) this->settings.dispatchAction(id);
+        else if (!id.isEmpty()) dispatch(id);
         else { emit openRequested(SettingsController::OverviewPage, {}); this->settings.dispatchAction("retry-service"); }
     });
     connect(pause, &QAction::triggered, this, [this] {
@@ -209,6 +209,18 @@ TrayController::TrayController(SettingsController &settings, QDBusConnection bus
     // Qt's public detection is also sampled, but never instantiate its exporter.
     auto *timer = new QTimer(this); timer->setInterval(2000); connect(timer, &QTimer::timeout, this, &TrayController::hostChanged); timer->start();
     discover(); sample();
+}
+void TrayController::dispatch(const QString &id)
+{
+    // Only an open window follows page requests, and the tray can run without
+    // one. When an action ends in a page, open the window and ask again.
+    QString page;
+    const auto observed = connect(&settings, &SettingsController::pageRequested, this, [&page](const QString &key) { page = key; });
+    settings.dispatchAction(id);
+    disconnect(observed);
+    if (page.isEmpty()) return;
+    emit openRequested(-1, {});
+    emit settings.pageRequested(page);
 }
 void TrayController::discover()
 {

@@ -29,9 +29,13 @@ QString clockDigits(const QLocale &locale, uint digits, bool padded)
 QString withoutYear(QString pattern)
 {
     // Keep the locale's remaining order and weekday/month/day spellings.
-    static const QRegularExpression year(QStringLiteral("(?:\\s+'[^']*'\\s+)?y{2,4}(?:年|년)?"));
+    // A quoted word right after the year names it ("2026 'г'."), so both go.
+    // Locales separate the two with a narrow no-break space.
+    static const QRegularExpression year(
+        QStringLiteral("(?:\\s+'[^']*'\\s+)?y{2,4}(?:年|년|[.\\s-]*'[^']*'\\.?)?"),
+        QRegularExpression::UseUnicodePropertiesOption);
     static const QRegularExpression repeatedSeparator("([,./-])\\s*[,./-]");
-    static const QRegularExpression boundary("^[\\s,./-]+|[\\s,/-]+$");
+    static const QRegularExpression boundary("^[\\s,./-]+|\\s+\\.$|[\\s,/-]+$");
     return pattern.remove(year).replace(repeatedSeparator, "\\1").remove(boundary).simplified();
 }
 }

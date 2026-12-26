@@ -329,7 +329,18 @@ TestCase {
         compare(values[0].value, Harness.viewfinder.ready);
         compare(values[1].value, Harness.viewfinder.nextCheck);
         compare(values[2].value, Harness.viewfinder.stored);
-        compare(values[2].label, "of " + Harness.viewfinder.limit + " used");
+        compare(values[2].label, Harness.viewfinder.usedLabel);
+    }
+    function test_usedStorageKeepsItsUnit() {
+        const readouts = find(overview, "viewfinderReadouts");
+        const publish = managed => Harness.publishOverviewFixture(
+            { UsageKnown: true, ManagedBytes: managed, MaxBytes: 10000000000 }, [], [], true);
+        publish(800000000);
+        compare(readouts.values[2].value, Harness.viewfinder.stored);
+        compare(readouts.values[2].label, Harness.viewfinder.storedUnit + " of " + Harness.viewfinder.limit + " used");
+        publish(8000000000);
+        compare(readouts.values[2].value, Harness.viewfinder.stored);
+        compare(readouts.values[2].label, "of " + Harness.viewfinder.limit + " used");
     }
     function test_insets_data() { return insetsData(); }
     function test_insets(data) {

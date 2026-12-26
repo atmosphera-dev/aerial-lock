@@ -32,6 +32,7 @@ public:
                                   quint64 usage, quint64 limit, const FormatSettings &format);
     static QVariantList storageChoices();
     static QString storageSize(quint64 value, const FormatSettings &format);
+    static QString usedLabel(quint64 used, quint64 limit, const FormatSettings &format);
     static QVariantMap limitFacts(quint64 saved, const FormatSettings &format, bool compact = false);
     static std::optional<qint64> storageLimitBytes(const QString &decimalGb);
     QVariantMap driveFacts(quint64 limit) const;

@@ -47,6 +47,21 @@ private slots:
         QCOMPARE(de.longDateText(date), "Sonntag, 6. Dezember");
         QVERIFY(!ja.longDateText(date).contains("2026"));
         QVERIFY(ja.longDateText(date).contains(QStringLiteral("12\u67086\u65e5")));
+        const FormatSettings ru({{"region", "ru_RU"}});
+        QCOMPARE(ru.longDateText(date), QStringLiteral("воскресенье, 6 декабря"));
+        // The year word also follows a year that comes first or mid-pattern. A
+        // year's own period goes with it, but the day keeps its own.
+        const QList<QPair<QString, QString>> yearWords{{"uk_UA", "dddd, d MMMM"}, {"kk_KZ", "d MMMM, dddd"},
+            {"lv_LV", "dddd, d. MMMM"}, {"tt_RU", "d MMMM, dddd"},
+            {"hr_HR", "dddd, d. MMMM"}};
+        for (const auto &[region, pattern] : yearWords) {
+            const FormatSettings formats({{"region", region}});
+            QCOMPARE(formats.effectiveLocale().name(), region);
+            QCOMPARE(formats.longDateText(date), formats.effectiveLocale().toString(date, pattern));
+        }
+        // Quoted words that belong to the day or month stay.
+        const FormatSettings es({{"region", "es_ES"}});
+        QCOMPARE(es.longDateText(date), es.effectiveLocale().toString(date, "dddd, d 'de' MMMM"));
         QCOMPARE(us.dayLabel(date, date), "Today");
         QCOMPARE(us.dayLabel(date.addDays(-1), date), "Yesterday");
         QCOMPARE(us.dayLabel(date.addDays(-2), date), us.longDateText(date.addDays(-2)));

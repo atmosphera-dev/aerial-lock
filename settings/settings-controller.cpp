@@ -437,7 +437,8 @@ QVariantMap SettingsController::viewfinder() const
     const auto transfer = StatusModel::transfer(snapshot);
     const auto next = QDateTime::fromSecsSinceEpoch(facts.value("NextCheck").toLongLong());
     const auto time = next.isValid() && next > QDateTime::currentDateTime() ? format.timeText(next.time()) : QString("Soon");
-    const auto used = format.bytesParts(facts.value("ManagedBytes").toULongLong());
+    const auto managed = facts.value("ManagedBytes").toULongLong(), capacity = facts.value("MaxBytes").toULongLong();
+    const auto used = format.bytesParts(managed);
     const auto seconds = transfer.value("TotalKnown").toBool() ? rate.timeLeft(transfer.value("TotalBytes").toULongLong()) : std::nullopt;
     const auto received = transfer.value("ReceivedBytes").toULongLong();
     const auto total = transfer.value("TotalBytes").toULongLong();
@@ -454,7 +455,7 @@ QVariantMap SettingsController::viewfinder() const
     const auto chosenLimit = leaf(snapshot.effective, "cache.maxBytes").toVariant().toULongLong();
     return {{"newest", clips.newest()}, {"sourcePosters", clips.newestBySource()}, {"sourceCounts", clips.readyBySource()},
         {"ready", format.numberText(facts.value("ReadyClips").toUInt())}, {"nextCheck", time}, {"stored", used.first}, {"storedUnit", used.second},
-        {"limit", format.bytesText(facts.value("MaxBytes").toULongLong())}, {"rate", bytesPerSecond > 0 ? format.numberText(bytesPerSecond / (1024 * 1024), 1) : QString()},
+        {"limit", format.bytesText(capacity)}, {"usedLabel", CacheController::usedLabel(managed, capacity, format)}, {"rate", bytesPerSecond > 0 ? format.numberText(bytesPerSecond / (1024 * 1024), 1) : QString()},
         {"timeLeft", seconds ? QVariant::fromValue(*seconds) : QVariant()}, {"transferSize", format.bytesText(received) + " of " + size},
         {"transferTitle", transfer.value("Details").toMap().value("assetTitle", "Downloading video")},
         {"percent", format.numberText(percent) + "%"},
@@ -1057,13 +1058,15 @@ void SettingsController::confirmDiscardAndQuit() { emit discardConfirmed(); }
 void SettingsController::dispatchAction(const QString &id, const QString &sourceId)
 {
     const auto facts = statusModel()->facts();
-    if (!id.isEmpty() && id == facts.value("outcomeAction")) {
+    // The global outcome can offer the same action for another source.
+    const bool global = sourceId.isEmpty();
+    if (global && !id.isEmpty() && id == facts.value("outcomeAction")) {
         performOutcomeAction(id, facts.value("outcomeScope").toStringList()); return;
     }
     if (id == "open-sources" || id == "open-about" || id == "open-downloads" || id == "open-app") {
         emit pageRequested(id.mid(5)); return;
     }
-    if (!id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
+    if (global && !id.isEmpty() && id == facts.value("primaryActionId")) { cacheController.fetchOrStop(); return; }
     if (!id.isEmpty() && id == facts.value("secondaryActionId")) { edit("automatic", id == "resume-downloads"); return; }
     if (id == "retry-service") { retry(); return; }
     if (id == "start-service" && canStartService()) { systemdController.operate("aerial.service", "start"); return; }
@@ -1075,7 +1078,7 @@ void SettingsController::dispatchAction(const QString &id, const QString &source
         const auto notice = entry.toMap();
         if (id.isEmpty() || notice.value("actionId") != id || notice.value("sourceId").toString() != sourceId) continue;
         if (!notice.value("actionReason").toString().isEmpty()) return;
-        if (id == "retry-check" || id == "fetch-videos-again") performOutcomeAction(id, {sourceId});
+        if (id == "retry-check" || id == "fetch-videos-again" || id == "open-configuration") performOutcomeAction(id, {sourceId});
         else if (id == "turn-on-idle") emit idleConfirmationRequested();
         else if (id == "start-idle" || id == "restart-idle") systemdController.operate("aerial-idle.service", id == "start-idle" ? "start" : "restart");
         else if (id == "retry-source" && panel() == "settings") sourceController.retry(sourceId);

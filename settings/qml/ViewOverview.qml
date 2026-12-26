@@ -159,7 +159,7 @@ ViewPage {
         values: [
             {value: root.view.ready, label: "videos ready"},
             {value: root.view.nextCheck, label: "next check"},
-            {value: root.facts.usageKnown ? root.view.stored : "", label: root.facts.usageKnown ? "of " + root.view.limit + " used" : "usage unavailable"}
+            {value: root.facts.usageKnown ? root.view.stored : "", label: root.facts.usageKnown ? root.view.usedLabel : "usage unavailable"}
         ].concat(root.compact ? [] : [{value: root.view.rate || "0", label: root.view.rateLabel}])
     }
     GridLayout {

@@ -525,6 +525,28 @@ private slots:
         QFile theme(parent + "/themes/Fresh.qml"); QVERIFY(theme.open(QIODevice::WriteOnly)); theme.write("not evaluated"); theme.close();
         QTRY_COMPARE(catalog.rows().size(), count + 1); QCOMPARE(catalog.rows().last().toMap().value("name").toString(), QString("Fresh.qml"));
     }
+    void themeDiscoveryTracksARecreatedBundle()
+    {
+        Fixture f;
+        f.bundle = f.root.filePath("bundle");
+        const QString source = AERIAL_SETTINGS_TEST_SOURCE;
+        const auto themes = f.bundle + "/Themes";
+        const auto install = [&](const QString &name) { return QFile::copy(source + "/Themes/" + name, themes + '/' + name); };
+        QVERIFY(QDir().mkpath(themes));
+        QVERIFY(QFile::link(source + "/Config", f.bundle + "/Config"));
+        QVERIFY(install("Macintosh.qml") && install("Enfield.qml"));
+        QVERIFY(f.start());
+        const auto *catalog = f.controller->themes();
+        QTRY_COMPARE(catalog->rows().size(), 2);
+        QVERIFY(QDir(themes).removeRecursively());
+        QTRY_VERIFY(catalog->rows().isEmpty());
+        QVERIFY(QDir().mkpath(themes));
+        QVERIFY(install("Macintosh.qml") && install("Enfield.qml"));
+        QTRY_COMPARE(catalog->rows().size(), 2);
+        // The new directory is watched as well, not only the one above it.
+        QVERIFY(install("Minimal.qml"));
+        QTRY_COMPARE(catalog->rows().size(), 3);
+    }
     void themeOverridesTrackFileRevisions()
     {
         Fixture f; QVERIFY(f.start()); auto *catalog = f.controller->themes();
