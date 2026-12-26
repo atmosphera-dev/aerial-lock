@@ -321,7 +321,7 @@ FocusScope {
             Item { width: 1; height: root.narrowOrbital ? 24 * root.s : 0 }
             ClockShadowText {
                 objectName: "clockDate"
-                text: root.context.clock.longDate.toUpperCase()
+                text: root.context.clock.monthDay.toUpperCase()
                 textFormat: Text.PlainText
                 font.family: root.uiFont
                 font.pixelSize: 13 * root.s

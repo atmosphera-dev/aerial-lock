@@ -23,6 +23,38 @@ from interactive_inventory import UNIT_TESTS, interactive_inventory
 PHASES = ("paths", "dev", "flags", "auth", "install", "lto")
 
 
+def owner_record(source, root, build_settings):
+    """What the marker of a workspace made here says about this very directory."""
+    identity = root.lstat()
+    assert stat.S_ISDIR(identity.st_mode) and identity.st_uid == os.getuid(), f"not an owned directory: {root}"
+    return {"source": str(source), "build_settings": build_settings, "device": identity.st_dev,
+            "inode": identity.st_ino, "uid": identity.st_uid}
+
+
+def cleanup(source, root):
+    """Remove a workspace made here, in any state an interruption can leave it."""
+    if not os.path.lexists(root):
+        return
+    marker = root / "owner.json"
+    expected = owner_record(source, root, None)
+    entries = list(root.iterdir())
+    if entries:
+        assert marker in entries, f"refusing to remove a workspace without an owner marker: {root}"
+        # The build may have been reconfigured since, so its settings mode may differ.
+        owner = json.loads(marker.read_text())
+        assert dict(owner, build_settings=None) == expected, f"refusing to remove another owner's workspace: {root}"
+    # The marker goes last: a removal cut short stays recognizable.
+    for entry in entries:
+        if entry == marker:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    marker.unlink(missing_ok=True)
+    root.rmdir()
+
+
 class BuildFixture:
     """One owned workspace and incremental object graph for the entire sequence."""
     def __init__(self, source, root, prepare=False, build_settings=True):
@@ -31,17 +63,12 @@ class BuildFixture:
         self.tree = root / "source with spaces"
         self.marker = root / "owner.json"
         if prepare:
+            cleanup(source, root)  # an interrupted suite never reached its cleanup test
             root.mkdir(mode=0o700)
-            identity = root.stat()
             with self.marker.open("x") as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                json.dump({"source": str(source), "build_settings": build_settings, "device": identity.st_dev,
-                           "inode": identity.st_ino, "uid": identity.st_uid}, stream)
-        identity = root.lstat()
-        owner = json.loads(self.marker.read_text())
-        assert stat.S_ISDIR(identity.st_mode) and not root.is_symlink()
-        assert owner == {"source": str(source), "build_settings": build_settings, "device": identity.st_dev,
-                         "inode": identity.st_ino, "uid": os.getuid()}
+                json.dump(owner_record(source, root, build_settings), stream)
+        assert json.loads(self.marker.read_text()) == owner_record(source, root, build_settings)
         if prepare:
             copy_source_tree(source, self.tree, "*.so")
 
@@ -664,13 +691,6 @@ def lto(fixture, runtime):
     print("BUILD_CONFIG_PASS paths_consumed_by_installed_supervisor_and_idle auth_helper_dev_install stable_noop flags_rebuilt unit_install_paths packaging_lto")
 
 
-def cleanup(source, workspace, build_settings=True):
-    if not workspace.exists():
-        return
-    fixture = BuildFixture(source, workspace, build_settings=build_settings)
-    shutil.rmtree(fixture.root)
-
-
 def run_phase(source, workspace, phase, build_settings=True):
     started = time.monotonic()
     fixture = BuildFixture(source, workspace, prepare=phase == "paths", build_settings=build_settings)
@@ -691,7 +711,7 @@ def main():
             parser.error("--workspace is required for a CTest phase")
         workspace = args.workspace.absolute()
         if args.case == "cleanup":
-            cleanup(args.source, workspace, bool(args.build_settings))
+            cleanup(args.source, workspace)
         else:
             run_phase(args.source, workspace, args.case, bool(args.build_settings))
         return
@@ -701,7 +721,7 @@ def main():
             for phase in PHASES:
                 run_phase(args.source, workspace, phase, bool(args.build_settings))
         finally:
-            cleanup(args.source, workspace, bool(args.build_settings))
+            cleanup(args.source, workspace)
 
 
 if __name__ == "__main__":

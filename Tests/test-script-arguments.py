@@ -197,10 +197,12 @@ class LiteralArguments(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aerial-lint-bundle-") as d:
             root = Path(d)
             bundle = root / "a staged bundle"
-            module = bundle / "AerialLock/BundleFixture"
-            module.mkdir(parents=True)
-            (module / "qmldir").write_text("module AerialLock.BundleFixture\nMarker 1.0 Marker.qml\n")
-            (module / "Marker.qml").write_text("import QtQuick\nItem {}\n")
+            awkward = root / "profile:staged\n"
+            for staged in (bundle, awkward):
+                module = staged / "AerialLock/BundleFixture"
+                module.mkdir(parents=True)
+                (module / "qmldir").write_text("module AerialLock.BundleFixture\nMarker 1.0 Marker.qml\n")
+                (module / "Marker.qml").write_text("import QtQuick\nItem {}\n")
             theme = root / "user config/themes/Custom.qml"
             theme.parent.mkdir(parents=True)
             theme.write_text("import AerialLock.BundleFixture\nMarker {}\n")
@@ -210,9 +212,11 @@ class LiteralArguments(unittest.TestCase):
             without = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=20)
             self.assertNotEqual(without.returncode, 0)
             self.assertIn("AerialLock.BundleFixture", without.stderr)
-            env["AERIAL_LOCK_QML_IMPORT_ROOT"] = str(bundle)
-            found = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=20)
-            self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
+            for staged in (bundle, awkward):
+                with self.subTest(bundle=staged.name):
+                    env["AERIAL_LOCK_QML_IMPORT_ROOT"] = str(staged)
+                    found = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+                    self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
             env["AERIAL_LOCK_QML_IMPORT_ROOT"] = str(bundle / "missing")
             missing = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=20)
             self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)

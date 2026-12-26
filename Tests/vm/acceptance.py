@@ -198,17 +198,39 @@ def result(plan, slice_id, directory, output, attempt):
     return value
 
 
+class UnreadableRecord(ValueError):
+    """The slice record itself is missing or cannot be parsed."""
+
+
+def read_record(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError, RecursionError) as error:
+        raise UnreadableRecord(str(error)) from error
+
+
+def recorded_instances(directory):
+    """The VM an artifact names without its slice record, for the distinct-VM check."""
+    path = directory / 'instance.json'
+    if path.is_symlink(): raise ValueError('instance receipt symlink refused')
+    if not path.exists(): return []
+    receipt = json.loads(path.read_text())
+    instance = receipt.get('uuid') if isinstance(receipt, dict) else None
+    if not isinstance(instance, str) or not instance: raise ValueError('invalid instance UUID')
+    return [instance]
+
+
 def select_latest_slices(paths, plan, max_attempt):
     expected = {row['slice'] for row in plan['matrix']}
     plan_attempt, plan_error = parse_positive_int(plan['attempt'], 'plan attempt')
     if plan_error:
-        return {}, [plan_error], []
+        return {}, [plan_error], [], []
     if plan_attempt > max_attempt:
-        return {}, ['plan attempt exceeds merge attempt'], []
+        return {}, ['plan attempt exceeds merge attempt'], [], []
     plan_identity = identity(plan)
     artifact_name = re.compile(rf'acceptance-slice-(.+)-{re.escape(plan["run"])}-p{plan_attempt}-([0-9]+)')
     selected, advertised_attempts, seen = {}, {}, set()
-    errors, all_uuids = [], []
+    errors, all_uuids, unreadable, superseded = [], [], [], []
     for path in paths:
         try:
             artifact = None
@@ -222,7 +244,7 @@ def select_latest_slices(paths, plan, max_attempt):
                     advertised_attempts[artifact_slice] = max(artifact_attempt, advertised_attempts.get(artifact_slice, 0))
             if path.is_symlink() or path.parent.is_symlink():
                 raise ValueError('slice record or artifact directory symlink refused')
-            value = json.loads(path.read_text())
+            value = read_record(path)
             if not isinstance(value, dict) or not isinstance(value.get('slice'), str):
                 raise ValueError('invalid slice identity: expected a string')
             if value.get('schema') != 1 or value.get('plan_identity') != plan_identity:
@@ -244,11 +266,27 @@ def select_latest_slices(paths, plan, max_attempt):
             seen.add((name, attempt))
             if name not in selected or attempt > selected[name][1]['slice_attempt']:
                 selected[name] = (path, value)
+        except UnreadableRecord as error:
+            unreadable.append((path, artifact, error))
         except (OSError, TypeError, ValueError, RecursionError) as error:
             errors.append(f'{path.parent.name}: {error}')
     selected = {name: (path, value) for name, (path, value) in selected.items()
                 if value['slice_attempt'] >= advertised_attempts.get(name, 0)}
-    return selected, errors, all_uuids
+    # Only a newer result of the same slice and plan makes an unreadable record
+    # history. The artifact name says which attempt it was.
+    for path, artifact, error in unreadable:
+        try:
+            if artifact in seen:
+                raise ValueError('duplicate slice attempt: {} attempt {}'.format(*artifact))
+            if artifact is None or artifact[0] not in selected \
+                    or not plan_attempt <= artifact[1] < selected[artifact[0]][1]['slice_attempt']:
+                raise error
+            seen.add(artifact)
+            all_uuids.extend(recorded_instances(path.parent))
+            superseded.append(f'{path.parent.name}: {error}')
+        except (OSError, ValueError, RecursionError) as failure:
+            errors.append(f'{path.parent.name}: {failure}')
+    return selected, errors, all_uuids, superseded
 
 
 def merge(plan, inputs, output, matrix_status='success', *, attempt,
@@ -257,7 +295,7 @@ def merge(plan, inputs, output, matrix_status='success', *, attempt,
     output.mkdir(parents=True, exist_ok=True)
     expected = {row['slice']: row for row in matrix()}
     errors, cells, uuids = [], [], set()
-    selected, all_uuids = {}, []
+    selected, all_uuids, superseded = {}, [], []
     plan_identity = None
     try:
         validate_plan(plan)
@@ -279,7 +317,7 @@ def merge(plan, inputs, output, matrix_status='success', *, attempt,
         except OSError as error:
             errors.append(f'cannot list slice evidence: {error}')
         else:
-            selected, selection_errors, all_uuids = select_latest_slices(sorted(paths), plan, max_attempt)
+            selected, selection_errors, all_uuids, superseded = select_latest_slices(sorted(paths), plan, max_attempt)
             errors.extend(selection_errors)
     for instance in all_uuids:
         if instance in uuids:
@@ -332,7 +370,7 @@ def merge(plan, inputs, output, matrix_status='success', *, attempt,
                    source_revision=source_revision, plan_attempt=plan_attempt,
                    attempts={name: value['slice_attempt'] for name, value in found.items()},
                    planned=len(planned), exercised=len(cells),
-                   slices=len(found), expected_slices=len(expected), errors=errors, cells=cells,
+                   slices=len(found), expected_slices=len(expected), errors=errors, superseded=superseded, cells=cells,
                    durations={name: value.get('elapsed_seconds') for name, value in found.items()},
                    images={name: value.get('image_sha256') for name, value in found.items()})
     write(output / 'summary.json', summary)
@@ -352,6 +390,7 @@ def merge(plan, inputs, output, matrix_status='success', *, attempt,
     for index, name in enumerate(expected, 1):
         value = found.get(name, {})
         text += f'| {index} | {name} | {value.get("slice_attempt", "-")} | {value.get("validation_status", value.get("status", "MISSING"))} | {value.get("elapsed_seconds", "-")} |\n'
+    if superseded: text += '\nUnreadable records replaced by a newer attempt:\n\n' + '\n'.join('- ' + item for item in superseded) + '\n'
     if errors: text += '\nErrors:\n\n' + '\n'.join('- ' + error for error in errors) + '\n'
     text += '\nSoftware nested niri only. Native niri output/power groups and Hyprland require separate manual pre-release acceptance on GPU-backed Ark VMs. No IME or physical power proof.\n'
     (output / 'summary.md').write_text(text)

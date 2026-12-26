@@ -367,6 +367,7 @@ Scope {
     Binding { target: lockContext.clock; property: "meridiem"; value: root.formattedClock.meridiem }
     Binding { target: lockContext.clock; property: "timeText"; value: root.formattedClock.timeText }
     Binding { target: lockContext.clock; property: "longDate"; value: root.formattedClock.longDate }
+    Binding { target: lockContext.clock; property: "monthDay"; value: root.formattedClock.monthDay }
     Binding { target: lockContext.clock; property: "weekday"; value: root.formattedClock.weekday }
     Binding { target: lockContext.clock; property: "fontCatalogue"; value: root.clockFontCatalogue }
     Binding { target: lockContext.clock; property: "fontFamily"; value: root.clockFontFamily() }

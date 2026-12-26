@@ -25,6 +25,7 @@ Module {
         Method { name: "inkPixels"; type: "int"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "statusProjection"; type: "QVariantMap"; Parameter { name: "properties"; type: "QVariantMap" } Parameter { name: "jobs"; type: "QVariantList" } }
         Method { name: "publishOverviewFixture"; Parameter { name: "properties"; type: "QVariantMap" } Parameter { name: "jobs"; type: "QVariantList" } Parameter { name: "records"; type: "QVariantList" } Parameter { name: "activityAvailable"; type: "bool" } }
+        Method { name: "publishOverviewFixture"; Parameter { name: "properties"; type: "QVariantMap" } Parameter { name: "jobs"; type: "QVariantList" } Parameter { name: "records"; type: "QVariantList" } Parameter { name: "activityAvailable"; type: "bool" } Parameter { name: "activityError"; type: "QString" } }
         Method { name: "restoreOverviewFixture" }
         Method { name: "resizeSurface"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "width"; type: "int" } Parameter { name: "height"; type: "int" } }
         Method { name: "releaseSurface"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
@@ -40,7 +41,9 @@ Module {
         Method { name: "externalEdit"; Parameter { name: "key"; type: "QString" } Parameter { name: "json"; type: "QString" } }
         Method { name: "configureTray"; Parameter { name: "available"; type: "bool" } Parameter { name: "on"; type: "bool" } }
         Method { name: "configureTray"; Parameter { name: "available"; type: "bool" } Parameter { name: "on"; type: "bool" } Parameter { name: "persistent"; type: "bool" } }
-        Method { name: "replacePreview"; Parameter { name: "color"; type: "QString" } }
+        Method { name: "writePreviewTheme"; Parameter { name: "name"; type: "QString" } Parameter { name: "mode"; type: "QString" } }
+        Method { name: "requestWindowClose"; type: "bool" }
+        Method { name: "foreignPreview"; type: "QVariantMap"; Parameter { name: "legacy"; type: "bool" } }
         Method { name: "stopService" }
         Method { name: "startService" }
         Method { name: "seedHistory" }

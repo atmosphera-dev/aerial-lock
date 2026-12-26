@@ -21,6 +21,7 @@ QVariantMap ThemePreview::build(const QString &bundle, const QJsonObject &settin
         {"clock", QVariantMap{{"now", now}, {"hours", formats.hoursText(now.time(), !formats.use12Hour())},
             {"minutes", formats.minutesText(now.time())}, {"meridiem", formats.meridiemText(now.time())}, {"use12Hour", formats.use12Hour()},
             {"timeText", formats.timeText(now.time())}, {"longDate", formats.longDateText(now.date())},
+            {"monthDay", formats.monthDayText(now.date())},
             {"weekday", formats.effectiveLocale().dayName(now.date().dayOfWeek(), QLocale::LongFormat)}}}};
 }
 

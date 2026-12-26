@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <memory>
 #include "../native/surface-input.h"
+#include "checkout-imports.h"
 
 static QObject *rootObj = nullptr;
 static QQuickWindow *viewPtr = nullptr;
@@ -248,6 +249,7 @@ int main(int argc, char **argv) {
     const bool migration = argc > 1 && QString::fromUtf8(argv[1]) == QStringLiteral("--migration");
     const bool sinkPanel = argc > 1 && QString::fromUtf8(argv[1]) == QStringLiteral("--sink-panel");
     QQmlEngine engine;
+    addCheckoutImports(engine);
     QObject scopeOwner;
     std::unique_ptr<QQmlComponent> persistentComponent;
     auto view = std::make_unique<QQuickView>(&engine, nullptr);

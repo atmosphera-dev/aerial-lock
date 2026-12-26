@@ -157,7 +157,14 @@ target_link_libraries(cross-window-authority PRIVATE Qt6::Gui Qt6::Qml Qt6::Quic
 foreach(mode IN ITEMS natural empty-state same-window focus-out handoff same-writer-recovery)
     add_test(NAME native-authority-${mode}
         COMMAND cross-window-authority "${mode}" "${AERIAL_LOCK_SOURCE}/Tests/cross-window-authority.qml")
+    list(APPEND checkout_import_tests native-authority-${mode})
 endforeach()
+# These probes supply the checkout's modules themselves. CI's own import path
+# must not hide a probe that stopped doing so.
+target_compile_definitions(native-input-probe PRIVATE AERIAL_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
+target_compile_definitions(cross-window-authority PRIVATE AERIAL_TEST_SOURCE="${AERIAL_LOCK_SOURCE}")
+set_tests_properties(native-input-probe native-input-migration native-input-sink-panel ${checkout_import_tests}
+    PROPERTIES ENVIRONMENT_MODIFICATION "QML_IMPORT_PATH=unset:;QML2_IMPORT_PATH=unset:")
 add_executable(surface-input-filter-probe surface-input-filter-probe.cpp)
 target_link_libraries(surface-input-filter-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Quick Qt6::Test)
 add_test(NAME surface-input-filter COMMAND surface-input-filter-probe)
@@ -529,6 +536,10 @@ add_test(NAME installed-wrappers
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-installed-wrappers.py"
             "${AERIAL_LOCK_SOURCE}")
 add_test(NAME source-tree COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-source-tree.py")
+add_test(NAME driver-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-driver-config.py")
+add_test(NAME harness-descriptor COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-harness-descriptor.py")
+add_test(NAME build-config-workspace-reuse
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test-build-config-workspace.py")
 # Preserve the original incremental sequence without placing every full rebuild
 # under one CTest deadline. Fixture prerequisites also support focused -R runs.
 set(build_config_workspace "${CMAKE_CURRENT_BINARY_DIR}/build-config-workspace")

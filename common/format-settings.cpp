@@ -38,6 +38,16 @@ QString withoutYear(QString pattern)
     static const QRegularExpression boundary("^[\\s,./-]+|\\s+\\.$|[\\s,/-]+$");
     return pattern.remove(year).replace(repeatedSeparator, "\\1").remove(boundary).simplified();
 }
+
+QString withoutWeekday(QString pattern)
+{
+    // The weekday comes first or last. Its own separator goes with it, as does
+    // a word after a last weekday. The day keeps its period and quoted words.
+    static const QRegularExpression weekday(
+        QStringLiteral("^d{3,4}(?:(?!')[\\s\\p{P}])*|(?:(?![.')])[\\s\\p{P}])*d{3,4}[^dMy]*$"),
+        QRegularExpression::UseUnicodePropertiesOption);
+    return pattern.remove(weekday);
+}
 }
 
 FormatSettings::FormatSettings(const QJsonObject &formats)
@@ -96,6 +106,11 @@ QString FormatSettings::timeText(QTime time) const { return locale.toString(time
 QString FormatSettings::longDateText(QDate date) const
 {
     return locale.toString(date, withoutYear(locale.dateFormat(QLocale::LongFormat)));
+}
+
+QString FormatSettings::monthDayText(QDate date) const
+{
+    return locale.toString(date, withoutWeekday(withoutYear(locale.dateFormat(QLocale::LongFormat))));
 }
 
 QString FormatSettings::dayLabel(QDate date, QDate today) const

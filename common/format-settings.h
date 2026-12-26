@@ -19,6 +19,7 @@ public:
     QString meridiemText(QTime time) const;
     QString timeText(QTime time) const;
     QString longDateText(QDate date) const;
+    QString monthDayText(QDate date) const;
     QString dayLabel(QDate date, QDate today) const;
     QString numberText(double value, int decimals = 0) const;
     QPair<QString, QString> bytesParts(quint64 value, const QString &sizes = {}) const;

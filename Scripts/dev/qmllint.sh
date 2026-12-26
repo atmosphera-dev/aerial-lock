@@ -52,7 +52,13 @@ add_bundle_import() {
         printf 'qmllint: bundle import root does not exist: %s\n' "$root" >&2
         return 2
     fi
-    IMPORT_OPTS=(-I "$(realpath -- "$root")" "${IMPORT_OPTS[@]}")
+    # $(...) would drop a newline at the end of the path.
+    local canonical
+    if ! IFS= read -r -d '' canonical < <(realpath -z -- "$root"); then
+        printf 'qmllint: cannot resolve bundle import root: %s\n' "$root" >&2
+        return 2
+    fi
+    IMPORT_OPTS=(-I "$canonical" "${IMPORT_OPTS[@]}")
 }
 add_bundle_import "${AERIAL_LOCK_QML_IMPORT_ROOT:-}"
 

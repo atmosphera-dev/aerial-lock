@@ -59,6 +59,10 @@ QtObject {
         function clearError() { root.powerErrorDismissRequested() }
     }
 
+    // The root:/Services context supplies its own subtype here, so a theme can
+    // declare the draft with the AuthInputState of either import.
+    property AuthInputState _authInput: AuthInputState {}
+
     property alias auth: authObj
     property QtObject _authObj: QtObject {
         id: authObj
@@ -75,13 +79,10 @@ QtObject {
         // d43: the one authoritative editable-response record (draft,
         // selection, tuning profile/progress, writer handoff). The shared
         // AuthField core edits and renders this; submission consumes it.
-        property alias input: inputObj
-        property AuthInputState _inputObj: AuthInputState {
-            id: inputObj
-        }
+        property alias input: root._authInput
 
         function submit() {
-            var request = inputObj.prepareSubmission()
+            var request = root._authInput.prepareSubmission()
             if (request !== null)
                 root.submitRequested(request.writer, request.generation)
         }
@@ -100,6 +101,7 @@ QtObject {
         property string meridiem: ""
         property string timeText: hours + ":" + minutes
         property string longDate: Qt.formatDate(now, "dddd, MMMM d")
+        property string monthDay: Qt.formatDate(now, "MMMM d")
         property string weekday: Qt.formatDate(now, "dddd")
         property string fontFamily: ""
         property string fontChoice: fontFamily

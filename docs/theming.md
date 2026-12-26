@@ -366,7 +366,8 @@ theme adds a hibernate control, but custom themes may use its callback when
 | `hours` / `minutes` | string | Display-ready hour and minute parts |
 | `meridiem` | string | Localized day period, empty in 24-hour mode |
 | `timeText` | string | Clock face text without the separate day period |
-| `longDate` / `weekday` | string | Display-ready date and weekday |
+| `longDate` / `weekday` | string | Display-ready date (which names the weekday) and the weekday alone |
+| `monthDay` | string | Display-ready date without the weekday, to show next to `weekday` |
 | `fontFamily` | string | Selected override for this theme, or `""` to preserve the theme default |
 | `fontCatalogue` | array | Bundled clock font descriptors for resolving an override |
 

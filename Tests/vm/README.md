@@ -300,9 +300,13 @@ JSON/JUnit/Markdown result. A failed matrix job cannot be hidden by PASS artifac
 The merge uses one frozen plan attempt and the newest execution attempt of each
 slice. "Re-run failed jobs" reuses that plan and can combine successful slices
 from different execution attempts. An invalid or failed newest slice never falls
-back to an older result. "Re-run all jobs" freezes a new plan attempt and isolates
-its slice artifacts from earlier plans. If required artifacts expire after three
-days or are deleted, run all jobs again.
+back to an older result. An older artifact whose slice record is missing or
+unreadable no longer counts once a newer attempt of that slice is selected: the
+summary lists it as superseded, and the VM in its `instance.json` still has to be
+distinct. Any other defect in an older record keeps the merge red. "Re-run all
+jobs" freezes a new plan attempt and isolates its slice artifacts from earlier
+plans. If required artifacts expire after three days or are deleted, run all jobs
+again.
 
 ### Runtime and reproduction
 
