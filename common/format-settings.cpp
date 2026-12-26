@@ -34,8 +34,8 @@ QString withoutYear(QString pattern)
     static const QRegularExpression year(
         QStringLiteral("(?:\\s+'[^']*'\\s+)?y{2,4}(?:年|년|[.\\s-]*'[^']*'\\.?)?"),
         QRegularExpression::UseUnicodePropertiesOption);
-    static const QRegularExpression repeatedSeparator("([,./-])\\s*[,./-]");
-    static const QRegularExpression boundary("^[\\s,./-]+|\\s+\\.$|[\\s,/-]+$");
+    static const QRegularExpression repeatedSeparator(QStringLiteral("([,،./-])\\s*[,،./-]"));
+    static const QRegularExpression boundary(QStringLiteral("^[\\s,،./-]+|\\s+\\.$|[\\s,،/-]+$"));
     return pattern.remove(year).replace(repeatedSeparator, "\\1").remove(boundary).simplified();
 }
 

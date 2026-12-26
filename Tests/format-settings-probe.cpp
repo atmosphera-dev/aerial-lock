@@ -53,7 +53,7 @@ private slots:
         // year's own period goes with it, but the day keeps its own.
         const QList<QPair<QString, QString>> yearWords{{"uk_UA", "dddd, d MMMM"}, {"kk_KZ", "d MMMM, dddd"},
             {"lv_LV", "dddd, d. MMMM"}, {"tt_RU", "d MMMM, dddd"},
-            {"hr_HR", "dddd, d. MMMM"}};
+            {"hr_HR", "dddd, d. MMMM"}, {"ur_PK", QStringLiteral("dddd\u060c d MMMM")}};
         for (const auto &[region, pattern] : yearWords) {
             const FormatSettings formats({{"region", region}});
             QCOMPARE(formats.effectiveLocale().name(), region);
@@ -86,7 +86,7 @@ private slots:
         // A weekday can also come last, bring a word of its own, or be followed
         // by one that belongs to the day.
         const QList<QPair<QString, QString>> monthDays{{"es_ES", "d 'de' MMMM"}, {"da_DK", "'den' d. MMMM"},
-            {"hu_HU", "MMMM d."}, {"tr_TR", "d MMMM"}, {"ar_EG", "d MMMM"}, {"ko_KR", QStringLiteral("MMMM d\uc77c")}};
+            {"hu_HU", "MMMM d."}, {"tr_TR", "d MMMM"}, {"ar_EG", "d MMMM"}, {"ur_PK", "d MMMM"}, {"bs_BA", "d. MMMM"}, {"ko_KR", QStringLiteral("MMMM d\uc77c")}};
         for (const auto &[name, pattern] : monthDays) {
             const FormatSettings formats({{"region", name}});
             QCOMPARE(formats.effectiveLocale().name(), name);
