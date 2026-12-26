@@ -498,7 +498,7 @@ private slots:
         auto visual = project(us, next);
         QCOMPARE(visual.glyph, Glyph::Ready);
         QCOMPARE(visual.statusLine, QString("Up to date"));
-        QCOMPARE(visual.scheduleLine, "1,234 videos ready. Next check " + QLocale("en_US").toString(nextTime, QLocale::ShortFormat));
+        QCOMPARE(visual.scheduleLine, QStringLiteral("1,234 videos ready. Next check 6:40\u00a0PM"));
         QCOMPARE(project(de, next).scheduleLine, QString("1.234 videos ready. Next check 18:40"));
 
         snapshot.properties["ReadyClips"] = 1;
