@@ -4,6 +4,8 @@
 
 **The Aerial screensaver experience. On your Wayland lock screen.**
 
+![Aerial's Macintosh theme with a frosted clock and password field over city lights seen from space at night](docs/aerial-lock-screen.png)
+
 Watch cities, mountains and oceans drift by whenever you lock your screen.
 Aerial automatically downloads and rotates Apple TV aerial videos. You can
 also add community collections or play videos from your own library.
