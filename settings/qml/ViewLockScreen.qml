@@ -453,6 +453,7 @@ ViewPage {
                     required property var modelData
                     objectName: "messageShow_" + modelData.value
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
                     text: modelData.title
                     C.ButtonGroup.group: messageGroup
                     checked: root.messageShow === modelData.value

@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import AerialLock.Settings
 import AerialLock.SettingsTest
 import "../qml" as UI
 import "../qml/Controls" as VF
@@ -10,6 +11,7 @@ Item {
     height: 760
     UI.ViewLockScreen { id: lock; anchors.fill: parent; controller: Harness; live: false }
     Component { id: foreignPreview; UI.ViewThemePreview { width: 240; height: 150 } }
+    Component { id: messageWindow; UI.Main { controller: Harness; page: SettingsController.LockPage } }
     FontInfo {
         id: windowsFace
         readonly property var installed: Qt.fontFamilies()
@@ -179,6 +181,39 @@ Item {
                 Harness.edit("lockScreen.message.text", savedText)
                 Harness.edit(key, savedShow)
                 tryVerify(() => !Harness.hasUnsavedEdits)
+            }
+        }
+
+        function verifyChoiceLabelsFit(item) {
+            if ("truncated" in item)
+                verify(!item.truncated, "Choice label fits: " + item.text)
+            for (const child of item.children)
+                verifyChoiceLabelsFit(child)
+        }
+        function test_message_choice_widths_data() {
+            return [{tag: "standard", width: 920, height: 760, columns: 3},
+                    {tag: "minimum", width: 640, height: 480, columns: 2}]
+        }
+        function test_message_choice_widths(size) {
+            const app = messageWindow.createObject(root, {visible: true})
+            verify(app !== null)
+            try {
+                verify(Harness.resizeSurface(app.contentItem, size.width, size.height))
+                const page = findChild(app.contentItem, "lockPage")
+                verify(page !== null)
+                page.live = false
+                const tiles = ["off", "always", "with-field", "typing", "after-failure"]
+                    .map(show => findChild(page, "messageShow_" + show))
+                verify(tiles.every(tile => tile !== null))
+                verify(waitForPolish(app))
+                compare(tiles[0].parent.columns, size.columns)
+                for (const tile of tiles) {
+                    fuzzyCompare(tile.width, tiles[0].width, 0.5, "All message choices have equal widths")
+                    verifyChoiceLabelsFit(tile.contentItem)
+                }
+            } finally {
+                app.destroy()
+                wait(0)
             }
         }
 
