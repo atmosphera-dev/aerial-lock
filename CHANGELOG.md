@@ -3,6 +3,58 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.4] - 2026-12-26
+
+[Compare v0.5.3 and v0.5.4](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.3...v0.5.4)
+
+### Added
+
+- **Lock screen > Message** shows your own text on the lock screen, such as
+  "Authorized users only" or a password hint. Choose whether it shows always,
+  with the password box, while typing or after a wrong password. Each bundled
+  theme places it differently. Edited copies and custom themes need to add the
+  new `LockMessage` component to show it.
+- Custom themes can use `clock.monthDay`, a date without the weekday.
+- Activity has a **Retry** button after its history could not be read.
+
+### Changed
+
+- Clockwork shows the weekday once instead of repeating it in the date.
+- Long dates no longer include the word for "year" in languages that add one,
+  such as Russian, Ukrainian and Latvian.
+- Overview names the unit of used storage when it differs from the limit's.
+- The clock font picker is shown only for themes that draw a clock, including
+  custom ones.
+- The README now focuses on using Aerial. Technical details moved to
+  `docs/reference.md`.
+
+### Fixed
+
+- Draw nothing while the monitor is off. The lock kept drawing about one frame
+  per second, which kept the GPU awake. The key that wakes the monitor is
+  still part of the password.
+- Turn off the monitors with Esc on Hyprland with a Lua configuration.
+- Keep a confirmed unlock when the compositor exits right after it, and reject
+  an unlock report that is followed by other data.
+- `aerial-locker` keeps asking a supervisor that does not answer, no longer
+  fails a request whose launch is only unconfirmed, and never applies a late
+  launch result to a newer request.
+- Video stills on battery stay for their whole segment, and video continues
+  from the picture on screen when power returns.
+- Repair a damaged activity log instead of blocking the whole history. Keep the
+  activity of every finished job, in the order the jobs ended, and report
+  read errors in the app and in `aerialctl activity`.
+- Wait for enough free space for a whole cache operation before retrying it,
+  and clear a source's connection failure once the source answers.
+- Restarting the content service no longer fails now and then because a stuck
+  helper process still holds the profile.
+- Resetting a theme keeps your copy if it changed after the question was asked.
+- Keep room to type in tall Minimal password fields.
+- Settings: name the storage and speed rulers for screen readers and save their
+  steps, open the window for tray actions that lead to a page, and point the
+  links in About at the current repository.
+- Lock from an installation path that contains a colon.
+
 ## [0.5.3] - 2026-12-18
 
 [Compare v0.5.2 and v0.5.3](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.2...v0.5.3)
@@ -460,4 +512,5 @@ be reliably zeroed. See [README](README.md#known-limitations) and the
 [configuration reference](docs/config.reference.md#known-limitations) for
 details and recovery guidance.
 
+[0.5.4]: https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.2...v0.5.3
