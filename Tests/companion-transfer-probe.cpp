@@ -4735,6 +4735,13 @@ private slots:
         queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
         QCOMPARE(queue.outcome(), "cache-full");
         QCOMPARE(queue.deferReason(), "CacheFull");
+
+        // Its next failure is a first one again, which may pass by itself.
+        server.modes["/fixture.json"] = "retry";
+        now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QVERIFY(queue.outcome() != "connection-failed");
+        now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QCOMPARE(queue.outcome(), "connection-failed");
     }
 
     void queueRetiresManifestObservation_data()
