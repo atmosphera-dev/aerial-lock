@@ -161,7 +161,6 @@ FocusScope {
         width: 800 * root.s
         anchors.top: root.narrowOrbital && customMessage.reserved ? actionsRow.bottom : parent.top
         anchors.bottom: root.narrowOrbital && customMessage.reserved ? loginPanel.top : parent.bottom
-        clip: root.narrowOrbital && customMessage.reserved
         anchors.left: narrowOrbital ? undefined : parent.left
         anchors.horizontalCenter: narrowOrbital ? parent.horizontalCenter : undefined
         anchors.horizontalCenterOffset: narrowOrbital ? 400 * root.s - root.hourPillCenter : 0

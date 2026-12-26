@@ -732,7 +732,7 @@ Item {
         function verifyClockworkMessageLane() {
             const clock = region("clockContainer")
             const date = region("dateColumn")
-            compare(clock.obj.clip, true, "decorative wheel stays in the reserved clock lane")
+            compare(clock.obj.clip, false, "decorative wheel remains whole beyond the clock lane")
             verify(clock.y >= region("actionsRow").bottom - 0.01, "clock lane below power controls")
             verify(clock.bottom <= region("lockMessage").y + 0.01, "clock lane above auth column")
             verify(date.y >= clock.y && date.bottom <= clock.bottom, "date remains inside clock lane")
