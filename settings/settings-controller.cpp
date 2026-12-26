@@ -721,7 +721,12 @@ void SettingsController::settleEdit()
     } else {
         errors[edit.key] = "Couldn't confirm whether this change was saved. Review the attempted value before trying again.";
         if (!edit.solidColor) {
-            const auto next = queued.contains(edit.key) ? queued.take(edit.key) : edit;
+            auto next = queued.contains(edit.key) ? queued.take(edit.key) : edit;
+            if (messageDraft && messageDraft->key == edit.key) {
+                messageSave.stop();
+                next = *messageDraft;
+                messageDraft.reset();
+            }
             if (!next.solidColor) unresolved[edit.key] = next.value;
             editOrder.removeOne(edit.key);
         }
@@ -998,11 +1003,17 @@ void SettingsController::updateMessageDraft(const QString &text, bool composing)
     messageComposing = composing;
     messageSave.stop();
     const QString key = "lockScreen.message.text";
-    if (!messageDraft && projectEdit(key).value("value").toString() == text) return;
+    if (!messageDraft && !composing && projectEdit(key).value("value").toString() == text) return;
     if (messageDraft) messageDraft->value = text;
     else messageDraft = Edit{key, text, editBase(key), {}};
     if (!messageComposing) messageSave.start();
     emit changed();
+}
+bool SettingsController::canDropMessageDraft(const Edit &draft) const
+{
+    return draft.value.toString() == draft.base.effective.toString()
+        && (!activeEdit || activeEdit->edit.key != draft.key)
+        && !queued.contains(draft.key) && !unresolved.contains(draft.key);
 }
 void SettingsController::flushMessageDraft()
 {
@@ -1010,6 +1021,10 @@ void SettingsController::flushMessageDraft()
     messageSave.stop();
     const auto draft = *messageDraft;
     messageDraft.reset();
+    if (canDropMessageDraft(draft)) {
+        emit changed();
+        return;
+    }
     enqueueEdit(draft.key, draft.value, draft.base);
 }
 QString SettingsController::enqueueEdit(const QString &key, const QVariant &value, EditBase base,

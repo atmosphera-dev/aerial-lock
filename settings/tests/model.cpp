@@ -610,6 +610,123 @@ private slots:
             .value("message").toObject().value("text").toString(), "Last keystroke");
     }
 
+    void messageCompositionStartsWithSavedText_data()
+    {
+        QTest::addColumn<bool>("commit");
+        QTest::newRow("first committed change conflicts") << true;
+        QTest::newRow("cancelled composition follows external value") << false;
+    }
+    void messageCompositionStartsWithSavedText()
+    {
+        QFETCH(bool, commit);
+        Fixture fixture; QVERIFY(fixture.start());
+        auto &settings = *fixture.controller;
+        const QString key = "lockScreen.message.text";
+        settings.updateMessageDraft("", true);
+        QVERIFY(settings.hasUnsavedEdits());
+        fixture.cli({"config", "set", key, "\"External\""});
+        QTRY_COMPARE(fixture.service->snapshot().effective.value("lockScreen").toObject()
+            .value("message").toObject().value("text").toString(), "External");
+        QCOMPARE(fixture.control(key).value("value").toString(), "");
+        const auto externalRevision = fixture.service->snapshot().revision;
+        QSignalSpy writes(fixture.service.get(), &Client::ServiceConnection::mutationFinished);
+        settings.updateMessageDraft(commit ? "Local" : "", false);
+        settings.flushMessageDraft();
+        if (commit) {
+            QTRY_VERIFY(fixture.control(key).value("error").toString().startsWith("Changed elsewhere."));
+            QCOMPARE(fixture.control(key).value("value").toString(), "Local");
+        } else {
+            QVERIFY(!settings.hasUnsavedEdits());
+            QVERIFY(fixture.control(key).value("error").toString().isEmpty());
+            QCOMPARE(fixture.control(key).value("value").toString(), "External");
+        }
+        QCOMPARE(writes.size(), 0);
+        QCOMPARE(fixture.service->snapshot().revision, externalRevision);
+        QCOMPARE(readConfig(fixture.paths).effective.value("lockScreen").toObject()
+            .value("message").toObject().value("text").toString(), "External");
+    }
+
+    void messageDraftReturningToBaselineOnlyDropsWithoutOtherEdits()
+    {
+        QTemporaryDir root; QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer; QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", R"({"lockScreen":{"message":{"text":"A"}}})"}, {"holdWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        const QString key = "lockScreen.message.text";
+        const auto shown = [&] { return settings.controls().value(key).toMap(); };
+        settings.updateMessageDraft("B", true);
+        settings.updateMessageDraft("A", false);
+        settings.flushMessageDraft();
+        QVERIFY(!settings.hasUnsavedEdits());
+        QCOMPARE(peer.count("UpdateSettings"), 0);
+        QCOMPARE(shown().value("value").toString(), "A");
+
+        settings.updateMessageDraft("B", false);
+        settings.flushMessageDraft();
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        settings.updateMessageDraft("A", false);
+        settings.flushMessageDraft();
+        QVERIFY(settings.hasUnsavedEdits());
+        peer.call("Configure", {{"holdWrite", false}});
+        peer.call("Release");
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        QCOMPARE(peer.count("UpdateSettings"), 2);
+        QCOMPARE(service.snapshot().user.value("lockScreen").toObject().value("message").toObject()
+            .value("text").toString(), "A");
+        QCOMPARE(shown().value("value").toString(), "A");
+        QVERIFY(shown().value("error").toString().isEmpty());
+    }
+
+    void unknownMessageWriteKeepsNewestDraftForReview_data()
+    {
+        QTest::addColumn<bool>("queued");
+        QTest::newRow("draft only") << false;
+        QTest::newRow("draft newer than queued edit") << true;
+    }
+    void unknownMessageWriteKeepsNewestDraftForReview()
+    {
+        QFETCH(bool, queued);
+        const auto paths = ConfigPaths::environment(QString(AERIAL_SETTINGS_TEST_SOURCE));
+        SettingsPeer old; QVERIFY(old.start(paths));
+        const QString original = R"({"lockScreen":{"message":{"text":"Original"}}})";
+        old.call("Configure", {{"settings", original}, {"holdWrite", true}, {"ignoreWrite", true}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service); service.start(); QTRY_VERIFY(service.ready());
+        const QString key = "lockScreen.message.text";
+        const auto shown = [&] { return settings.controls().value(key).toMap(); };
+        settings.edit(key, "First");
+        QTRY_COMPARE(old.count("UpdateSettings"), 1);
+        old.call("Relinquish"); QTRY_VERIFY(settings.reconnecting());
+        if (queued) settings.edit(key, "Queued");
+        settings.updateMessageDraft("Newest", false);
+        SettingsPeer fresh; QVERIFY(fresh.start(paths));
+        fresh.call("Configure", {{"settings", original}});
+        QTRY_VERIFY(shown().value("error").toString().contains("Couldn't confirm"));
+        settings.flushMessageDraft(); // Neither focus loss nor the pending timer may retry it.
+        old.call("Release");
+        auto barrier = QDBusMessage::createMethodCall("org.aeriallock.TestPeer.p" + QString::number(old.process.processId()),
+            "/control", "org.aeriallock.TestPeer", "Stats");
+        QDBusPendingCallWatcher drained(QDBusConnection::sessionBus().asyncCall(barrier));
+        QSignalSpy done(&drained, &QDBusPendingCallWatcher::finished);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!drained.isError());
+        QCOMPARE(fresh.count("UpdateSettings"), 0);
+        QVERIFY(shown().value("error").toString().contains("Couldn't confirm"));
+        QVERIFY(!shown().value("pending").toBool());
+        QCOMPARE(shown().value("value").toString(), "Newest");
+        QCOMPARE(service.snapshot().user.value("lockScreen").toObject().value("message").toObject()
+            .value("text").toString(), "Original");
+        settings.updateMessageDraft("Reviewed", false);
+        settings.flushMessageDraft();
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        QVERIFY(shown().value("error").toString().isEmpty());
+        QCOMPARE(service.snapshot().user.value("lockScreen").toObject().value("message").toObject()
+            .value("text").toString(), "Reviewed");
+    }
+
     void clockPickerProjectsChoicesAndLocale()
     {
         Fixture fixture; QVERIFY(fixture.start());

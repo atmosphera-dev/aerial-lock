@@ -150,6 +150,7 @@ private:
     struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
     EditBase editBase(const QString &key) const;
     bool overlaps(const Edit &edit) const;
+    bool canDropMessageDraft(const Edit &draft) const;
     QString enqueueEdit(const QString &key, const QVariant &value, EditBase base,
                         std::optional<SolidColorEdit> solidColor = {});
     QString clockFont(const QString &theme) const;
