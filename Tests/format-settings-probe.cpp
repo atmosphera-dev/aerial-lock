@@ -1,4 +1,10 @@
 #include "../common/format-settings.h"
+#include <QDirIterator>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRawFont>
+#include <QSet>
 #include <QTest>
 
 using Aerial::FormatSettings;
@@ -19,7 +25,7 @@ private slots:
         QCOMPARE(us.hoursText(time, true), "08");
         QCOMPARE(us.minutesText(time), "05");
         QCOMPARE(us.meridiemText(time), us.effectiveLocale().pmText());
-        QCOMPARE(us.timeText(time), us.effectiveLocale().toString(time, QLocale::ShortFormat));
+        QCOMPARE(us.timeText(time), QStringLiteral("8:05\u00a0PM"));
         QVERIFY(!gb.use12Hour());
         QVERIFY(!de.use12Hour());
         QVERIFY(!ja.use12Hour());
@@ -33,6 +39,77 @@ private slots:
         QCOMPARE(force12.hoursText(QTime(0, 2)), "12");
         QCOMPARE(force12.meridiemText(time), ja.effectiveLocale().pmText());
         QVERIFY(force12.timeText(time).startsWith(force12.meridiemText(time)));
+    }
+
+    void clockSpacesAcrossLocales()
+    {
+        const QString specialSpaces = QStringLiteral(
+            "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f");
+        const auto locales = QLocale::matchingLocales(QLocale::AnyLanguage, QLocale::AnyScript, QLocale::AnyTerritory);
+        for (const auto &locale : locales) {
+            for (const auto &clock : {"system", "12", "24"}) {
+                const FormatSettings formats({{"region", locale.bcp47Name()}, {"clock", clock}});
+                for (const auto &time : {QTime(8, 5), QTime(20, 5)}) {
+                    const auto text = formats.timeText(time);
+                    const auto period = formats.meridiemText(time);
+                    for (const auto space : specialSpaces) {
+                        QVERIFY2(!text.contains(space) && !period.contains(space),
+                            qPrintable(locale.bcp47Name() + "/" + clock + ": unsupported clock space"));
+                    }
+                    // Normalizing spaces must not change digits, punctuation,
+                    // day-period spelling or direction marks.
+                    auto expected = formats.effectiveLocale().toString(time, QLocale::ShortFormat);
+                    auto expectedPeriod = formats.use12Hour()
+                        ? (time.hour() < 12 ? formats.effectiveLocale().amText() : formats.effectiveLocale().pmText())
+                        : QString();
+                    for (const auto space : specialSpaces) {
+                        expected.replace(space, QChar(0x00a0));
+                        expectedPeriod.replace(space, QChar(0x00a0));
+                    }
+                    if (QLatin1StringView(clock) == "system") QCOMPARE(text, expected);
+                    QCOMPARE(period, expectedPeriod);
+                }
+            }
+        }
+    }
+
+    void bundledFontsSupportClockSpaces()
+    {
+        QSet<char32_t> spaces;
+        for (const auto &locale : QLocale::matchingLocales(QLocale::AnyLanguage, QLocale::AnyScript, QLocale::AnyTerritory)) {
+            for (const auto &clock : {"system", "12", "24"}) {
+                const FormatSettings formats({{"region", locale.bcp47Name()}, {"clock", clock}});
+                for (const auto &time : {QTime(8, 5), QTime(20, 5)}) {
+                    for (const auto character : formats.timeText(time) + formats.meridiemText(time))
+                        if (character.isSpace()) spaces.insert(character.unicode());
+                }
+            }
+        }
+        QVERIFY(!spaces.isEmpty());
+        const auto catalogPath = QFINDTESTDATA("../Themes/fonts/catalog.json");
+        QVERIFY(!catalogPath.isEmpty());
+        QFile catalogFile(catalogPath);
+        QVERIFY(catalogFile.open(QIODevice::ReadOnly));
+        const auto catalog = QJsonDocument::fromJson(catalogFile.readAll()).array();
+        QVERIFY(!catalog.isEmpty());
+        const QDir fontDirectory = QFileInfo(catalogPath).dir();
+        QSet<QString> files;
+        for (const auto &entry : catalog) {
+            const auto file = entry.toObject().value("file").toString();
+            QVERIFY(!file.isEmpty());
+            files.insert(fontDirectory.filePath(file));
+        }
+        // Theme defaults may use bundled fonts outside the picker catalog.
+        QDirIterator remaining(fontDirectory.path(), {"*.ttf", "*.otf"}, QDir::Files, QDirIterator::Subdirectories);
+        while (remaining.hasNext()) files.insert(remaining.next());
+        for (const auto &file : files) {
+            const QRawFont font(file, 32);
+            QVERIFY2(font.isValid(), qPrintable(file));
+            for (const auto space : spaces)
+                QVERIFY2(font.supportsCharacter(space),
+                    qPrintable(file + ": missing U+" + QString::number(space, 16)));
+        }
+        qInfo() << "Covered" << files.size() << "font files and" << spaces.size() << "clock whitespace characters";
     }
 
     void datesAndSizes()
@@ -98,5 +175,5 @@ private slots:
     }
 };
 
-QTEST_APPLESS_MAIN(FormatSettingsProbe)
+QTEST_MAIN(FormatSettingsProbe)
 #include "format-settings-probe.moc"

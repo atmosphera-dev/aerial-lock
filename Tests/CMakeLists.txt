@@ -309,8 +309,9 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/format-settings-probe.moc
 add_executable(format-settings-probe format-settings-probe.cpp
     "${AERIAL_LOCK_SOURCE}/common/format-settings.cpp" "${CMAKE_CURRENT_BINARY_DIR}/format-settings-probe.moc")
 target_include_directories(format-settings-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(format-settings-probe PRIVATE Qt6::Core Qt6::Test)
+target_link_libraries(format-settings-probe PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
 add_test(NAME format-settings COMMAND format-settings-probe)
+set_tests_properties(format-settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set(snapshot_sources "${AERIAL_LOCK_SOURCE}/common/owned-directory.cpp"
     "${AERIAL_LOCK_SOURCE}/common/content-snapshot.cpp" "${AERIAL_LOCK_SOURCE}/common/clip-details.cpp")
 set(resolver_sources "${AERIAL_LOCK_SOURCE}/companion/source-resolver.cpp"

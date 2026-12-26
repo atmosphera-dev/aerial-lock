@@ -385,14 +385,15 @@ theme adds a hibernate control, but custom themes may use its callback when
 | `use12Hour` | bool | Whether the resolved clock uses a 12-hour cycle |
 | `hours` / `minutes` | string | Display-ready hour and minute parts |
 | `meridiem` | string | Localized day period, empty in 24-hour mode |
-| `timeText` | string | Clock face text without the separate day period |
+| `timeText` | string | Clock face text in the locale's format, including the day period in 12-hour mode |
 | `longDate` / `weekday` | string | Display-ready date (which names the weekday) and the weekday alone |
 | `monthDay` | string | Display-ready date without the weekday, to show next to `weekday` |
 | `fontFamily` | string | Selected override for this theme, or `""` to preserve the theme default |
 | `fontCatalogue` | array | Bundled clock font descriptors for resolving an override |
 
-Use the formatted parts for the face and place `meridiem` separately when it
-is non-empty. For a bundled-font override, `ClockFontFace` takes
+Use either `timeText` for the complete face, or `hours`/`minutes` with `meridiem`
+placed separately when it is non-empty. `timeText` and `meridiem` use only spaces
+that all bundled clock fonts have. For a bundled-font override, `ClockFontFace` takes
 `requestedFamily` and `catalogue`; give it your default family and, if needed,
 default font source. Existing user themes can continue using their own styling.
 
