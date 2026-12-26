@@ -55,6 +55,14 @@ class WorkspaceReuse(unittest.TestCase):
         self.assertTrue(self.workspace.is_dir())
         self.assert_fresh(self.prepare())
 
+    def test_interrupted_marker_never_blocks_the_next_run(self):
+        def stop_halfway(record, stream):
+            stream.write("{")
+            raise KeyboardInterrupt
+        with patch.object(build_config.json, "dump", stop_halfway), self.assertRaises(KeyboardInterrupt):
+            self.prepare()
+        self.assert_fresh(self.prepare())
+
     def test_cleanup_removes_the_workspace_and_accepts_its_absence(self):
         self.interrupt()
         for _ in range(2):

@@ -405,13 +405,13 @@ void TransferQueue::finishObservation(const QJsonObject &source, const QString &
         // The catalogue is already durable. Its wake must survive a failure
         // to persist the independent timestamp at the end of the sweep.
         if (!sameCatalogue(before, after)) { cachedWakeSettings = observationSettings; capacity.reset(); }
-        if (!state.clearFailure(key)) blocker = "StorageError";
     } else if (fit == WriteFit::DiskPressure) blocker = "DiskPressure";
     else if (fit == WriteFit::StorageError) blocker = "StorageError";
     else if (failure != "CacheFull") {
         retryRecorded = state.failed(key, failure, response.status, response.headers.value("retry-after"));
         if (!retryRecorded) blocker = "StorageError";
     }
+    if (sourceAnswered(failure) && !state.clearFailure(key)) blocker = "StorageError";
     const auto id = source.value("id").toString();
     const auto kind = classifyOutcome({"observation", blocker, true, readyCount(), !retryRecorded || state.permanentlyFailed(key), state.failureAttempts(key)});
     QJsonObject result{{"code", blocker.isEmpty() ? QString("Success") : blocker}, {"sourceId", id},
@@ -800,12 +800,12 @@ void TransferQueue::nextManifest()
                            failure.isEmpty() ? std::optional<bool>(response.status != 304 && !sameCatalogue(cached, result)) : std::nullopt,
                            key, failure != "StorageError");
         current["checkedAt"] = clock();
-        if (sourceAnswered(failure)) observationResults.remove(key);
+        if (sourceAnswered(failure)) { observationResults.remove(key); state.clearFailure(key); }
         if (failure.isEmpty()) {
             const auto settings = capacitySettings(config.document().effective);
             if (capacity && !sameCatalogue(automaticSelection(cached, source, settings), automaticSelection(result, source, settings)))
                 capacity.reset();
-            catalogue.append(result); state.clearFailure(key);
+            catalogue.append(result);
         }
         else {
             catalogue.append(cached);
