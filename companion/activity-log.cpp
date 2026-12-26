@@ -106,6 +106,32 @@ bool validBatchRow(QJsonObject row)
         && (!row.contains("targets") || row.value("targets").isArray());
 }
 
+// Receipts of releases before 0.5.0 list the keys beside the clips, in the same order.
+QString downloadedKey(const QJsonArray &clips, const QJsonArray &keys, qsizetype index)
+{
+    const auto key = clips.at(index).toObject().value("key").toString();
+    return key.isEmpty() && keys.size() == clips.size() ? keys.at(index).toString() : key;
+}
+
+// The sources an incident still names after a recovery. A job can fail for
+// several sources at once, but each of them recovers on its own. Incidents with
+// targets, and those of the whole cache, are resolved by other rules.
+QStringList unresolvedScope(const QJsonObject &incident, const QJsonObject &recovery)
+{
+    auto scope = strings(incident.value("scope"));
+    if (!incident.value("targets").toArray().isEmpty() || recovery.contains("recoveredOutcome")) return scope;
+    for (const auto &id : strings(recovery.value("scope"))) if (id != "cache") scope.removeAll(id);
+    return scope;
+}
+
+QSet<QString> eventsOf(const QJsonArray &records)
+{
+    QSet<QString> events;
+    for (const auto &record : records)
+        for (const auto &event : strings(record.toObject().value("events"))) events.insert(event);
+    return events;
+}
+
 QString batchName(const char *prefix, const QString &jobId)
 {
     return prefix + contentDigest(jobId.toUtf8());
@@ -117,6 +143,16 @@ QSet<QString> unfinishedBatches(const QJsonObject &jobs)
     QSet<QString> names;
     for (auto it = jobs.begin(); it != jobs.end(); ++it)
         if (!it.value().toObject().contains("finishedAt")) names.insert(batchName(pendingPrefix, it.key()));
+    return names;
+}
+
+// Pending batches that no saved receipt stands for. A cancelled job owes nothing,
+// so a batch under its name is from an earlier ending that was never saved.
+QSet<QString> unsavedBatches(const QJsonObject &jobs)
+{
+    auto names = unfinishedBatches(jobs);
+    for (auto it = jobs.begin(); it != jobs.end(); ++it)
+        if (it.value().toObject().value("state") == "cancelled") names.insert(batchName(pendingPrefix, it.key()));
     return names;
 }
 
@@ -383,7 +419,7 @@ bool ActivityLog::append(const QJsonObject &record, bool *changed)
     return session.state && replayCommitted(*session.state, changed) && appendRecord(record, *session.state, changed);
 }
 
-bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *changed)
+bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *changed, const QSet<QString> &later)
 {
     if (record.value("outcome").isUndefined()) return false;
     const auto at = record.value("lastAt").toInteger();
@@ -391,6 +427,7 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
     QSet<quint64> visited;
     QList<QPair<QString, QJsonObject>> matching;
     const auto events = record.value("events").toArray();
+    const bool recovery = record.value("recovery").toBool();
     bool replay = false;
     quint64 highest = 0;
     for (const auto &segment : segments()) {
@@ -405,14 +442,17 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
             visited.insert(id);
             const auto prior = row.value("events").toArray();
             for (const auto &event : events)
-                if (prior.contains(event) && !record.value("recovery").toBool()) replay = true;
-            if (row.value("open").toBool() && row.value("scope") == record.value("scope")) matching.append({segment, row});
+                if (prior.contains(event) && !recovery) replay = true;
+            const bool matches = row.value("open").toBool() && (row.value("scope") == record.value("scope")
+                || (recovery && unresolvedScope(row, record) != strings(row.value("scope"))));
+            // A repeated recovery must not resolve what a later job reported.
+            if (matches && !(recovery && eventsOf({row}).intersects(later))) matching.append({segment, row});
         }
     }
 
     if (!reconcileCursor(state, highest)) return false;
     if (replay) return true;
-    if (record.value("recovery").toBool()) {
+    if (recovery) {
         for (auto [segment, row] : matching) {
             const auto resolved = strings(record.value("targets"));
             auto remaining = strings(row.value("targets"));
@@ -426,7 +466,9 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
                 if (remaining.size() == priorSize) continue;
                 row["targets"] = QJsonArray::fromStringList(remaining);
             }
-            row["open"] = !remaining.isEmpty();
+            const auto unresolved = row.value("scope") == record.value("scope") ? QStringList{} : unresolvedScope(row, record);
+            if (!unresolved.isEmpty()) row["scope"] = QJsonArray::fromStringList(unresolved);
+            row["open"] = !remaining.isEmpty() || !unresolved.isEmpty();
             if (!writeRecord(segment, row, state, true)) return false;
             if (changed) *changed = true;
         }
@@ -544,15 +586,15 @@ bool ActivityLog::replay(bool *changed)
     return session.state && replayCommitted(*session.state, changed);
 }
 
-QSet<QString> ActivityLog::storedEvents(State &state) const
+ActivityLog::Progress ActivityLog::beginReplay(const QList<Batch> &owed, State &state) const
 {
-    QSet<QString> events;
+    Progress progress;
     for (const auto &name : segments()) {
         auto status = FileState::Absent;
-        for (const auto &row : readSegment(name, &state, status))
-            for (const auto &event : strings(row.toObject().value("events"))) events.insert(event);
+        progress.stored.unite(eventsOf(readSegment(name, &state, status)));
     }
-    return events;
+    for (const auto &batch : owed) progress.later.unite(eventsOf(batch.records));
+    return progress;
 }
 
 qsizetype ActivityLog::replayStart(const QJsonArray &records, const QSet<QString> &stored)
@@ -569,7 +611,7 @@ qsizetype ActivityLog::replayStart(const QJsonArray &records, const QSet<QString
 // all the same: were it left for later, newer recoveries would miss its rows.
 bool ActivityLog::settlePending(const QJsonObject &jobs, const QString &ending, QList<Batch> &owed) const
 {
-    const auto unfinished = unfinishedBatches(jobs);
+    const auto unsaved = unsavedBatches(jobs);
     bool settled = true;
     for (const auto &name : pendingNames()) {
         if (!ending.isEmpty() && name == batchName(pendingPrefix, ending)) continue;
@@ -582,7 +624,7 @@ bool ActivityLog::settlePending(const QJsonObject &jobs, const QString &ending, 
         // Only its contents tell whose batch the old single file is.
         if (name == legacyPending && !readable) { settled = false; continue; }
         const auto own = name == legacyPending ? batchName(pendingPrefix, batch.job) : name;
-        if (unfinished.contains(own)) {
+        if (unsaved.contains(own)) {
             if (readable) settled &= activity->remove(name, batch.identity);
             continue;
         }
@@ -619,14 +661,15 @@ void ActivityLog::sortByCompletion(QList<Batch> &owed)
     });
 }
 
-bool ActivityLog::storeBatch(const Batch &batch, State &state, QSet<QString> &stored, bool *changed)
+bool ActivityLog::storeBatch(const Batch &batch, State &state, Progress &progress, bool *changed)
 {
-    for (auto i = replayStart(batch.records, stored); i < batch.records.size(); ++i) {
+    progress.later.subtract(eventsOf(batch.records));
+    for (auto i = replayStart(batch.records, progress.stored); i < batch.records.size(); ++i) {
         const auto row = batch.records.at(i).toObject();
         // A batch file can hold a bad row. One from a receipt stops the import instead.
         if (!batch.name.isEmpty() && !validBatchRow(row)) continue;
-        if (!appendRecord(row, state, changed)) return false;
-        for (const auto &event : strings(row.value("events"))) stored.insert(event);
+        if (!appendRecord(row, state, changed, progress.later)) return false;
+        progress.stored.unite(eventsOf({row}));
     }
     return true;
 }
@@ -645,9 +688,9 @@ bool ActivityLog::storeOwed(QList<Batch> owed, State &state, bool *changed)
 {
     if (owed.isEmpty()) return true;
     sortByCompletion(owed);
-    auto stored = storedEvents(state);
+    auto progress = beginReplay(owed, state);
     for (const auto &batch : std::as_const(owed))
-        if (!storeBatch(batch, state, stored, changed) || !retireBatch(batch, changed)) return false;
+        if (!storeBatch(batch, state, progress, changed) || !retireBatch(batch, changed)) return false;
     return true;
 }
 
@@ -723,10 +766,11 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
     sources = sources.isEmpty() ? sources : canonicalOutcomeScope(sources);
     QJsonArray clips, rows;
     QStringList downloadedSources;
-    for (const auto &value : downloads) {
-        const auto clip = value.toObject();
+    const auto keys = job.value("downloadedKeys").toArray();
+    for (qsizetype i = 0; i < downloads.size(); ++i) {
+        const auto clip = downloads.at(i).toObject();
         downloadedSources.append(clip.value("sourceId").toString());
-        clips.append(QJsonObject{{"key", clip.value("key").toString()}, {"name", clip.value("name").toString(clip.value("title").toString())},
+        clips.append(QJsonObject{{"key", downloadedKey(downloads, keys, i)}, {"name", clip.value("name").toString(clip.value("title").toString())},
             {"bytes", clip.value("bytes").toInteger()}, {"sourceName", clip.value("sourceName").toString()}});
     }
     const auto at = job.value("finishedAt").toInteger();
@@ -779,7 +823,7 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
             }
         } else if (!legacySeed && describeOutcome(outcomeFromId(value.value("outcome").toString())).severity == OutcomeSeverity::Action) {
             const auto outcome = value.value("outcome").toString();
-            const auto scope = outcome == "storage-error" || outcome == "disk-full" || outcome == "storage-limit" ? QString("cache") : id;
+            const auto scope = cacheOutcome(outcomeFromId(outcome)) ? QString("cache") : id;
             failures[scope][outcome].append(it.key());
             blockers[outcome] = value.value("code").toString();
         }
@@ -804,7 +848,8 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
         const auto sourceFailures = source.value();
         for (auto it = sourceFailures.cbegin(); it != sourceFailures.cend(); ++it) {
             const QStringList scope{source.key()};
-            add(outcomeFromId(it.key()), "problem", blockers.value(it.key()), source.key() == "cache" ? QStringList{} : scope, scope, {}, false, it.value());
+            const auto outcome = outcomeFromId(it.key());
+            add(outcome, "problem", blockers.value(it.key()), cacheOutcome(outcome) ? QStringList{} : scope, scope, {}, false, it.value());
         }
     }
     if (!reason.isEmpty() && (!legacySeed || jobKind == "refresh" || jobKind == "manual" || jobKind == "prune")) {
@@ -824,7 +869,7 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
     return rows;
 }
 
-bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
+bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names, bool *changed)
 {
     Session session(*this);
     auto &state = session.state;
@@ -854,12 +899,12 @@ bool ActivityLog::seedFrom(const QJsonObject &jobs, const QJsonObject &names)
         owed.append(receipt);
     }
     sortByCompletion(owed);
-    auto stored = storedEvents(*state);
-    for (const auto &batch : std::as_const(owed)) if (!storeBatch(batch, *state, stored, nullptr)) return false;
+    auto progress = beginReplay(owed, *state);
+    for (const auto &batch : std::as_const(owed)) if (!storeBatch(batch, *state, progress, changed)) return false;
     // Keep the batches until the import counts as done. Repeating it without
     // them would import their jobs from receipts, which know less.
     if (!activity->replace(marker, "1\n")) return false;
-    for (const auto &batch : std::as_const(owed)) if (!retireBatch(batch, nullptr)) return false;
+    for (const auto &batch : std::as_const(owed)) if (!retireBatch(batch, changed)) return false;
     return true;
 }
 }

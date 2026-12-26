@@ -140,6 +140,13 @@ qulonglong CompanionService::partialBytes() const { return usageSnapshot().parti
 qulonglong CompanionService::reservedBytes() const { return usageSnapshot().reserved; }
 qulonglong CompanionService::maxBytes() const { return config.document().effective.value("cache").toObject().value("maxBytes").toInteger(); }
 qulonglong CompanionService::nextCheck() const { return queue ? std::max<qint64>(0, queue->nextCheck()) : 0; }
+QJsonArray CompanionService::visibleEntries() const
+{
+    if (!cache) return {};
+    // Without the writer, the locker still plays what was last published.
+    return cache->valid() ? cache->entries() : ContentSnapshot(cache->path()).entries();
+}
+
 void CompanionService::refreshInventory()
 {
     writerValid = cache && cache->valid();
@@ -152,8 +159,7 @@ void CompanionService::refreshInventory()
         const auto source = value.toObject();
         configured.insert(source.value("id").toString(), sourceEnabled(source));
     }
-    const auto visible = writerValid ? cache->entries() : ContentSnapshot(cache->path()).entries();
-    for (const auto &value : visible) {
+    for (const auto &value : visibleEntries()) {
         const auto entry = value.toObject();
         const auto id = entry.value("sourceId").toString();
         const auto enabled = configured.constFind(id);
@@ -295,7 +301,7 @@ SourceList CompanionService::ListClips()
 {
     SourceList result;
     if (!cache) return result;
-    for (const auto &value : cache->entries()) {
+    for (const auto &value : visibleEntries()) {
         const auto entry = value.toObject();
         const auto detail = entry.value("details").toObject();
         const auto key = entry.value("key").toString();

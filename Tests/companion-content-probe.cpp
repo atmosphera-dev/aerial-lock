@@ -384,7 +384,7 @@ private slots:
         quint64 diskNeeded = 0;
         QVERIFY(!cache.complete(clip, decoded, 1, {}, {}, {}, &failure, &diskNeeded));
         QCOMPARE(failure, WriteFit::DiskPressure);
-        QCOMPARE(diskNeeded, quint64(3 * 4096));
+        QCOMPARE(diskNeeded, quint64(5 * 4096)); // The reserve, then all four files.
         QVERIFY(!committed);
         QVERIFY(cache.usage().safe);
         QVERIFY(cache.entries().isEmpty());
@@ -395,6 +395,122 @@ private slots:
         QVERIFY(cache.complete(clip, decoded, 1));
         QVERIFY(committed);
         QVERIFY(cache.contains(clip.key));
+    }
+
+    void refusedTransactionNamesTheSpaceItNeeds_data()
+    {
+        QTest::addColumn<bool>("publication");
+        QTest::newRow("publish") << true;
+        QTest::newRow("remove") << false;
+    }
+
+    // Give one block more on each attempt. Whichever write was refused, the
+    // answer must be the space with which the whole transaction goes through.
+    void refusedTransactionNamesTheSpaceItNeeds()
+    {
+        QFETCH(bool, publication);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const quint64 unit = 4096;
+        CacheStore cache(root.path() + "/cache");
+        cache.configure(1000000, unit);
+        QVERIFY(publish(cache, representation("first"), 1));
+        const auto next = representation("next");
+        if (publication) {
+            const int fd = cache.openPartial(next.key);
+            QVERIFY(fd >= 0);
+            QVERIFY(cache.append(fd, "video"));
+            cache.closePartial(fd);
+        } else QVERIFY(publish(cache, next, 2));
+
+        const auto allocated = [&] {
+            quint64 total = 0;
+            QDirIterator files(cache.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            while (files.hasNext()) { files.next(); total += allocatedBytes(files.fileInfo().size(), unit); }
+            return total;
+        };
+        quint64 disk = 0;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) != cache.path()) return;
+            stats.f_frsize = unit;
+            stats.f_bavail = (disk - std::min(disk, allocated())) / unit;
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        QSet<quint64> reported;
+        quint64 space = 0;
+        for (;; space += unit) {
+            QVERIFY(space < 20 * unit);
+            disk = allocated() + space;
+            quint64 needed = 0;
+            bool refused = false;
+            if (publication) {
+                WriteFit failure = WriteFit::Fits;
+                if (cache.complete(next, {{"initialFrameDecoded", true}}, 2, {}, {}, {}, &failure, &needed)) break;
+                refused = failure == WriteFit::DiskPressure;
+            } else {
+                EvictionBlock block;
+                cache.prune(false, {}, 1, &block);
+                if (block.error.isEmpty()) break;
+                refused = block.error == "DiskPressure";
+                needed = block.diskNeeded;
+            }
+            QVERIFY(refused);
+            QVERIFY(cache.usage().safe);
+            QVERIFY(needed > space); // Nothing changed, so there is no reason to try again.
+            reported.insert(needed);
+        }
+        QCOMPARE(reported, QSet<quint64>{space});
+        QCOMPARE(cache.entries().size(), publication ? 2 : 1);
+    }
+
+    void failedSpaceQueryNeverAsksForUnlimitedSpace_data() { refusedTransactionNamesTheSpaceItNeeds_data(); }
+
+    // On a full disk, fail each space query in turn. The queue waits for the
+    // reported space, so an answer that no disk can meet would block it for good.
+    void failedSpaceQueryNeverAsksForUnlimitedSpace()
+    {
+        QFETCH(bool, publication);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        CacheStore cache(root.path() + "/cache");
+        cache.configure(1000000, 4096);
+        QVERIFY(publish(cache, representation("first"), 1));
+        const auto next = representation("next");
+        if (publication) {
+            const int fd = cache.openPartial(next.key);
+            QVERIFY(fd >= 0);
+            QVERIFY(cache.append(fd, "video"));
+            cache.closePartial(fd);
+        } else QVERIFY(publish(cache, next, 2));
+
+        int queries = 0, failing = 1, storageErrors = 0;
+        availableOverride = [&](int fd, struct statvfs &stats) {
+            if (QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) != cache.path()) return;
+            stats.f_frsize = stats.f_bsize = ++queries == failing ? 0 : 4096;
+            stats.f_bavail = 0;
+        };
+        const auto reset = qScopeGuard([] { availableOverride = {}; });
+        for (;; ++failing) {
+            QVERIFY(failing < 50);
+            queries = 0;
+            quint64 needed = 0;
+            QString error;
+            if (publication) {
+                WriteFit failure = WriteFit::Fits;
+                QVERIFY(!cache.complete(next, {{"initialFrameDecoded", true}}, 2, {}, {}, {}, &failure, &needed));
+                error = failure == WriteFit::DiskPressure ? "DiskPressure" : failure == WriteFit::StorageError ? "StorageError" : "";
+            } else {
+                EvictionBlock block;
+                cache.prune(false, {}, 1, &block);
+                error = block.error;
+                needed = block.diskNeeded;
+            }
+            QVERIFY(cache.usage().safe);
+            if (error == "StorageError") { QCOMPARE(needed, quint64(0)); ++storageErrors; }
+            else { QCOMPARE(error, QString("DiskPressure")); QVERIFY(needed > 0 && needed < 1000000); }
+            if (queries < failing) break;
+        }
+        QVERIFY(storageErrors >= 2); // The admission's own query, and the one after its refusal.
     }
 
     void reserveAdmissionRoundsMetadata_data()

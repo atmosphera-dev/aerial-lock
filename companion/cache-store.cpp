@@ -58,6 +58,24 @@ QJsonObject mediaEntry(const Representation &rep, const QJsonObject &probe, qint
 }
 QByteArray encoded(const QJsonObject &object) { return QJsonDocument(object).toJson(QJsonDocument::Compact); }
 
+QByteArray transactionReceipt(const QString &operation, const QJsonObject &entry)
+{
+    return encoded({{"version", 1}, {"operation", operation}, {"entry", entry}});
+}
+
+// The three files that publish one list of entries.
+struct IndexFiles { QString path; QByteArray index, commit, pointer; };
+IndexFiles indexFiles(const QJsonArray &entries)
+{
+    const QJsonObject index{{"version", 1}, {"entries", entries}};
+    const auto bytes = encoded(index);
+    const auto hash = contentDigest(bytes);
+    return {"generations/" + hash + ".json", bytes, encoded({{"version", 1}, {"generation", hash}, {"index", index}}),
+        encoded({{"version", 1}, {"generation", hash}})};
+}
+
+quint64 saturatedSum(quint64 a, quint64 b) { return a + std::min(b, std::numeric_limits<quint64>::max() - a); }
+
 WriteFit reserveAdmission(quint64 bytes, quint64 available, quint64 reserve, quint64 *diskNeeded = nullptr)
 {
     const bool fits = available >= reserve && bytes <= available - reserve;
@@ -77,8 +95,9 @@ WriteFit reserveAdmission(quint64 demand, const SpaceInfo &space, quint64 reserv
 
 void recordPruneFailure(QJsonObject &result, WriteFit failure, quint64 diskNeeded)
 {
-    result["error"] = failure == WriteFit::DiskPressure ? "DiskPressure" : "StorageError";
-    if (failure == WriteFit::DiskPressure) result["diskNeeded"] = double(diskNeeded);
+    const bool pressure = failure == WriteFit::DiskPressure && diskNeeded;
+    result["error"] = pressure ? "DiskPressure" : "StorageError";
+    if (pressure) result["diskNeeded"] = double(diskNeeded);
     else result.remove("diskNeeded");
 }
 
@@ -514,15 +533,27 @@ void CacheStore::observe(const QString &step) const
     if (transactionObserver) transactionObserver(step);
 }
 
-bool CacheStore::prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation,
-    WriteFit *failure, quint64 *diskNeeded)
+bool CacheStore::prepareTransaction(const QString &operation, const QJsonObject &entry, bool reclamation, WriteFit *failure)
 {
     if (!pending.isEmpty()) return false;
-    const QJsonObject receipt{{"version", 1}, {"operation", operation}, {"entry", entry}};
-    const auto bytes = QJsonDocument(receipt).toJson(QJsonDocument::Compact);
-    if (!replaceFile("pending.json", bytes, reclamation, failure, diskNeeded)) return false;
+    if (!replaceFile("pending.json", transactionReceipt(operation, entry), reclamation, failure)) return false;
     observe("prepared");
     return true;
+}
+
+// The free space a transaction needs from its start. A refused one is rolled
+// back, so the space that only its failed write needed is already there. An old
+// index that could be used again counts too: a cleanup can remove it first.
+// Zero if the disk cannot be asked: a guess could block the retry for good.
+quint64 CacheStore::transactionSpace(const QString &operation, const QJsonObject &entry, const QJsonArray &entries) const
+{
+    const auto space = directory.spaceInfo();
+    if (!space.valid) return 0;
+    const auto unit = space.unit;
+    const auto files = indexFiles(entries);
+    auto needed = saturatedSum(freeReserve, allocatedBytes(transactionReceipt(operation, entry).size(), unit));
+    for (const auto &bytes : {files.index, files.commit, files.pointer}) needed = saturatedSum(needed, allocatedBytes(bytes.size(), unit));
+    return needed;
 }
 
 bool CacheStore::recoverTransaction(QJsonObject *pruneResult)
@@ -1242,7 +1273,8 @@ bool CacheStore::publishedBy(const QString &key, const QString &job) const
 bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, qint64 now, const QString &publisherJob,
                            const QByteArray &poster, const QByteArray &still, WriteFit *failure, quint64 *diskNeeded)
 {
-    if (failure) *failure = WriteFit::StorageError;
+    auto fit = WriteFit::StorageError;
+    if (failure) *failure = fit;
     if (diskNeeded) *diskNeeded = 0;
     if (!contentKey(rep.key) || !probe.value("initialFrameDecoded").toBool() || containsReceipt(rep.key)) return false;
     releaseReservation();
@@ -1261,27 +1293,32 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     // ledger root. Availability is checked independently by posterFile().
     if (probe.contains("poster")) entry["poster"] = "posters/" + posterName(rep.key);
     if (!publisherJob.isEmpty()) entry["publisherJob"] = publisherJob;
-    if (!prepareTransaction("publish", entry, false, failure, diskNeeded)) return false;
+    auto published = completed;
+    published.append(entry);
+    const auto refused = [&] {
+        const auto needed = fit == WriteFit::DiskPressure ? transactionSpace("publish", entry, published) : 0;
+        if (fit == WriteFit::DiskPressure && !needed) fit = WriteFit::StorageError;
+        if (failure) *failure = fit;
+        if (diskNeeded) *diskNeeded = needed;
+        return false;
+    };
+    if (!prepareTransaction("publish", entry, false, &fit)) return refused();
     if (!renameFile(part, object)) {
         if (owned) removeFile("pending.json");
-        if (failure) *failure = WriteFit::StorageError;
         return false;
     }
     observe("renamed");
-    completed.append(entry);
-    if (!persistIndex(false, failure, diskNeeded)) {
+    completed = published;
+    if (!persistIndex(false, &fit)) {
         // Once committed, never roll back bytes that a public snapshot might
         // already contain. Startup will finish the pointer transaction.
         if (indexCommitted || !owned) { owned = false; return false; }
         completed.removeLast();
         // No index entry exists. Keep the verified bytes as a resumable part.
-        if (!renameFile(object, part) || !removeFile("pending.json")) {
-            owned = false;
-            if (failure) *failure = WriteFit::StorageError;
-            if (diskNeeded) *diskNeeded = 0;
-        }
-        return false;
+        if (!renameFile(object, part) || !removeFile("pending.json")) { owned = false; return false; }
+        return refused();
     }
+    if (failure) *failure = WriteFit::Fits;
     verified.append(entry);
     removeFile("partials/" + rep.key + ".json");
     if (!removeFile("pending.json")) owned = false;
@@ -1289,15 +1326,12 @@ bool CacheStore::complete(const Representation &rep, const QJsonObject &probe, q
     return true;
 }
 
-bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *diskNeeded)
+bool CacheStore::persistIndex(bool reclamation, WriteFit *failure)
 {
     indexCommitted = false;
     if (failure) *failure = WriteFit::StorageError;
-    if (diskNeeded) *diskNeeded = 0;
-    const QJsonObject index{{"version", 1}, {"entries", completed}};
-    const auto bytes = QJsonDocument(index).toJson(QJsonDocument::Compact);
+    const auto [relative, bytes, commitBytes, pointer] = indexFiles(completed);
     if (bytes.size() > 8 * 1024 * 1024) return false;
-    const auto hash = contentDigest(bytes), relative = "generations/" + hash + ".json";
     struct stat st{};
     const bool existing = directory.identity(relative, st);
     // A lowered cap can already be below pinned usage. Reclamation still needs
@@ -1307,23 +1341,18 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
     const auto current = metadata("current.json").value("generation").toString();
     const auto prior = contentKey(current) ? directory.read("generations/" + current + ".json", 8 * 1024 * 1024) : QByteArray{};
     const bool shrinking = reclamation && bytes.size() < prior.size() && usage().safe;
-    const auto pointer = QJsonDocument(QJsonObject{{"version", 1}, {"generation", hash}}).toJson(QJsonDocument::Compact);
-    const QJsonObject commit{{"version", 1}, {"generation", hash}, {"index", index}};
-    const auto commitBytes = QJsonDocument(commit).toJson(QJsonDocument::Compact);
     if (!shrinking && commitBytes.size() > SourceResolver::maximumManifest) return false;
     if (!existing) {
         if (shrinking && !canWrite(bytes.size())) {
             const auto space = directory.spaceInfo();
-            const auto generationBytes = allocatedBytes(bytes.size(), space.unit);
-            const auto pointerBytes = allocatedBytes(pointer.size(), space.unit);
-            const auto staged = generationBytes + std::min(pointerBytes, std::numeric_limits<quint64>::max() - generationBytes);
-            const auto fit = reserveAdmission(staged, space, freeReserve, diskNeeded);
+            const auto staged = saturatedSum(allocatedBytes(bytes.size(), space.unit), allocatedBytes(pointer.size(), space.unit));
+            const auto fit = reserveAdmission(staged, space, freeReserve);
             if (fit != WriteFit::Fits) {
                 if (failure) *failure = fit;
                 return false;
             }
         }
-        if (!replaceFile(relative, bytes, shrinking, failure, diskNeeded)) return false;
+        if (!replaceFile(relative, bytes, shrinking, failure)) return false;
     }
     if (existing && directory.read(relative, 8 * 1024 * 1024) != bytes) return false;
     observe("generation");
@@ -1331,11 +1360,8 @@ bool CacheStore::persistIndex(bool reclamation, WriteFit *failure, quint64 *disk
         if (failure) *failure = WriteFit::StorageError;
         return false;
     }
-    if (!replaceFile("committed.json", commitBytes, shrinking, failure, diskNeeded, pointer.size())) {
-        if (owned && !existing && !removeFile(relative)) {
-            if (failure) *failure = WriteFit::StorageError;
-            if (diskNeeded) *diskNeeded = 0;
-        }
+    if (!replaceFile("committed.json", commitBytes, shrinking, failure, nullptr, pointer.size())) {
+        if (owned && !existing && !removeFile(relative) && failure) *failure = WriteFit::StorageError;
         return false;
     }
     indexCommitted = true;
@@ -1399,20 +1425,21 @@ QJsonObject CacheStore::prune(bool dryRun, const QSet<QString> &protectedKeys, q
         const auto report = pruneRemoval(entry, st.st_size, posterFile(key));
         if (!dryRun) {
             WriteFit failure = WriteFit::StorageError;
-            quint64 diskNeeded = 0;
-            if (!prepareTransaction("remove", entry, true, &failure, &diskNeeded)) {
-                recordPruneFailure(result, failure, diskNeeded);
+            const auto old = completed;
+            auto kept = completed;
+            kept.removeAt(entryOffset(kept, key));
+            if (!prepareTransaction("remove", entry, true, &failure)) {
+                recordPruneFailure(result, failure, transactionSpace("remove", entry, kept));
                 break;
             }
-            const auto old = completed;
-            completed.removeAt(entryOffset(completed, entry.value("key").toString()));
-            if (!persistIndex(true, &failure, &diskNeeded)) {
+            completed = kept;
+            if (!persistIndex(true, &failure)) {
                 if (!indexCommitted && owned) {
                     completed = old;
                     if (!removeFile("pending.json")) { owned = false; failure = WriteFit::StorageError; }
                 }
                 else owned = false;
-                recordPruneFailure(result, owned ? failure : WriteFit::StorageError, diskNeeded);
+                recordPruneFailure(result, owned ? failure : WriteFit::StorageError, transactionSpace("remove", entry, kept));
                 break;
             }
             verified = candidates;

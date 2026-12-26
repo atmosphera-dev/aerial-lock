@@ -71,6 +71,12 @@ bool capacityReason(const QString &reason)
     return reason == "CacheFull" || reason == "CacheTooSmall" || reason == "PlaybackProtected" || reason == "DiskPressure";
 }
 
+QString observationId() { return "observation-" + QUuid::createUuid().toString(QUuid::WithoutBraces); }
+
+// A catalogue that only the cache could not take still came from its source, so
+// an older failure of that source no longer holds.
+bool sourceAnswered(const QString &failure) { return failure.isEmpty() || failure == "CacheFull"; }
+
 constexpr auto speedKey = "downloadSpeedLimit";
 double downloadSpeedLimit(const QJsonObject &settings)
 {
@@ -117,8 +123,8 @@ void TransferQueue::start()
     running = true;
     const auto saved = state.jobs();
     // A failed import must not hold back the batches that finished jobs are owed.
-    const bool seeded = activity.seedFrom(saved, activitySourceNames());
     bool replayed = false;
+    const bool seeded = activity.seedFrom(saved, activitySourceNames(), &replayed);
     if ((activity.recoverStaged(saved, &replayed) && seeded) || replayed) emit activityChanged();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         if (!terminal(it.value().toObject())) pending.append(it.key());
@@ -185,8 +191,7 @@ namespace {
 QStringList resultScope(const QJsonObject &result)
 {
     const auto outcome = outcomeFromId(result.value("outcome").toString());
-    if (outcome == Outcome::DiskFull || outcome == Outcome::StorageError || outcome == Outcome::StorageLimit
-        || outcome == Outcome::CacheFull || outcome == Outcome::StorageOff) return {"cache"};
+    if (cacheOutcome(outcome)) return {"cache"};
     return canonicalOutcomeScope({result.value("sourceId").toString()});
 }
 
@@ -415,32 +420,38 @@ void TransferQueue::finishObservation(const QJsonObject &source, const QString &
     const QJsonObject receipt{{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocker.isEmpty() ? "succeeded" : "failed"},
         {"errorCode", blocker}, {"outcome", outcomeId(kind)}, {"scope", QJsonArray::fromStringList(scope)},
         {"sources", QJsonArray{id}}, {"scopedResults", QJsonObject{{key, result}}}};
-    recordObservationActivity(receipt);
-    if (blocker.isEmpty()) observationResults.remove(key);
-    else if (blocker != "CacheFull") observationResults[key] = result;
+    recordObservationActivity(observationId(), receipt);
+    if (sourceAnswered(blocker)) observationResults.remove(key);
+    else observationResults[key] = result;
     nextObservation();
 }
 
-void TransferQueue::recordObservationActivity(const QJsonObject &receipt)
+bool TransferQueue::recordObservationActivity(const QString &observation, const QJsonObject &receipt)
 {
-    bool changed = false;
-    for (const auto &row : ActivityLog::fromJob("observation-" + QUuid::createUuid().toString(QUuid::WithoutBraces), receipt, activitySourceNames())) {
+    bool changed = false, stored = true;
+    for (const auto &row : ActivityLog::fromJob(observation, receipt, activitySourceNames())) {
         if (activity.append(row.toObject(), &changed)) continue;
         qWarning("Could not record observation in Activity");
+        stored = false;
         break;
     }
     if (changed) emit activityChanged();
+    return stored;
 }
 
 void TransferQueue::observeOverCap(bool blocked)
 {
-    if (overCapObserved == blocked) return;
+    if (overCapObserved == blocked) { overCapObservation.clear(); return; }
     const auto kind = classifyOutcome({"observation", blocked ? "OverCap" : "Success"});
     const auto id = outcomeId(kind);
     const QJsonObject result{{"code", blocked ? "OverCap" : "Success"}, {"sourceId", "cache"}, {"outcome", id}};
-    recordObservationActivity({{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocked ? "failed" : "succeeded"},
-        {"scope", QJsonArray{"cache"}}, {"scopedResults", QJsonObject{{"over-cap", result}}}});
+    // Only a change is recorded, so an unrecorded one stays due. It keeps its
+    // identity: a write that failed late can have stored the row all the same.
+    if (overCapObservation.isEmpty()) overCapObservation = observationId();
+    if (!recordObservationActivity(overCapObservation, {{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocked ? "failed" : "succeeded"},
+            {"scope", QJsonArray{"cache"}}, {"scopedResults", QJsonObject{{"over-cap", result}}}})) return;
     overCapObserved = blocked;
+    overCapObservation.clear();
 }
 
 bool TransferQueue::flushObservationCheck()
@@ -789,8 +800,8 @@ void TransferQueue::nextManifest()
                            failure.isEmpty() ? std::optional<bool>(response.status != 304 && !sameCatalogue(cached, result)) : std::nullopt,
                            key, failure != "StorageError");
         current["checkedAt"] = clock();
+        if (sourceAnswered(failure)) observationResults.remove(key);
         if (failure.isEmpty()) {
-            observationResults.remove(key);
             const auto settings = capacitySettings(config.document().effective);
             if (capacity && !sameCatalogue(automaticSelection(cached, source, settings), automaticSelection(result, source, settings)))
                 capacity.reset();

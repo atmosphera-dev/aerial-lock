@@ -371,7 +371,7 @@ public:
                     }
                     if (mode == "chunked") {
                         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n" + extra + "\r\n");
-                        socket->write(QByteArray::number(body.size(), 16) + "\r\n" + body + "\r\n0\r\n\r\n");
+                        if (!head) socket->write(QByteArray::number(body.size(), 16) + "\r\n" + body + "\r\n0\r\n\r\n");
                     } else if (head && mode == "head-unknown") {
                         socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\n" + extra + "\r\n");
                     } else {
@@ -569,6 +569,10 @@ private slots:
         QVERIFY(!describeOutcome(Outcome::Waiting).activity);
         QVERIFY(!describeOutcome(Outcome::CacheFull).activity);
         QCOMPARE(canonicalOutcomeScope({"b", "a", "b"}), (QStringList{"a", "b"}));
+        for (const auto kind : {Outcome::DiskFull, Outcome::StorageError, Outcome::StorageLimit, Outcome::CacheFull, Outcome::StorageOff})
+            QVERIFY(cacheOutcome(kind));
+        for (const auto kind : {Outcome::SourceIncompatible, Outcome::SourceUntrusted, Outcome::ConnectionFailed, Outcome::VideoInvalid})
+            QVERIFY(!cacheOutcome(kind));
     }
 
     void activityOverCapRecoveryKeepsFailedFitOpen()
@@ -1330,6 +1334,48 @@ private slots:
         qInfo() << "ACTIVITY_IMPORT_CRASH_POINTS" << crashes;
     }
 
+    void activityRepeatedImportKeepsLaterProblemOpen_data()
+    {
+        QTest::addColumn<bool>("importAgain");
+        QTest::newRow("import-again") << true;
+        QTest::newRow("replay-after-failed-import") << false;
+    }
+
+    void activityRepeatedImportKeepsLaterProblemOpen()
+    {
+        QFETCH(bool, importAgain);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        // Both jobs end in the same second. The first only resolves problems,
+        // so no row in the log tells that it has been applied.
+        const QJsonObject success{{"kind", "manual"}, {"state", "succeeded"}, {"finishedAt", 100000}};
+        const QJsonObject failure{{"kind", "manual"}, {"state", "failed"}, {"finishedAt", 100000}, {"errorCode", "StorageError"},
+            {"outcome", "storage-error"}, {"scope", QJsonArray{"cache"}}};
+        const QJsonObject jobs{{"success", success}, {"failure", failure}};
+        for (const QString id : {"success", "failure"}) {
+            QVERIFY(log.stage(id, ActivityLog::fromJob(id, jobs.value(id).toObject())));
+            QVERIFY(log.commitStaged(id));
+        }
+        const QStringList expected{"failure storage-error open"};
+        const auto marker = root.filePath("activity/.seeded");
+        QVERIFY(QDir().mkdir(marker)); // Everything is stored, but the import cannot be marked as done.
+        QVERIFY(!log.seedFrom(jobs));
+        QCOMPARE(activitySummary(log), expected);
+        if (importAgain) {
+            QVERIFY(QDir().rmdir(marker));
+            QVERIFY(log.seedFrom(jobs));
+        } else QVERIFY(log.recoverStaged(jobs));
+        QCOMPARE(activitySummary(log), expected);
+
+        // A success that really came later still resolves it.
+        auto later = success;
+        later["finishedAt"] = 100001;
+        QVERIFY(log.stage("later", ActivityLog::fromJob("later", later)));
+        QVERIFY(log.commitStaged("later"));
+        QVERIFY(log.replay());
+        QCOMPARE(activitySummary(log), QStringList{"failure storage-error"});
+    }
+
     void activityKeepsOrderOfPendingBatches()
     {
         QTemporaryDir root;
@@ -1585,6 +1631,189 @@ private slots:
         QVERIFY(log.commitStaged("job"));
         QVERIFY(log.replay());
         QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{"second-ending"});
+    }
+
+    void activityDropsBatchOfCancelledJob_data()
+    {
+        QTest::addColumn<bool>("legacy");
+        QTest::newRow("own-file") << false;
+        QTest::newRow("single-file") << true;
+    }
+
+    void activityDropsBatchOfCancelledJob()
+    {
+        QFETCH(bool, legacy);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        // The job staged one ending, could not save it, and was then cancelled.
+        const QJsonArray rows{cleanupRow("job", 1)};
+        if (legacy) QVERIFY(OwnedDirectory(root.filePath("activity")).replace(".pending",
+            QJsonDocument(QJsonObject{{"schema", 1}, {"job", "job"}, {"records", rows}}).toJson()));
+        else QVERIFY(log.stage("job", rows));
+        const QJsonObject jobs{{"job", QJsonObject{{"kind", "prune"}, {"state", "cancelled"}, {"finishedAt", 1}}}};
+        QVERIFY(log.recoverStaged(jobs));
+        QVERIFY(log.page(0, 10).rows.isEmpty());
+        for (const auto &name : activityFiles(root.path()).keys()) QVERIFY2(!name.startsWith(".pending"), qPrintable(name));
+    }
+
+    void activityImportReportsRowsBeforeItsFailure()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const QJsonObject jobs{{"job", QJsonObject{{"kind", "refresh"}, {"state", "succeeded"}, {"finishedAt", 1}}}};
+        const auto marker = root.filePath("activity/.seeded");
+        QVERIFY(QDir().mkdir(marker));
+        bool changed = false;
+        QVERIFY(!log.seedFrom(jobs, {}, &changed));
+        QCOMPARE(activityReceipts(log.page(0, 10).rows), QStringList{"job"});
+        QVERIFY(changed);
+        QVERIFY(QDir().rmdir(marker));
+        changed = false;
+        QVERIFY(log.seedFrom(jobs, {}, &changed));
+        QVERIFY(!changed);
+        QCOMPARE(log.page(0, 10).rows.size(), 1);
+    }
+
+    void activityKeepsClipKeysOfOldReceipts()
+    {
+        const auto keys = [](const QJsonArray &clips, const QJsonArray &downloaded) {
+            QStringList result;
+            const auto rows = ActivityLog::fromJob("job", {{"kind", "manual"}, {"state", "succeeded"}, {"finishedAt", 1},
+                {"downloadedClips", clips}, {"downloadedKeys", downloaded}}, {}, true);
+            for (const auto &clip : rows.last().toObject().value("clips").toArray()) result.append(clip.toObject().value("key").toString());
+            return result;
+        };
+        const QJsonObject first{{"title", "One"}, {"sourceId", "fixture"}}, second{{"title", "Two"}, {"sourceId", "fixture"}};
+        QCOMPARE(keys({first, second}, {"a", "b"}), (QStringList{"a", "b"}));
+        auto named = second;
+        named["key"] = "own";
+        QCOMPARE(keys({first, named}, {"a", "b"}), (QStringList{"a", "own"}));
+        // Without one key per clip, no key can be told from another.
+        QCOMPARE(keys({first, second}, {"a"}), (QStringList{"", ""}));
+    }
+
+    void activityNamesASourceCalledCache()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const auto report = [&](const QString &id, qint64 at, const QJsonObject &results) {
+            for (const auto &row : ActivityLog::fromJob(id, {{"kind", "observation"}, {"finishedAt", at}, {"scopedResults", results}}, {{"cache", "Mine"}}))
+                if (!log.append(row.toObject())) return false;
+            return true;
+        };
+        QVERIFY(report("failed", 1, {{"mine", QJsonObject{{"sourceId", "cache"}, {"code", "HttpError"}, {"outcome", "connection-failed"}}},
+            {"other", QJsonObject{{"sourceId", "other"}, {"code", "DiskPressure"}, {"outcome", "disk-full"}}}}));
+        const auto row = [&](const QString &outcome) {
+            for (const auto &value : log.page(0, 10).rows)
+                if (value.toObject().value("outcome") == outcome) return value.toObject();
+            return QJsonObject{};
+        };
+        QCOMPARE(row("connection-failed").value("sourceIds").toArray(), QJsonArray{"cache"});
+        QCOMPARE(row("connection-failed").value("sourceNames").toArray(), QJsonArray{"Mine"});
+        QCOMPARE(row("disk-full").value("sourceIds"), QJsonValue(QJsonArray{}));
+        QVERIFY(report("recovered", 2, {{"mine", QJsonObject{{"sourceId", "cache"}, {"code", "Success"}, {"outcome", "ready"}}}}));
+        QCOMPARE(row("connection-failed").value("open"), false);
+        QCOMPARE(row("disk-full").value("open"), true);
+    }
+
+    void activityResolvesSharedProblemPerSource()
+    {
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        QVERIFY(log.seedFrom({{"old", QJsonObject{{"kind", "refresh"}, {"state", "failed"}, {"finishedAt", 1}, {"errorCode", "TransferFailed"},
+            {"errors", QJsonObject{{"one", "HttpError"}, {"two", "HttpError"}}}}}}));
+        const auto incident = [&] {
+            const auto rows = log.page(0, 10).rows;
+            return rows.size() == 1 ? rows.first().toObject() : QJsonObject{};
+        };
+        const auto recovered = [&](const QString &source, qint64 at) {
+            const QJsonObject result{{"sourceId", source}, {"code", "Success"}, {"outcome", "ready"}};
+            for (const auto &row : ActivityLog::fromJob("check-" + source, {{"kind", "observation"}, {"state", "succeeded"},
+                     {"finishedAt", at}, {"scopedResults", QJsonObject{{source + "-manifest", result}}}}))
+                if (!log.append(row.toObject())) return false;
+            return true;
+        };
+        const QJsonArray both{"one", "two"};
+        QCOMPARE(incident().value("scope").toArray(), both);
+        QVERIFY(recovered("unrelated", 2));
+        QCOMPARE(incident().value("scope").toArray(), both);
+        QVERIFY(recovered("one", 3));
+        QCOMPARE(incident().value("scope").toArray(), QJsonArray{"two"});
+        QCOMPARE(incident().value("open"), true);
+        QVERIFY(recovered("two", 4));
+        QCOMPARE(incident().value("open"), false);
+        QCOMPARE(incident().value("sourceIds").toArray(), both); // What happened stays recorded.
+    }
+
+    void activityRetriesOverCapRow_data()
+    {
+        QTest::addColumn<bool>("late");
+        QTest::newRow("not written") << false;
+        QTest::newRow("written but not synchronized") << true;
+    }
+
+    void activityRetriesOverCapRow()
+    {
+        QFETCH(bool, late);
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "two"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [] { return 100000; });
+        queue.start();
+        const auto seed = queue.acquire(); QTRY_VERIFY(ended(queue, seed));
+        QCOMPARE(cache.entries().size(), 2);
+        const auto overCap = [&] {
+            QJsonArray rows;
+            for (const auto &value : ActivityLog(paths.state).page(0, 500).rows)
+                if (value.toObject().value("reason") == "OverCap") rows.append(value);
+            return rows;
+        };
+        // A reader keeps the cache over its cap while Activity cannot be written.
+        auto reader = std::make_unique<ContentSnapshot>(paths.cache); QVERIFY(reader->valid());
+        const auto metadata = paths.state + "/activity/state.json", parked = directory.filePath("parked");
+        const auto cap = cache.usage().bytes - media.size() / 2;
+        const auto lowerCap = [&] {
+            const bool updated = config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", qint64(cap)}}}}).ok();
+            queue.evaluate();
+            return updated;
+        };
+        if (late) {
+            // The row is in place, but its directory cannot be synchronized.
+            // The log is locked by then, so look at its files.
+            int faults = 0;
+            const auto written = [&] {
+                QDirIterator files(paths.state + "/activity", QDir::Files);
+                while (files.hasNext()) {
+                    QFile file(files.next());
+                    if (file.open(QIODevice::ReadOnly) && file.readAll().contains("OverCap")) return true;
+                }
+                return false;
+            };
+            const SyncFault fault([&](int fd) {
+                return QFile::symLinkTarget("/proc/self/fd/" + QString::number(fd)) == paths.state + "/activity"
+                    && written() && ++faults;
+            });
+            QVERIFY(lowerCap());
+            QVERIFY(faults > 0);
+        } else {
+            QVERIFY(QFile::rename(metadata, parked) && QDir().mkdir(metadata));
+            QVERIFY(lowerCap());
+            QVERIFY(QDir().rmdir(metadata) && QFile::rename(parked, metadata));
+        }
+        QVERIFY(cache.usage().bytes > cap);
+        QCOMPARE(overCap().isEmpty(), !late);
+
+        for (int i = 0; i < 3; ++i) queue.evaluate();
+        QCOMPARE(overCap().size(), 1);
+        QCOMPARE(overCap().first().toObject().value("open"), true);
+        QCOMPARE(overCap().first().toObject().value("count"), 1);
+        reader.reset();
+        queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 1);
+        QCOMPARE(overCap().size(), 1);
+        QCOMPARE(overCap().first().toObject().value("open"), false);
     }
 
     void activityClearKeepsOnlyUncommittedBatches()
@@ -2193,6 +2422,23 @@ private slots:
         QCOMPARE(cache.metadata("committed.json"), receipt);
         QCOMPARE(OwnedDirectory(paths.cache).read(relative, 1000000), bytes);
         QCOMPARE(ContentSnapshot(paths.cache).entries().size(), 1);
+    }
+    void clipListUsesTheReadableInventory()
+    {
+        QTemporaryDir directory; HttpFixture server;
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths);
+        CacheStore writer(paths.cache); writer.configure(1000000, 0);
+        const auto clip = rep(server.url("/clip.mp4"));
+        QVERIFY(seedQueueClip(writer, clip, 1));
+        CacheStore blocked(paths.cache); QVERIFY(!blocked.valid());
+        PlannerState state(paths.state, [] { return 100000; }, [] { return 0; });
+        CompanionService service(config, QDBusConnection::sessionBus()); service.bind(&state, &blocked, nullptr, nullptr);
+        QCOMPARE(service.readyClips(), uint(1));
+        const auto clips = service.ListClips();
+        QCOMPARE(clips.size(), 1);
+        QCOMPARE(clips.first().value("key").toString(), clip.key);
+        QCOMPARE(clips.first().value("bytes").toULongLong(), qulonglong(media.size()));
     }
     void requestDeadlines()
     {
@@ -4451,6 +4697,46 @@ private slots:
         QCOMPARE(jobs.size(), 1);
     }
 
+    void queueForgetsFailureOfSourceThatAnswered_data()
+    {
+        QTest::addColumn<bool>("job");
+        QTest::newRow("observation") << false;
+        QTest::newRow("refresh-job") << true;
+    }
+
+    void queueForgetsFailureOfSourceThatAnswered()
+    {
+        QFETCH(bool, job);
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "too-large"});
+        server.bodies["/too-large.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [&now] { return now; });
+        queue.start(); QTRY_COMPARE(queue.outcome(), "cache-full");
+        server.modes["/fixture.json"] = "retry";
+        for (int i = 0; i < 2; ++i) { now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now); }
+        QCOMPARE(queue.outcome(), "connection-failed");
+
+        // The source is back, with a catalogue that the full cache cannot take.
+        auto assets = QJsonDocument::fromJson(manifest({"one", "too-large"})).object().value("assets").toArray();
+        assets.append(QJsonObject{{"id", "excluded"}, {"url-4K-SDR", "excluded.mp4"},
+            {"pointsOfInterest", QJsonObject{{"0", QString(230000, 'x')}}}});
+        server.bodies["/fixture.json"] = QJsonDocument(QJsonObject{{"assets", assets}}).toJson();
+        server.modes["/fixture.json"] = "full";
+        now += 3600;
+        if (job) {
+            const auto id = queue.refresh(); QTRY_VERIFY(ended(queue, id));
+            QCOMPARE(queue.job(id).value("sourceResults").toObject().value("fixture").toObject().value("code"), "CacheFull");
+        }
+        queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QCOMPARE(queue.outcome(), "cache-full");
+        QCOMPARE(queue.deferReason(), "CacheFull");
+    }
+
     void queueRetiresManifestObservation_data()
     {
         QTest::addColumn<QString>("change");
@@ -4652,9 +4938,57 @@ private slots:
         transfer.start();
         QTRY_COMPARE(done.size(), 1);
         QCOMPARE(transfer.error(), QString("DiskPressure"));
-        QCOMPARE(transfer.requiredDiskBytes(), quint64(8192));
+        QCOMPARE(transfer.requiredDiskBytes(), quint64(4 * 4096)); // Every file of the publication.
         QVERIFY(cache.usage().safe);
         QVERIFY(cache.entries().isEmpty());
+    }
+
+    void queueRetriesPublicationWhenAllOfItFits()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        const quint64 unit = 8192;
+        const auto allocated = [&] {
+            quint64 total = 0;
+            QDirIterator files(paths.cache, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            while (files.hasNext()) { files.next(); total += allocatedBytes(files.fileInfo().size(), unit); }
+            return total;
+        };
+        quint64 disk = 1000 * unit;
+        bool taken = false;
+        ConfigRepository config(paths); HttpTransport network;
+        CacheStore cache(paths.cache, std::nullopt, [&](const QString &step) {
+            if (step != "prepared" || std::exchange(taken, true)) return;
+            // Another program leaves room for the receipt and two of the three index files.
+            disk = allocated() + 2 * unit;
+        });
+        diskFixtureRoot = paths.cache;
+        diskFixtureAllocationUnit = unit;
+        diskFixtureAvailable = [&] { return disk - std::min(disk, allocated()); };
+        const auto reset = qScopeGuard([] { diskFixtureRoot.clear(); diskFixtureAllocationUnit = 1; diskFixtureAvailable = {}; });
+        const qint64 now = 100000;
+        PlannerState state(paths.state, [now] { return now; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QCOMPARE(jobs.size(), 1);
+        const auto first = jobs.first().first().toString();
+        QTRY_VERIFY(ended(queue, first));
+        QVERIFY(taken);
+        QCOMPARE(queue.job(first).value("errorCode"), "DiskPressure");
+        QCOMPARE(cache.diskAvailable(), 3 * unit); // The rollback returned the receipt and the index.
+        const auto requests = server.requests.size();
+        for (const auto space : {3 * unit, 4 * unit - 1}) {
+            disk = allocated() + space;
+            for (int i = 0; i < 5; ++i) { queue.evaluate(); queue.ensure(); }
+            QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), requests);
+            QCOMPARE(queue.deferReason(), "DiskPressure");
+        }
+        disk = allocated() + 4 * unit;
+        queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 1);
+        QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 2);
     }
 
     void queueRetriesStorageFailureWithCapacity_data()
@@ -4921,6 +5255,77 @@ private slots:
         QTRY_COMPARE(cache.entries().size(), 1);
         QVERIFY(cache.usage().bytes <= cap);
         QCOMPARE(overCap().value("open"), false);
+    }
+
+    void queueCapDeferralOutlastsFreeSpaceChanges()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "large"});
+        server.bodies["/large.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        const qint64 now = 100000;
+        PlannerState state(paths.state, [now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheFull");
+        QCOMPARE(cache.entries().size(), 1); QCOMPARE(jobs.size(), 1);
+        const auto requests = server.requests.size();
+        diskFixtureRoot = paths.cache;
+        const auto clearDiskFixture = qScopeGuard([] { diskFixtureRoot.clear(); });
+        // The cap blocks the clip, so free space alone changes nothing.
+        for (const quint64 space : {1000000, 0, 1000000, 4096}) {
+            diskFixtureBytes = space;
+            queue.evaluate(); queue.ensure();
+            QCOMPARE(queue.deferReason(), "CacheFull"); QCOMPARE(queue.outcome(), "cache-full");
+            QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), requests);
+        }
+        // Once the cap allows it, the drive is what blocks it.
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 1000000}}}}).ok());
+        QTRY_COMPARE(queue.deferReason(), "DiskPressure"); QCOMPARE(queue.outcome(), "disk-full");
+        QCOMPARE(jobs.size(), 2);
+        for (const quint64 space : {4096, 100000}) {
+            diskFixtureBytes = space;
+            queue.evaluate(); queue.ensure();
+            QCOMPARE(queue.deferReason(), "DiskPressure"); QCOMPARE(jobs.size(), 2);
+        }
+        diskFixtureBytes = 1000000;
+        queue.evaluate();
+        QTRY_COMPARE(cache.entries().size(), 2); QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 3);
+    }
+
+    void queueDefersUnknownLengthOverflowOnce()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        server.bodies["/one.mp4"] = QByteArray(300000, 'x');
+        server.modes["/one.mp4"] = "chunked"; // No request tells its length.
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        const qint64 now = 100000;
+        PlannerState state(paths.state, [now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 100000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [now] { return now; });
+        QSignalSpy jobs(&queue, &TransferQueue::jobAdded);
+        queue.start(); QTRY_COMPARE(queue.deferReason(), "CacheTooSmall");
+        QCOMPARE(queue.status(), "deferred"); QCOMPARE(queue.outcome(), "storage-limit");
+        QCOMPARE(jobs.size(), 1);
+        QCOMPARE(queue.job(jobs.first().first().toString()).value("totalKnown"), false);
+        QVERIFY(cache.usage().bytes <= 100000); QVERIFY(cache.entries().isEmpty());
+        const auto requests = server.requests.size();
+        for (int i = 0; i < 10; ++i) { queue.evaluate(); queue.ensure(); }
+        QCOMPARE(jobs.size(), 1); QCOMPARE(server.requests.size(), requests);
+        const auto rows = ActivityLog(paths.state).page(0, 10).rows;
+        QCOMPARE(std::count_if(rows.begin(), rows.end(), [](const QJsonValue &row) {
+            return row.toObject().value("outcome") == "storage-limit" && row.toObject().value("count") == 1;
+        }), 1);
+
+        server.bodies["/one.mp4"] = media;
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 1000000}}}}).ok());
+        QTRY_COMPARE(cache.entries().size(), 1); QTRY_COMPARE(queue.status(), "idle");
+        QCOMPARE(jobs.size(), 2);
     }
 
     void queueCapacityReaderWake()

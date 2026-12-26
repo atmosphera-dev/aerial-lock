@@ -86,7 +86,7 @@ private:
     void observeManifests();
     void nextObservation();
     void finishObservation(const QJsonObject &source, const QString &key, const QList<Representation> &before);
-    void recordObservationActivity(const QJsonObject &receipt);
+    bool recordObservationActivity(const QString &observation, const QJsonObject &receipt);
     void observeOverCap(bool blocked);
     bool flushObservationCheck();
     bool reconcile();
@@ -148,6 +148,7 @@ private:
     std::optional<QJsonObject> cachedWakeSettings;
     QJsonObject observationSettings;
     std::optional<bool> overCapObserved;
+    QString overCapObservation; // The change that is not recorded yet.
     bool observationCheckPending = false, useCachedManifest = false;
     bool running = false, scheduled = false, invalidated = false;
     bool lastAcquisitionAllowed;
