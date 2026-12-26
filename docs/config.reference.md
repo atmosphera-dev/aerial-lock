@@ -63,6 +63,7 @@ In Settings, Lock screen > Message previews the current draft immediately.
 Text saves 600 ms after the last keystroke, on focus loss or on leaving the page,
 never during IME composition. Closing immediately after typing flushes the draft
 through the normal unsaved-edits guard.
+In Settings, choose when the message shows before typing a hint, because the text saves as you type.
 
 `lockScreen.message.show` defaults to `always`:
 
@@ -79,8 +80,7 @@ through the normal unsaved-edits guard.
 ```
 
 ```sh
-aerialctl config set lockScreen.message.text '"Authorized users only\nContact the owner"'
-aerialctl config set lockScreen.message.show '"after-failure"'
+aerialctl config set lockScreen.message '{"text": "Authorized users only\nContact the owner", "show": "after-failure"}'
 ```
 
 Only PAM Failed and MaxTries count as rejections, not timeouts, errors or a
