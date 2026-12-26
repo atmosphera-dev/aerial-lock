@@ -133,6 +133,9 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     rateExpiry.setSingleShot(true);
     rateExpiry.setTimerType(Qt::PreciseTimer);
     connect(&rateExpiry, &QTimer::timeout, this, &SettingsController::changed);
+    messageSave.setSingleShot(true);
+    messageSave.setInterval(600);
+    connect(&messageSave, &QTimer::timeout, this, &SettingsController::flushMessageDraft);
     connect(&colorEditorSession, &ColorSession::changed, this, &SettingsController::unsavedEditsChanged);
     sourceController.bindEdits([this](const QJsonArray &array, EditBase base) {
         if (panel() != "settings") return QString("Repair the settings file before saving sources.");
@@ -594,6 +597,12 @@ QJsonObject SettingsController::projectedDetails() const
     return details;
 }
 
+QJsonObject SettingsController::projectedMessage() const
+{
+    return {{"text", QJsonValue::fromVariant(projectEdit("lockScreen.message.text").value("value"))},
+        {"show", QJsonValue::fromVariant(projectEdit("lockScreen.message.show").value("value"))}};
+}
+
 QVariantMap SettingsController::themePreview(const QString &theme, const QDateTime &at) const
 {
     const auto rows = themeCatalog.rows();
@@ -610,6 +619,7 @@ QVariantMap SettingsController::themePreview(const QString &theme, const QDateTi
     const auto fallback = fallbackBackgroundControl(projectEdit("fallbackBackground")).value("preview").toUrl();
     auto lock = snapshot.effective.value("lockScreen").toObject();
     lock["details"] = projectedDetails();
+    lock["message"] = projectedMessage();
     lock["clockFonts"] = QJsonObject{{themeId(theme), clockFont(theme)}};
     const auto power = projectEdit("powerActions.enabled").value("value").toBool();
     const QJsonObject projected{{"lockScreen", lock}, {"powerActions", QJsonObject{{"enabled", power}}}};
@@ -663,6 +673,7 @@ QVariantMap SettingsController::projectEdit(const QString &key) const
     if (inFlight) value = activeEdit->edit.solidColor ? saved : activeEdit->edit.value;
     const auto next = queued.constFind(key);
     if (next != queued.cend()) value = next->solidColor ? saved : next->value;
+    if (messageDraft && messageDraft->key == key) value = messageDraft->value;
     if (key == "fallbackBackground") {
         auto merged = saved.toMap();
         const auto patch = value.toMap();
@@ -726,6 +737,7 @@ void SettingsController::advanceEditBaselines(const Edit &edit, const EditBase &
         else base = fresh;
     };
     if (queued.contains(edit.key)) advance(queued[edit.key].base);
+    if (messageDraft && messageDraft->key == edit.key) advance(messageDraft->base);
     if (edit.key == "fallbackBackground" && imageRequest && !(imageRequestBase != edit.base))
         advance(imageRequestBase);
 }
@@ -741,6 +753,7 @@ QVariantMap SettingsController::controls() const
         "theme", "randomTheme", "backgroundColor", "fallbackBackground", "powerActions.enabled", "ignoreLeadingSpaces", "idle.timeoutSeconds", "idle.respectInhibitors", "idle.lockOnSuspend", "idle.logindLockUnlock",
         "lockScreen.details.enabled", "lockScreen.details.name.show", "lockScreen.details.name.position",
         "lockScreen.details.caption.show", "lockScreen.details.caption.position", "lockScreen.details.source",
+        "lockScreen.message.text", "lockScreen.message.show",
         "lockScreen.matchDesktopAppearance", "lockScreen.video.enabled", "lockScreen.video.onBattery", "lockScreen.video.stillOnBattery",
         "formats.region", "formats.clock", "formats.sizes"};
     for (const auto &key : keys) {
@@ -980,6 +993,25 @@ void SettingsController::edit(const QString &key, const QVariant &value)
         ? QVariant(value.toBool() ? QVariantList{1080, 2160} : QVariantList{1080}) : value;
     enqueueEdit(key, sent, editBase(key));
 }
+void SettingsController::updateMessageDraft(const QString &text, bool composing)
+{
+    messageComposing = composing;
+    messageSave.stop();
+    const QString key = "lockScreen.message.text";
+    if (!messageDraft && projectEdit(key).value("value").toString() == text) return;
+    if (messageDraft) messageDraft->value = text;
+    else messageDraft = Edit{key, text, editBase(key), {}};
+    if (!messageComposing) messageSave.start();
+    emit changed();
+}
+void SettingsController::flushMessageDraft()
+{
+    if (!messageDraft || messageComposing) return;
+    messageSave.stop();
+    const auto draft = *messageDraft;
+    messageDraft.reset();
+    enqueueEdit(draft.key, draft.value, draft.base);
+}
 QString SettingsController::enqueueEdit(const QString &key, const QVariant &value, EditBase base,
                                         std::optional<SolidColorEdit> solidColor)
 {
@@ -1046,10 +1078,11 @@ bool SettingsController::canStartService() const
 }
 bool SettingsController::hasUnsavedEdits() const
 {
-    return colorEditorSession.dirty() || sourceController.sheetOpen() || activeEdit || !queued.isEmpty() || !unresolved.isEmpty();
+    return messageDraft || colorEditorSession.dirty() || sourceController.sheetOpen() || activeEdit || !queued.isEmpty() || !unresolved.isEmpty();
 }
 bool SettingsController::requestWindowClose()
 {
+    flushMessageDraft();
     if (trayKeepsAlive || !hasUnsavedEdits()) return true;
     emit discardConfirmationRequested();
     return false;

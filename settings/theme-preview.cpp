@@ -18,6 +18,7 @@ QVariantMap ThemePreview::build(const QString &bundle, const QJsonObject &settin
         {"clipName", clip.value("name")}, {"sourceName", clip.value("sourceName")}, {"hasVideo", !clip.isEmpty()},
         {"poi", QVariantMap{{"text", clip.value("posterCaption").toString()}}},
         {"details", details.toVariantMap()}, {"clockFonts", lock.value("clockFonts").toObject().toVariantMap()},
+        {"message", lock.value("message").toObject().toVariantMap()},
         {"clock", QVariantMap{{"now", now}, {"hours", formats.hoursText(now.time(), !formats.use12Hour())},
             {"minutes", formats.minutesText(now.time())}, {"meridiem", formats.meridiemText(now.time())}, {"use12Hour", formats.use12Hour()},
             {"timeText", formats.timeText(now.time())}, {"longDate", formats.longDateText(now.date())},

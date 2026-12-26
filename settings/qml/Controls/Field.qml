@@ -47,22 +47,14 @@ ColumnLayout {
         }
         // Passive observation: native TextField retains click/selection ownership.
         TapHandler { id: feedbackPress; gesturePolicy: TapHandler.DragThreshold }
-        background: Rectangle {
-            id: surface
-            radius: 9
-            color: edit.enabled ? Viewfinder.raised : Viewfinder.disabledFill
-            border.width: 1
-            border.color: root.error ? (edit.enabled ? Viewfinder.rec : Viewfinder.disabledError)
-                                    : (edit.enabled ? Viewfinder.line : Viewfinder.disabledLine)
-            StateLayer {
-                surfaceRadius: surface.radius
-                outlineWidth: surface.border.width
-                ink: edit.color
-                hovered: edit.hovered
-                pressed: feedbackPress.pressed
-                focusVisible: edit.activeFocus && edit.focusReason !== Qt.MouseFocusReason
-            }
-            FocusRing { shown: edit.activeFocus && (!root.inlineError || edit.focusReason !== Qt.MouseFocusReason) }
+        background: FieldSurface {
+            controlEnabled: edit.enabled
+            hasError: root.error.length > 0
+            ink: edit.color
+            hovered: edit.hovered
+            pressed: feedbackPress.pressed
+            focusVisible: edit.activeFocus && edit.focusReason !== Qt.MouseFocusReason
+            ringShown: edit.activeFocus && (!root.inlineError || edit.focusReason !== Qt.MouseFocusReason)
         }
     }
     Txt { Layout.fillWidth: true; visible: !root.inlineError && text.length > 0; text: root.error; color: Viewfinder.rec; font.pixelSize: 13 }

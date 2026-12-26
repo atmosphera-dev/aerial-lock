@@ -59,6 +59,10 @@ final compare/rename; atomic replacement is not filesystem compare-and-swap.
 text wraps to at most four lines and then elides on the right. There is no
 length limit in configuration. Empty or whitespace-only text occupies no space.
 With text set, each theme reserves its space so showing it never moves the field.
+In Settings, Lock screen > Message previews the current draft immediately.
+Text saves 600 ms after the last keystroke, on focus loss or on leaving the page,
+never during IME composition. Closing immediately after typing flushes the draft
+through the normal unsaved-edits guard.
 
 `lockScreen.message.show` defaults to `always`:
 

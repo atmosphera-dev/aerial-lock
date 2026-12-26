@@ -42,6 +42,8 @@ ViewPage {
     readonly property color backgroundColor: controls.backgroundColor?.color ?? "black"
     readonly property string fallbackMode: controls.fallbackBackground?.value?.mode ?? ""
     readonly property bool detailsEnabled: controls["lockScreen.details.enabled"]?.on ?? true
+    readonly property string messageText: controls["lockScreen.message.text"]?.value ?? ""
+    readonly property string messageShow: controls["lockScreen.message.show"]?.value ?? "always"
     readonly property var backgroundFacts: controls.fallbackBackground ?? ({})
     readonly property var videoFacts: Chain.previewVideoFacts(controller.videoInventory)
     readonly property bool playVideo: controls["lockScreen.video.enabled"]?.on ?? true
@@ -79,6 +81,7 @@ ViewPage {
         const backdrop = video && (detail.poster || chosen.stillPath) ? (detail.poster || fileImage(chosen.stillPath))
             : pictureUrl(chain.picture)
         return Object.assign({}, fixture, {backdrop, hasVideo: video || showsStill,
+            message: {text: root.messageText, show: root.messageShow},
             clipName: chosen.name ?? "", sourceName: chosen.sourceName ?? "", poi: {text: detail.posterCaption ?? ""}})
     }
     function stepDetail(kind: string): string {
@@ -164,7 +167,10 @@ ViewPage {
     onLiveChanged: updatePreviewTime()
     Component.onCompleted: sampleTime = clockTime
     // Wallpaper refresh emits changed; do not re-enter the visibility binding.
-    onVisibleChanged: if (root.visible) Qt.callLater(root.refreshWhenVisible)
+    onVisibleChanged: {
+        if (root.visible) Qt.callLater(root.refreshWhenVisible)
+        else root.controller.flushMessageDraft()
+    }
     Timer { interval: 5000; running: root.visible; repeat: true; onTriggered: root.controller.refreshVideoInventory() }
     onIdleSecondsChanged: if (idleSeconds > 0) savedIdleSeconds = idleSeconds
     function idleDuration(seconds: real): string {
@@ -403,6 +409,58 @@ ViewPage {
                 }
             }
         }
+    }
+    LockPanel {
+        objectName: "messagePanel"
+        Layout.fillWidth: true
+        VF.Readout { text: qsTr("Message"); Layout.fillWidth: true }
+        VF.TextBox {
+            id: messageBox
+            objectName: "messageTextBox"
+            Layout.fillWidth: true
+            label: qsTr("Message")
+            placeholderText: qsTr("Authorized users only")
+            text: root.messageText
+            readOnly: root.controller.panel !== "settings" || root.controller.reconnecting
+            error: root.controls["lockScreen.message.text"]?.error ?? ""
+            onDraftChanged: {
+                if (text !== root.messageText)
+                    root.controller.updateMessageDraft(text, inputMethodComposing)
+            }
+            onCompositionChanged: {
+                root.controller.updateMessageDraft(text, inputMethodComposing)
+                if (!editorActiveFocus || !root.visible) root.controller.flushMessageDraft()
+            }
+            onEditingFinished: root.controller.flushMessageDraft()
+        }
+        VF.SaveError { objectName: "messageTextSaveError"; text: root.controls["lockScreen.message.text"]?.error ?? "" }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: root.compact ? 2 : 3
+            columnSpacing: 8
+            rowSpacing: 6
+            enabled: root.controller.panel === "settings" && !root.controller.reconnecting
+            C.ButtonGroup { id: messageGroup }
+            Repeater {
+                model: [
+                    {value: "off", title: qsTr("Off")},
+                    {value: "always", title: qsTr("Always")},
+                    {value: "with-field", title: qsTr("With password box")},
+                    {value: "typing", title: qsTr("While typing")},
+                    {value: "after-failure", title: qsTr("After a wrong password")}
+                ]
+                VF.ChoiceTile {
+                    required property var modelData
+                    objectName: "messageShow_" + modelData.value
+                    Layout.fillWidth: true
+                    text: modelData.title
+                    C.ButtonGroup.group: messageGroup
+                    checked: root.messageShow === modelData.value
+                    onClicked: root.controller.edit("lockScreen.message.show", modelData.value)
+                }
+            }
+        }
+        VF.SaveError { objectName: "messageShowSaveError"; text: root.controls["lockScreen.message.show"]?.error ?? "" }
     }
     LockPanel {
         objectName: "backgroundPanel"

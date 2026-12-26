@@ -43,6 +43,145 @@ Item {
             }
         }
 
+        function messageEditor() {
+            const editor = findChild(findChild(lock, "messageTextBox"), "textBoxEditor")
+            verify(editor !== null)
+            return editor
+        }
+        function writeMessage(value) {
+            const editor = messageEditor()
+            reveal(editor)
+            editor.forceActiveFocus(Qt.TabFocusReason)
+            editor.selectAll()
+            for (const character of value) {
+                if (character === "\n") keyClick(Qt.Key_Return)
+                else keyClick(character)
+            }
+            return editor
+        }
+        function test_message_focus_ring_outside_scrolling_clip() {
+            const box = findChild(lock, "messageTextBox")
+            const editor = messageEditor()
+            reveal(editor)
+            editor.forceActiveFocus(Qt.TabFocusReason)
+            const ring = findChild(box.background, "focusRing")
+            verify(ring !== null)
+            tryCompare(ring, "visible", true)
+            verify(box.contentItem.clip, "scrolling text is clipped")
+            let ancestor = ring.parent
+            while (ancestor && ancestor !== box.parent) {
+                verify(!ancestor.clip, "focus ring has no clipping ancestor inside the control")
+                ancestor = ancestor.parent
+            }
+            compare(ancestor, box.parent)
+        }
+        function test_message_draft_preview_and_saving() {
+            const key = "lockScreen.message.text"
+            const savedText = Harness.controls[key].value
+            const savedShow = Harness.controls["lockScreen.message.show"].value
+            try {
+                const editor = writeMessage("Authorized users only\nContact owner")
+                compare(lock.selectedFixture.message.text, editor.text, "preview follows the last keystroke")
+                tryVerify(() => Harness.saved(key) === editor.text, 5000, "debounced save reads back")
+                const next = writeMessage("Saved on focus loss")
+                keyClick(Qt.Key_Tab)
+                verify(!next.activeFocus, "Tab leaves the multi-line box")
+                compare(next.text, "Saved on focus loss", "Tab does not insert text")
+                keyClick(Qt.Key_Backtab)
+                verify(next.activeFocus, "Backtab returns to the multi-line box")
+                keyClick(Qt.Key_Backtab)
+                verify(!next.activeFocus, "Backtab leaves the multi-line box backwards")
+                tryVerify(() => Harness.saved(key) === "Saved on focus loss")
+                writeMessage("Saved when hidden")
+                lock.visible = false
+                tryVerify(() => Harness.saved(key) === "Saved when hidden")
+                lock.visible = true
+                writeMessage("Saved on close")
+                verify(!Harness.requestWindowClose(), "immediate close flushes and guards the pending write")
+                tryVerify(() => Harness.saved(key) === "Saved on close" && !Harness.hasUnsavedEdits)
+            } finally {
+                lock.visible = true
+                Harness.edit(key, savedText)
+                Harness.edit("lockScreen.message.show", savedShow)
+                tryVerify(() => !Harness.hasUnsavedEdits)
+            }
+        }
+        function test_message_external_changes_keep_draft() {
+            const key = "lockScreen.message.text"
+            const saved = Harness.controls[key].value
+            try {
+                // The real controller's composition gate makes this deterministic
+                // without a race against the debounce interval.
+                Harness.updateMessageDraft("Unsaved local text", true)
+                Harness.externalEdit(key, '"External edit"')
+                tryVerify(() => Harness.saved(key) === "External edit")
+                compare(messageEditor().text, "Unsaved local text")
+                compare(lock.selectedFixture.message.text, "Unsaved local text")
+                Harness.flushMessageDraft()
+                compare(Harness.saved(key), "External edit", "no save during composition")
+                Harness.updateMessageDraft("Unsaved local text", false)
+                Harness.flushMessageDraft()
+                tryVerify(() => Harness.controls[key].error.length > 0)
+                compare(findChild(lock, "messageTextSaveError").text, Harness.controls[key].error)
+                compare(messageEditor().text, "Unsaved local text")
+                Harness.edit(key, "Local retry")
+                tryVerify(() => Harness.saved(key) === "Local retry" && !Harness.hasUnsavedEdits)
+                Harness.externalEdit(key, '"Clean external edit"')
+                tryCompare(messageEditor(), "text", "Clean external edit")
+            } finally {
+                Harness.updateMessageDraft(Harness.controls[key].value, false)
+                Harness.flushMessageDraft()
+                Harness.edit(key, saved)
+                tryVerify(() => !Harness.hasUnsavedEdits)
+            }
+        }
+        function test_message_choices_and_preview_samples() {
+            const key = "lockScreen.message.show"
+            const savedShow = Harness.controls[key].value
+            const savedText = Harness.controls["lockScreen.message.text"].value
+            const savedTheme = Harness.controls.theme.value
+            const savedRandom = Harness.controls.randomTheme.on
+            try {
+                Harness.edit("randomTheme", false)
+                Harness.edit("theme", "Minimal.qml")
+                Harness.edit("lockScreen.message.text", "Contact\nOwner")
+                tryVerify(() => !Harness.hasUnsavedEdits)
+                for (const show of ["off", "typing", "always", "after-failure", "with-field", "always"]) {
+                    const tile = findChild(lock, "messageShow_" + show)
+                    reveal(tile)
+                    mouseClick(tile)
+                    tryVerify(() => Harness.saved(key) === show && !Harness.hasUnsavedEdits)
+                    compare(lock.selectedFixture.message.show, show)
+                    const preview = findChild(lock, "lockLivePreview")
+                    tryVerify(() => preview.ready)
+                    const scene = preview.loadedScene
+                    const sampleField = findChild(scene.loadedTheme, "authField")
+                    const sampleMessage = findChild(scene.loadedTheme, "lockMessage")
+                    verify(sampleField !== null && sampleMessage !== null)
+                    const sample = sampleField.context
+                    tryCompare(sample.auth.input, "text", show === "typing" || show === "with-field" ? "sample" : "")
+                    const native = findChild(sampleField, "authNativeInput")
+                    verify(native !== null)
+                    tryCompare(native, "text", show === "typing" || show === "with-field" ? "sample" : "")
+                    compare(native.displayText.length, show === "typing" || show === "with-field" ? 6 : 0,
+                        "native preview editor repaints the sample dots in both directions")
+                    compare(sample.auth.passwordRejected, show === "after-failure")
+                    compare(sample.auth.isError, show === "after-failure")
+                    compare(sample.auth.status, show === "after-failure" ? sample.labels.authFailed : "")
+                    compare(findChild(scene.loadedTheme, "statusText").text,
+                        show === "after-failure" ? sample.labels.authFailed : "")
+                    compare(sampleMessage.shown, show !== "off")
+                    verify(!scene.enabled, "preview remains non-interactive")
+                }
+            } finally {
+                Harness.edit("theme", savedTheme)
+                Harness.edit("randomTheme", savedRandom)
+                Harness.edit("lockScreen.message.text", savedText)
+                Harness.edit(key, savedShow)
+                tryVerify(() => !Harness.hasUnsavedEdits)
+            }
+        }
+
         function test_color_picker_data() {
             return [{tag: "standard", width: 920, height: 760, compact: false},
                     {tag: "minimum", width: 640, height: 480, compact: true}]

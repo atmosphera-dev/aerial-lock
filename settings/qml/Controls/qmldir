@@ -14,6 +14,8 @@ TickMeter 1.0 TickMeter.qml
 StorageBar 1.0 StorageBar.qml
 Stepper 1.0 Stepper.qml
 Field 1.0 Field.qml
+FieldSurface 1.0 FieldSurface.qml
+TextBox 1.0 TextBox.qml
 ColorPlane 1.0 ColorPlane.qml
 ColorMarker 1.0 ColorMarker.qml
 HueStrip 1.0 HueStrip.qml

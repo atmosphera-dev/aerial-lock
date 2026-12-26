@@ -559,6 +559,57 @@ private slots:
         QCOMPARE(preview.value("details").toMap(), details.toVariantMap());
     }
 
+    void messageRoundTripAndPreview()
+    {
+        Fixture fixture; QVERIFY(fixture.start());
+        auto &settings = *fixture.controller;
+        const auto at = QDateTime(QDate(2026, 12, 7), QTime(12, 58));
+        const QString key = "lockScreen.message.text";
+        const QString text = "Authorized users only\nContact the owner";
+        settings.updateMessageDraft(text, false);
+        QVERIFY(settings.hasUnsavedEdits());
+        QCOMPARE(fixture.control(key).value("value").toString(), text);
+        QCOMPARE(settings.themePreview("Macintosh.qml", at).value("message").toMap().value("text").toString(), text);
+        settings.edit("lockScreen.message.show", "after-failure");
+        QCOMPARE(settings.themePreview("Macintosh.qml", at).value("message").toMap().value("show").toString(), "after-failure");
+        settings.flushMessageDraft();
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        const auto readback = QJsonDocument::fromJson(fixture.cli({"config", "show", "--json"})).object()
+            .value("lockScreen").toObject().value("message").toObject();
+        QCOMPARE(readback.value("text").toString(), text);
+        QCOMPARE(readback.value("show").toString(), "after-failure");
+    }
+
+    void messageDraftCompositionConflictAndClose()
+    {
+        Fixture fixture; QVERIFY(fixture.start());
+        auto &settings = *fixture.controller;
+        const QString key = "lockScreen.message.text";
+        settings.updateMessageDraft("Draft\nOwner", true);
+        settings.flushMessageDraft();
+        QVERIFY(settings.hasUnsavedEdits());
+        QCOMPARE(readConfig(fixture.paths).effective.value("lockScreen").toObject()
+            .value("message").toObject().value("text").toString(), "");
+        fixture.cli({"config", "set", key, "\"External\""});
+        QTRY_COMPARE(fixture.service->snapshot().effective.value("lockScreen").toObject()
+            .value("message").toObject().value("text").toString(), "External");
+        QCOMPARE(fixture.control(key).value("value").toString(), "Draft\nOwner");
+        settings.updateMessageDraft("Draft\nOwner", false);
+        QVERIFY(!settings.requestWindowClose());
+        QTRY_VERIFY(!fixture.control(key).value("error").toString().isEmpty());
+        QCOMPARE(fixture.control(key).value("value").toString(), "Draft\nOwner");
+        QCOMPARE(readConfig(fixture.paths).effective.value("lockScreen").toObject()
+            .value("message").toObject().value("text").toString(), "External");
+        // Explicit retry uses the newly observed baseline, never overwrites silently.
+        settings.edit(key, "Draft\nOwner");
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        settings.updateMessageDraft("Last keystroke", false);
+        QVERIFY(!settings.requestWindowClose());
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        QCOMPARE(readConfig(fixture.paths).effective.value("lockScreen").toObject()
+            .value("message").toObject().value("text").toString(), "Last keystroke");
+    }
+
     void clockPickerProjectsChoicesAndLocale()
     {
         Fixture fixture; QVERIFY(fixture.start());
