@@ -32,6 +32,7 @@ Item {
         id: captionComponent
         LockModule.AuthStatusCaption { fieldFontPixelSize: 16 }
     }
+    Component { id: literalMessageMeasure; Text { textFormat: Text.PlainText } }
 
     Component {
         id: parkingWindowComponent
@@ -626,6 +627,150 @@ Item {
             compare(paintedWidth, text.contentWidth, "rendered glyph width must be literal")
             compare(paintedHeight, text.contentHeight, "rendered glyph height must be literal")
             compare(format, Text.PlainText)
+        }
+
+        function test_custom_message_data() {
+            const rows = []
+            for (const filename of bundledThemes.concat("fallback")) {
+                for (const size of [[1280, 800], [420, 720]]) {
+                    for (const show of ["off", "always", "with-field", "typing", "after-failure"])
+                        rows.push({tag: filename + "-" + size.join("x") + "-" + show,
+                            filename, w: size[0], h: size[1], show})
+                }
+            }
+            return rows
+        }
+
+        function test_custom_message(data) {
+            load(data.filename, data.w, data.h)
+            const message = region("lockMessage").obj
+            verify(waitForPolish(root.Window.window))
+            const baseline = region("authField")
+            verify(!message.visible, "empty default reserves no space")
+            ctx.message.text = "Authorized users only\nContact the owner"
+            ctx.message.show = data.show
+            tryCompare(message, "visible", data.show !== "off")
+            verify(waitForPolish(root.Window.window))
+            const reserved = region("authField")
+            const initial = data.show === "always" || (data.show === "with-field" && data.filename !== "Minimal.qml")
+            compare(message.opacity, initial ? 1 : 0)
+            ctx.auth.input._publish("sample", 6, 6)
+            ctx.auth.passwordRejected = true
+            tryCompare(message, "opacity", data.show === "off" ? 0 : 1)
+            close(region("authField").x, reserved.x, "field x unchanged when message appears", 0.01)
+            close(region("authField").y, reserved.y, "field y unchanged when message appears", 0.01)
+            close(region("authField").w, reserved.w, "field width unchanged", 0.01)
+            close(region("authField").h, reserved.h, "field height unchanged", 0.01)
+            if (data.show !== "off") verifyMessagePlacement(data.filename)
+            ctx.auth.input._publish("", 0, 0)
+            if (data.show === "typing" || (data.show === "with-field" && data.filename === "Minimal.qml"))
+                tryCompare(message, "opacity", 0)
+            else if (data.show === "after-failure")
+                compare(message.opacity, 1, "rejection survives Minimal hiding the field")
+            close(region("authField").y, reserved.y, "field y unchanged when message hides", 0.01)
+            ctx.message.text = ""
+            tryCompare(message, "visible", false)
+            verify(waitForPolish(root.Window.window))
+            close(region("authField").x, baseline.x, "empty restores baseline x", 0.01)
+            close(region("authField").y, baseline.y, "empty restores baseline y", 0.01)
+            close(region("authField").w, baseline.w, "empty restores baseline width", 0.01)
+            close(region("authField").h, baseline.h, "empty restores baseline height", 0.01)
+        }
+
+        function verifyMessagePlacement(filename) {
+            verify(waitForPolish(root.Window.window))
+            const message = region("lockMessage")
+            const field = region("authField")
+            const status = region("statusText")
+            insideSurface(message.obj, "custom message")
+            if (filename === "Macintosh.qml" || filename === "Minimal.qml") {
+                close(message.cx, theme.width / 2, "bottom message centered")
+                close(message.bottom, theme.height, "message lane at bottom")
+                verify(message.y >= field.bottom, "message below field")
+                verify(message.y >= status.bottom, "message below status")
+            } else if (filename === "MaterialYou.qml") {
+                verify(message.bottom <= field.y, "notification message above field")
+                const card = region("card")
+                verify(message.x >= card.x && message.right <= card.right
+                    && message.y >= card.y && message.bottom <= card.bottom, "message inside card")
+                compare(message.obj.horizontalAlignment, Text.AlignLeft)
+            } else if (filename === "Clockwork.qml") {
+                verify(message.bottom <= region("loginName").y, "message above login name")
+                close(message.right, field.right, "message column right edge")
+                compare(message.obj.horizontalAlignment, Text.AlignRight)
+                if (theme.narrowOrbital) verifyClockworkMessageLane()
+            } else {
+                verify(message.y >= field.bottom - 0.01, "message below password row")
+                if (filename === "Enfield.qml")
+                    verify(message.y >= status.bottom, "message under status")
+                close(message.cx, filename === "Enfield.qml" ? region("fieldPill").cx : field.cx,
+                    "message centered on password frame")
+            }
+            for (const name of ["authField", "statusText", "footerBar", "footerSeparator",
+                                "macintoshClockGlass", "clockCol", "clockDigits", "hourText", "dateColumn"]) {
+                const item = findByName(theme, name)
+                if (!item || !item.visible || item.opacity === 0) continue
+                const obstacle = region(name)
+                verify(message.right <= obstacle.x + 0.01 || message.x >= obstacle.right - 0.01
+                    || message.bottom <= obstacle.y + 0.01 || message.y >= obstacle.bottom - 0.01,
+                    "message clear of " + name)
+            }
+            if (filename !== "fallback") {
+                ctx.video.hasVideo = true
+                ctx.video.name = "A long video name. ".repeat(20)
+                ctx.poi.text = "A long caption. ".repeat(20)
+                ctx.details.namePosition = "center"
+                ctx.details.captionPosition = "bottom-right"
+                const layer = createTemporaryObject(detailsComponent, root, {context: ctx, theme,
+                    width: theme.width, height: theme.height})
+                verify(layer !== null)
+                verifyDetailsClear(detailsViewport(layer), theme, theme.detailsOccupied)
+                layer.destroy()
+            }
+        }
+
+        function verifyClockworkMessageLane() {
+            const clock = region("clockContainer")
+            const date = region("dateColumn")
+            compare(clock.obj.clip, true, "decorative wheel stays in the reserved clock lane")
+            verify(clock.y >= region("actionsRow").bottom - 0.01, "clock lane below power controls")
+            verify(clock.bottom <= region("lockMessage").y + 0.01, "clock lane above auth column")
+            verify(date.y >= clock.y && date.bottom <= clock.bottom, "date remains inside clock lane")
+        }
+
+        function test_custom_message_clamp_data() {
+            return test_details_surface_data().concat([
+                {tag: "fallback-landscape", filename: "fallback", w: 1280, h: 800},
+                {tag: "fallback-portrait", filename: "fallback", w: 420, h: 720}
+            ])
+        }
+
+        function test_custom_message_clamp(data) {
+            load(data.filename, data.w, data.h)
+            const message = region("lockMessage").obj
+            for (const text of ["Long wrapped text for the lock screen. ".repeat(100),
+                                "First\nSecond\nThird\nFourth\nFifth\nSixth"]) {
+                ctx.message.text = text
+                tryCompare(message, "lineCount", 4)
+                verify(message.truncated, "four lines then ellipsis")
+                compare(message.elide, Text.ElideRight)
+                insideSurface(message, "clamped custom message")
+                verifyMessagePlacement(data.filename)
+            }
+            ctx.message.text = "<b>Contact</b> &amp; <i>Owner</i>"
+            wait(0)
+            compare(message.text, ctx.message.text)
+            compare(message.textFormat, Text.PlainText)
+            const literal = createTemporaryObject(literalMessageMeasure, root, {
+                text: message.text, font: message.font, width: message.width,
+                wrapMode: message.wrapMode, elide: message.elide,
+                maximumLineCount: message.maximumLineCount,
+                topPadding: message.topPadding, bottomPadding: message.bottomPadding,
+                leftPadding: message.leftPadding, rightPadding: message.rightPadding
+            })
+            verify(literal !== null)
+            tryCompare(message, "contentWidth", literal.contentWidth)
+            compare(message.contentHeight, literal.contentHeight)
         }
 
         function insideSurface(obj, what) {
@@ -1301,8 +1446,10 @@ Item {
             const scenery = createTemporaryObject(sceneryComponent, root)
             theme.backdrop = scenery
             tryCompare(panel, "width", caption.width)
-            compare(theme.detailsOccupied.length, 1)
+            compare(theme.detailsOccupied.length, 2)
             compare(theme.detailsOccupied[0], frame)
+            compare(theme.detailsOccupied[1], region("lockMessage").obj)
+            verify(!region("lockMessage").obj.visible)
             close(region("minimalFieldFrame").cx, theme.width / 2, "field on the surface centerline")
             close(region("minimalLogin").bottom, theme.height - Math.round(theme.height * 0.08), "panel bottom")
             compare(frame.pillRadius, frame.height / 2)

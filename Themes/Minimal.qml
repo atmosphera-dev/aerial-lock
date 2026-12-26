@@ -17,7 +17,7 @@ FocusScope {
         composing: root.context.auth.input.compositionActive
     })
     readonly property list<Item> detailsOccupied: statusCaption.opacity > 0
-        ? [fieldFrame, statusCaption] : [fieldFrame]
+        ? [fieldFrame, statusCaption, message] : [fieldFrame, message]
     readonly property var detailsStyle: ({
         family: LockModule.ClockFonts.dateFamily,
         pixelSize: Math.max(12, Math.round(vmin * 0.022))
@@ -27,12 +27,31 @@ FocusScope {
 
     function focusInput() { field.focusField() }
 
+    Item {
+        id: messageLane
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: Math.max(Math.round(root.height * 0.08), message.visible ? message.height : 0)
+
+        LockModule.LockMessage {
+            id: message
+            anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+            context: root.context
+            fieldVisible: root.fieldVisible
+            maximumWidth: root.width * 0.5
+            topPadding: Math.round(root.vmin * 0.02)
+            bottomPadding: Math.round(root.vmin * 0.02)
+            font.family: LockModule.ClockFonts.dateFamily
+            font.pixelSize: Math.max(12, Math.round(root.vmin * 0.02))
+            style: Text.Raised
+            styleColor: "#b3000000"
+        }
+    }
+
     Column {
         id: loginPanel
         objectName: "minimalLogin"
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Math.round(root.height * 0.08)
+        anchors.bottom: messageLane.top
         spacing: Math.round(root.vmin * 0.016)
 
         Item {

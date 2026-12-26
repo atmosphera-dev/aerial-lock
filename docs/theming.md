@@ -433,6 +433,13 @@ choose only placement and styling. Whitespace at the end is not displayed.
 draft and active composition; `after-failure` follows `auth.passwordRejected`.
 The rejection flag starts fresh if the locker process is restarted.
 
+Bundled placement: Macintosh and Minimal put the message at bottom center in a
+separate lane. Minimal keeps it fixed when its pill appears. Windows7 puts it
+below the password row; MaterialYou above the field inside the card; Enfield
+below the field and status; Clockwork above the login name, right-aligned.
+The fallback panel puts it below the field. Configured text reserves its space
+even while a mode hides it; empty text and `off` preserve the original layout.
+
 ### `context.details`
 
 `enabled`, `showName`, `showCaptions` and `showSource` are boolean presentation

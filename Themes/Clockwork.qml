@@ -159,8 +159,9 @@ FocusScope {
         id: clockContainer
         objectName: "clockContainer"
         width: 800 * root.s
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
+        anchors.top: root.narrowOrbital && customMessage.reserved ? actionsRow.bottom : parent.top
+        anchors.bottom: root.narrowOrbital && customMessage.reserved ? loginPanel.top : parent.bottom
+        clip: root.narrowOrbital && customMessage.reserved
         anchors.left: narrowOrbital ? undefined : parent.left
         anchors.horizontalCenter: narrowOrbital ? parent.horizontalCenter : undefined
         anchors.horizontalCenterOffset: narrowOrbital ? 400 * root.s - root.hourPillCenter : 0
@@ -432,6 +433,18 @@ FocusScope {
         spacing: 8 * root.s
 
         transform: Translate { id: shakeShift }
+
+        LockModule.LockMessage {
+            id: customMessage
+            context: root.context
+            width: parent.width
+            horizontalAlignment: Text.AlignRight
+            font.family: root.uiFont
+            font.pixelSize: Math.max(12, 13 * root.s)
+            color: root.secondaryText
+            layer.enabled: root.numberShadowActive
+            layer.effect: ClockShadow {}
+        }
 
         // Plain login name, not a selector.
         Item {
