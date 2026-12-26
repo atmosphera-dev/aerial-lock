@@ -64,10 +64,12 @@ class BuildFixture:
         self.marker = root / "owner.json"
         if prepare:
             cleanup(source, root)  # an interrupted suite never reached its cleanup test
-            root.mkdir(mode=0o700)
-            with self.marker.open("x") as stream:
+            # The name appears with a complete marker, whenever setup is interrupted.
+            staged = Path(tempfile.mkdtemp(prefix=root.name + ".", dir=root.parent))
+            with (staged / self.marker.name).open("x") as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                json.dump(owner_record(source, root, build_settings), stream)
+                json.dump(owner_record(source, staged, build_settings), stream)
+            staged.rename(root)
         assert json.loads(self.marker.read_text()) == owner_record(source, root, build_settings)
         if prepare:
             copy_source_tree(source, self.tree, "*.so")
