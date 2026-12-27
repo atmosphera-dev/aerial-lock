@@ -226,7 +226,7 @@ private slots:
         const auto check = groups.first().toMap().value("rows").toList().first().toMap();
         QCOMPARE(check.value("detail").toString(), "Catalogue updated");
         QCOMPARE(check.value("repeat").toString(),
-                 "3 times since " + QLocale("en_US").toString(QTime(20, 4), QLocale::ShortFormat));
+                 QStringLiteral("3 times since 8:04\u00a0PM"));
         const auto downloads = ActivityModel::project(records, inventory, formats, "download", now).value("groups").toList();
         QCOMPARE(downloads.size(), 1);
         const auto row = downloads.first().toMap().value("rows").toList().first().toMap().value("clips").toList().first().toMap();
@@ -236,7 +236,7 @@ private slots:
             now, "Macintosh.qml", inventory.newest(), QUrl("file:///wallpaper.png"));
         QVERIFY(!theme.value("inputEnabled").toBool());
         QCOMPARE(theme.value("clock").toMap().value("timeText").toString(),
-                 QLocale("en_US").toString(QTime(20, 5), QLocale::ShortFormat));
+                 QStringLiteral("8:05\u00a0PM"));
         QCOMPARE(theme.value("clock").toMap().value("monthDay").toString(), formats.monthDayText(now.date()));
         QCOMPARE(theme.value("clipName").toString(), "New film");
         QCOMPARE(theme.value("backdrop").toUrl(), QUrl("file:///wallpaper.png"));
@@ -768,7 +768,7 @@ private slots:
         const auto clock = projected.value("clock").toMap();
         QCOMPARE(clock.value("now").toDateTime(), at);
         QVERIFY(clock.value("use12Hour").toBool());
-        QCOMPARE(clock.value("timeText").toString(), QLocale("en_US").toString(at.time(), QLocale::ShortFormat));
+        QCOMPARE(clock.value("timeText").toString(), QStringLiteral("8:05\u00a0PM"));
         QCOMPARE(settings.clockFontSample(at), clock.value("timeText").toString());
         QVERIFY(projected.value("powerEnabled").toBool());
         QCOMPARE(projected.value("clockFonts").toMap().value("Macintosh").toString(), QString("Inter"));
@@ -838,10 +838,10 @@ private slots:
         QTRY_VERIFY(service.ready() && service.uniqueOwner() != oldOwner);
         QVERIFY(service.snapshot().revision != oldRevision);
         QCOMPARE(settings.formats().value("clock").toString(), QString("12"));
-        QCOMPARE(clock().value("timeText").toString(), QLocale("en_US").toString(evening.time(), QLocale::ShortFormat));
+        QCOMPARE(clock().value("timeText").toString(), QStringLiteral("8:05\u00a0PM"));
         QCOMPARE(clock().value("meridiem").toString(), QLocale("en_US").pmText());
         QTRY_VERIFY(upcoming() > QDateTime::currentDateTime());
-        QCOMPARE(settings.viewfinder().value("nextCheck").toString(), QLocale("en_US").toString(upcoming().time(), QLocale::ShortFormat));
+        QCOMPARE(settings.viewfinder().value("nextCheck").toString(), FormatSettings({{"region", "en_US"}}).timeText(upcoming().time()));
         const auto newLimit = settings.viewfinder().value("limit").toString();
         QVERIFY(newLimit.endsWith(" GB"));
         QVERIFY(settings.cache()->facts().value("usage").toString().contains(newLimit));

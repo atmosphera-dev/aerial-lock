@@ -26,6 +26,18 @@ QString clockDigits(const QLocale &locale, uint digits, bool padded)
     return padded && digits < 10 ? locale.zeroDigit() + number : number;
 }
 
+QString clockSpaces(QString text)
+{
+    // All bundled clock fonts have a no-break space, but many lack the
+    // locale's special-width spaces and would use an oversized fallback.
+    for (auto &character : text) {
+        const auto code = character.unicode();
+        if ((code >= 0x2000 && code <= 0x200a) || code == 0x202f || code == 0x205f)
+            character = QChar(0x00a0);
+    }
+    return text;
+}
+
 QString withoutYear(QString pattern)
 {
     // Keep the locale's remaining order and weekday/month/day spellings.
@@ -76,7 +88,7 @@ QString FormatSettings::minutesText(QTime time) const
 QString FormatSettings::meridiemText(QTime time) const
 {
     if (!time.isValid() || !use12Hour()) return {};
-    return time.hour() < 12 ? locale.amText() : locale.pmText();
+    return clockSpaces(time.hour() < 12 ? locale.amText() : locale.pmText());
 }
 
 QString FormatSettings::timePattern() const
@@ -101,7 +113,7 @@ QString FormatSettings::timePattern() const
     }
 }
 
-QString FormatSettings::timeText(QTime time) const { return locale.toString(time, timePattern()); }
+QString FormatSettings::timeText(QTime time) const { return clockSpaces(locale.toString(time, timePattern())); }
 
 QString FormatSettings::longDateText(QDate date) const
 {
