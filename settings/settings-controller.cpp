@@ -570,7 +570,7 @@ void SettingsController::setClockFont(const QString &theme, const QString &famil
     for (const auto &item : themeCatalog.rows()) present |= item.toMap().value("name") == theme;
     if (!present) return;
     const auto key = "lockScreen.clockFonts." + themeId(theme);
-    enqueueEdit(key, family.isEmpty() ? QVariant(QStringLiteral("")) : QVariant(family), editBase(key));
+    enqueueEdit(key, family.isEmpty() ? QVariant(QStringLiteral("")) : QVariant(family), newEditBase(key));
 }
 
 QUrl SettingsController::clockFontFile(const QString &relative) const
@@ -659,6 +659,25 @@ EditBase SettingsController::editBase(const QString &key) const
     const auto path = settingPath(key);
     return {leaf(service.snapshot().user, path), leaf(service.snapshot().effective, path)};
 }
+EditBase SettingsController::newEditBase(const QString &key) const
+{
+    const auto retained = unresolved.constFind(key);
+    if (retained != unresolved.cend() && retained->base) return *retained->base;
+    if (activeEdit && activeEdit->edit.key == key) return activeEdit->edit.base;
+    return editBase(key);
+}
+void SettingsController::retainEditForReview(const Edit &edit)
+{
+    if (edit.solidColor) return;
+    auto next = queued.contains(edit.key) ? queued.take(edit.key) : edit;
+    if (messageDraft && messageDraft->key == edit.key) {
+        messageSave.stop();
+        next = *messageDraft;
+        messageDraft.reset();
+    }
+    if (!next.solidColor) unresolved[edit.key] = {next.value, edit.base};
+    editOrder.removeOne(edit.key);
+}
 bool SettingsController::overlaps(const Edit &edit) const
 {
     const auto latest = editBase(edit.key);
@@ -667,7 +686,8 @@ bool SettingsController::overlaps(const Edit &edit) const
 QVariantMap SettingsController::projectEdit(const QString &key) const
 {
     const auto saved = editBase(key).effective.toVariant();
-    QVariant value = unresolved.value(key, saved);
+    const auto retained = unresolved.constFind(key);
+    QVariant value = retained == unresolved.cend() ? saved : retained->value;
     const bool inFlight = activeEdit && activeEdit->edit.key == key;
     // Keep showing the applied color until the save is read back.
     if (inFlight) value = activeEdit->edit.solidColor ? saved : activeEdit->edit.value;
@@ -698,7 +718,9 @@ void SettingsController::editReplied(quint64 id, const QVariant &result, const Q
         const auto edit = activeEdit->edit;
         activeEdit.reset();
         errors[edit.key] = shortError(error);
-        if (!edit.solidColor) unresolved[edit.key] = edit.value;
+        if (error.endsWith(".Conflict")) {
+            if (!edit.solidColor) unresolved[edit.key] = {edit.value, {}};
+        } else if (!edit.solidColor) unresolved[edit.key] = {edit.value, edit.base};
     }
     sampled();
 }
@@ -720,16 +742,7 @@ void SettingsController::settleEdit()
         if (edit.solidColor && acceptedReply) recentColorModel.record(edit.solidColor->hex);
     } else {
         errors[edit.key] = "Couldn't confirm whether this change was saved. Review the attempted value before trying again.";
-        if (!edit.solidColor) {
-            auto next = queued.contains(edit.key) ? queued.take(edit.key) : edit;
-            if (messageDraft && messageDraft->key == edit.key) {
-                messageSave.stop();
-                next = *messageDraft;
-                messageDraft.reset();
-            }
-            if (!next.solidColor) unresolved[edit.key] = next.value;
-            editOrder.removeOne(edit.key);
-        }
+        retainEditForReview(edit);
     }
 }
 void SettingsController::advanceEditBaselines(const Edit &edit, const EditBase &fresh)
@@ -883,14 +896,14 @@ void SettingsController::chooseFallbackBackground(const QString &mode)
     }
     if (base.effective.toObject().value("mode").toString() == mode && !projectEdit("fallbackBackground").value("pending").toBool()) {
         const auto intent = unresolved.constFind("fallbackBackground");
-        if (intent != unresolved.cend() && mergePatchSatisfied(base.user, QJsonValue::fromVariant(intent.value()))) {
+        if (intent != unresolved.cend() && mergePatchSatisfied(base.user, QJsonValue::fromVariant(intent->value))) {
             unresolved.remove("fallbackBackground");
             errors.remove("fallbackBackground");
             emit changed();
         }
         return;
     }
-    enqueueEdit("fallbackBackground", QVariantMap{{"mode", mode}}, base);
+    enqueueEdit("fallbackBackground", QVariantMap{{"mode", mode}}, newEditBase("fallbackBackground"));
 }
 
 void SettingsController::chooseImage() { startImageRequest(false); }
@@ -899,7 +912,7 @@ void SettingsController::startImageRequest(bool setStart)
 {
     if (panel() != "settings" || imageRequest) return;
     errors.remove("fallbackBackground");
-    imageRequestBase = editBase("fallbackBackground");
+    imageRequestBase = newEditBase("fallbackBackground");
     imageSetsStart = setStart;
     imageRequest = portalClient.chooseImage();
     emit changed();
@@ -918,7 +931,7 @@ bool SettingsController::chooseSolidColor(const QString &hex)
         if (errors.remove("backgroundColor")) emit changed();
         return true;
     }
-    return enqueueEdit("backgroundColor", color, colorBase, SolidColorEdit{color}).isEmpty();
+    return enqueueEdit("backgroundColor", color, newEditBase("backgroundColor"), SolidColorEdit{color}).isEmpty();
 }
 
 void SettingsController::imageChosen(quint64 id, const QString &path, bool cancelled, const QString &error)
@@ -996,7 +1009,7 @@ void SettingsController::edit(const QString &key, const QVariant &value)
     if (!controls().contains(key) || panel() != "settings") return;
     const QVariant sent = key == "acquisition.automatic.allowedResolutions" && value.metaType().id() == QMetaType::Bool
         ? QVariant(value.toBool() ? QVariantList{1080, 2160} : QVariantList{1080}) : value;
-    enqueueEdit(key, sent, editBase(key));
+    enqueueEdit(key, sent, newEditBase(key));
 }
 void SettingsController::updateMessageDraft(const QString &text, bool composing)
 {
@@ -1005,7 +1018,7 @@ void SettingsController::updateMessageDraft(const QString &text, bool composing)
     const QString key = "lockScreen.message.text";
     if (!messageDraft && !composing && projectEdit(key).value("value").toString() == text) return;
     if (messageDraft) messageDraft->value = text;
-    else messageDraft = Edit{key, text, editBase(key), {}};
+    else messageDraft = Edit{key, text, newEditBase(key), {}};
     if (!messageComposing) messageSave.start();
     emit changed();
 }
@@ -1056,7 +1069,8 @@ void SettingsController::dispatchEdit()
         // A definite diagnostic is not a warm outage. Release the source
         // sheet's modal save hold without losing fields or replaying the edit.
         if (queued.contains("sources") && (!activeEdit || activeEdit->edit.key != "sources")) {
-            unresolved["sources"] = queued.take("sources").value;
+            const auto edit = queued.take("sources");
+            unresolved["sources"] = {edit.value, edit.base};
             editOrder.removeOne("sources");
             errors["sources"] = "Repair the settings file before saving sources.";
         }
@@ -1067,7 +1081,7 @@ void SettingsController::dispatchEdit()
         const auto edit = queued.take(editOrder.takeFirst());
         if (overlaps(edit)) {
             errors[edit.key] = shortError(".Conflict");
-            if (!edit.solidColor) unresolved[edit.key] = edit.value;
+            if (!edit.solidColor) unresolved[edit.key] = {edit.value, editBase(edit.key)};
             continue;
         }
         const auto value = QJsonValue::fromVariant(edit.value);
