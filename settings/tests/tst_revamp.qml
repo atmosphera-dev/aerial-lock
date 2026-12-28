@@ -27,8 +27,7 @@ TestCase {
         main = component.createObject(test, { controller: Harness });
         verify(main !== null);
         main.show();
-        main.requestActivate();
-        tryCompare(main, "active", true);
+        verify(Harness.focusSurface(surface));
         tryCompare(Harness, "panel", "settings");
     }
     function init() {
@@ -232,7 +231,7 @@ TestCase {
         main.update(); verify(waitForRendering(surface));
         const led = find(overview, "viewfinderLed");
         const center = led.mapToItem(surface, led.width / 2, led.height / 2);
-        verify(Qt.colorEqual(Harness.pixels(surface, [center])[0], VF.Viewfinder.ok));
+        verify(Harness.framebufferColorEqual(Harness.pixels(surface, [center])[0], VF.Viewfinder.ok));
         Harness.publishOverviewFixture({}, [], [], false);
         mouseClick(nav("activity"));
         verify(waitForPolish(main)); main.update(); verify(waitForRendering(surface));
@@ -462,7 +461,7 @@ TestCase {
                     if (Harness.nativeRendering(surface) && fraction === 0) {
                         const led = find(overview, "viewfinderLed");
                         const center = led.mapToItem(surface, led.width / 2, led.height / 2);
-                        verify(Qt.colorEqual(Harness.pixels(surface, [center])[0], VF.Viewfinder.rec));
+                        verify(Harness.framebufferColorEqual(Harness.pixels(surface, [center])[0], VF.Viewfinder.rec));
                     }
                 }
             }

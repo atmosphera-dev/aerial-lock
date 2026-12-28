@@ -201,8 +201,7 @@ Item {
             main = component.createObject(closeTest, {controller: controller})
             verify(main !== null)
             main.show()
-            main.requestActivate()
-            tryCompare(main, "active", true)
+            verify(Harness.focusSurface(main.contentItem))
             verify(waitForPolish(main))
         }
 
@@ -217,7 +216,7 @@ Item {
             requests.clear()
             accepted.clear()
             discardRequests.clear()
-            root.Window.window.requestActivate()
+            verify(Harness.focusSurface(root))
         }
 
         function test_close_route_data() {
