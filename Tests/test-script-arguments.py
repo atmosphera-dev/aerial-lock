@@ -125,6 +125,151 @@ class IndexSnapshot(unittest.TestCase):
                 if not passes:
                     self.assertIn("stagedValue", result.stderr)
 
+    def test_qmllint_silent_failure_reports_json_in_hook_and_ci(self):
+        with tempfile.TemporaryDirectory(prefix="aerial-lint-silent-") as directory:
+            root = Path(directory)
+            tree, env = self.fixture(root, actual_qmllint=True)
+            shutil.copy2(source / ".qmllint.ini", tree / ".qmllint.ini")
+            qml = tree / "Missing.qml"
+            qml.write_text("import QtQuick\nItem {\n"
+                           "    property Item typedObject: Item {}\n"
+                           "    Component.onCompleted: typedObject.missingMember()\n"
+                           "    Component.onDestruction: typedObject.anotherMissingMember()\n"
+                           "}\n")
+            wrapper = root / "tools/silent-qmllint"
+            receipt = root / "calls.jsonl"
+            # Qt versions differ in whether critical missing-property messages
+            # reach stderr. Keep the real analyzer and JSON; hide plain output
+            # deterministically to exercise the silent-failure contract.
+            wrapper.write_text("#!" + sys.executable + "\n"
+                               "import json,os,subprocess,sys\nfrom pathlib import Path\n"
+                               f"with Path({str(receipt)!r}).open('a') as calls:\n"
+                               "    calls.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                               "result = subprocess.run(['/usr/lib/qt6/bin/qmllint', *sys.argv[1:]], "
+                               "capture_output=True)\n"
+                               "if '--json' in sys.argv or '--version' in sys.argv "
+                               "or os.environ.get('QML_TEST_OUTPUT') == 'noisy':\n"
+                               "    sys.stdout.buffer.write(result.stdout)\n"
+                               "    sys.stderr.buffer.write(result.stderr)\n"
+                               "sys.exit(result.returncode)\n")
+            wrapper.chmod(0o755)
+            script = tree / "Scripts/dev/qmllint.sh"
+            lookup = 'for path in "/usr/lib64/qt6/bin/qmllint" "/usr/lib/qt6/bin/qmllint"; do'
+            self.assertEqual(script.read_text().count(lookup), 1)
+            script.write_text(script.read_text().replace(lookup, f'for path in "{wrapper}"; do'))
+            bad = qml.read_text()
+            for hook, mode in ((False, "silent"), (True, "silent"), (False, "noisy"), (True, "noisy")):
+                with self.subTest(hook=hook, mode=mode):
+                    env["QML_TEST_OUTPUT"] = mode
+                    qml.write_text(bad)
+                    self.git(tree, env, "add", ".")
+                    receipt.write_text("")
+                    result = self.check(tree, env, hook=hook)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertRegex(result.stderr, r"Missing\.qml:4:40:.*missingMember.*\[missing-property\]")
+                    self.assertRegex(result.stderr, r"Missing\.qml:5:42:.*anotherMissingMember.*\[missing-property\]")
+                    self.assertIn("qmllint: FAILED", result.stderr)
+                    calls = [json.loads(line) for line in receipt.read_text().splitlines()]
+                    self.assertEqual(len(calls), 3 if mode == "silent" else 2, calls)
+                    self.assertEqual(calls[0], ["--version"])
+                    if mode == "silent":
+                        self.assertEqual(calls[2], ["--json", "-", *calls[1]])
+                    self.assertEqual(Path(calls[1][-1]).name, "Missing.qml")
+                    qml.write_text("import QtQuick\nItem {}\n")
+                    self.git(tree, env, "add", ".")
+                    receipt.write_text("")
+                    result = self.check(tree, env, hook=hook)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(result.stdout, "Linting 1 QML files...\nqmllint: clean\nShellCheck: 2 scripts\n")
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(len(receipt.read_text().splitlines()), 2)
+
+    def prepared_json_result(self, root, report, hook):
+        tree, env = self.fixture(root, actual_qmllint=True)
+        (tree / "Missing.qml").write_text("import QtQuick\nItem {\n"
+                                          "    property Item typedObject: Item {}\n"
+                                          "    Component.onCompleted: typedObject.missingMember()\n"
+                                          "}\n")
+        payload = root / "diagnostics.json"
+        payload.write_text(report if isinstance(report, str) else json.dumps(report))
+        wrapper = root / "tools/prepared-qmllint"
+        wrapper.write_text("#!" + sys.executable + "\n"
+                           "import subprocess,sys\nfrom pathlib import Path\n"
+                           "if '--version' in sys.argv:\n"
+                           "    sys.exit(subprocess.run(['/usr/lib/qt6/bin/qmllint', '--version']).returncode)\n"
+                           "if '--json' in sys.argv:\n"
+                           f"    sys.stdout.write(Path({str(payload)!r}).read_text())\n"
+                           "else:\n"
+                           "    print('Info: original plain output retained')\n"
+                           "sys.exit(255)\n")
+        wrapper.chmod(0o755)
+        script = tree / "Scripts/dev/qmllint.sh"
+        lookup = 'for path in "/usr/lib64/qt6/bin/qmllint" "/usr/lib/qt6/bin/qmllint"; do'
+        self.assertEqual(script.read_text().count(lookup), 1)
+        script.write_text(script.read_text().replace(lookup, f'for path in "{wrapper}"; do'))
+        self.git(tree, env, "add", ".")
+        return self.check(tree, env, hook=hook)
+
+    def test_qmllint_json_filters_info_and_debug(self):
+        report = {"files": [{"filename": "Missing.qml", "warnings": [
+            {"type": "info", "line": 1, "column": 1, "id": "info-only", "message": "hidden info entry"},
+            {"type": "debug", "line": 1, "column": 1, "id": "debug-only", "message": "hidden debug entry"},
+            {"type": "critical", "line": 4, "column": 40, "id": "missing-property", "message": "missingMember"},
+        ]}]}
+        for hook in (False, True):
+            with self.subTest(hook=hook), tempfile.TemporaryDirectory(prefix="aerial-json-filter-") as directory:
+                result = self.prepared_json_result(Path(directory), report, hook)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("hidden info entry", result.stderr)
+                self.assertNotIn("hidden debug entry", result.stderr)
+                self.assertEqual(result.stderr, "Info: original plain output retained\n"
+                                 "Missing.qml:4:40: critical: missingMember [missing-property]\n"
+                                 "qmllint: FAILED\n")
+
+    def test_qmllint_json_handles_missing_positions_and_fields(self):
+        report = {"files": [{"filename": "Missing.qml", "warnings": [
+            {"type": "critical", "id": "import", "message": "file-level import problem"},
+            {"type": "warning", "line": 3, "message": "column absent"},
+            {"type": "warning", "column": 9, "message": "line absent"},
+            {"message": "other fields absent"},
+            None, 7, "malformed", {},
+        ]}, None, {"warnings": [{"message": "filename absent"}]},
+            {"filename": {}, "warnings": [
+                {"type": [], "line": [], "column": {}, "id": None, "message": "invalid field types"},
+                {"line": True, "column": -1, "message": "invalid position"},
+            ]}]}
+        for hook in (False, True):
+            with self.subTest(hook=hook), tempfile.TemporaryDirectory(prefix="aerial-json-fields-") as directory:
+                result = self.prepared_json_result(Path(directory), report, hook)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.stderr, "Info: original plain output retained\n"
+                                 "Missing.qml: critical: file-level import problem [import]\n"
+                                 "Missing.qml:3: warning: column absent [unknown]\n"
+                                 "Missing.qml: warning: line absent [unknown]\n"
+                                 "Missing.qml: warning: other fields absent [unknown]\n"
+                                 "<unknown file>: warning: filename absent [unknown]\n"
+                                 "<unknown file>: warning: invalid field types [unknown]\n"
+                                 "<unknown file>: warning: invalid position [unknown]\n"
+                                 "qmllint: FAILED\n")
+
+    def test_qmllint_json_without_a_problem_reports_failure(self):
+        reports = (
+            {"files": [{"warnings": [{"type": "info", "message": "hidden info entry"},
+                                     {"type": "debug", "message": "hidden debug entry"}]}]},
+            {"files": [{"warnings": [None, 7, "malformed", {}, {"message": None}]}]},
+            {"files": [{"warnings": None}, {"warnings": {}}, {"warnings": "malformed"}]},
+            {"files": None}, {"files": "malformed"}, [], {}, "not JSON",
+        )
+        for hook in (False, True):
+            for report in reports:
+                with self.subTest(hook=hook, report=report), tempfile.TemporaryDirectory(prefix="aerial-json-empty-") as directory:
+                    result = self.prepared_json_result(Path(directory), report, hook)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, "Info: original plain output retained\n"
+                                     "qmllint: failed without naming a problem\n"
+                                     "qmllint: FAILED\n")
+
 
 class LiteralArguments(unittest.TestCase):
     def test_lint_covers_project_not_vendor(self):
