@@ -814,6 +814,8 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
         const auto value = it.value().toObject();
         const auto id = value.value("sourceId").toString();
         if (id.isEmpty()) continue;
+        if (value.value("sourceAnswered").toBool() && value.value("code") != "Success")
+            recover({id}, {it.key()});
         if (value.value("code") == "Success") {
             recover({id}, {it.key()});
             recover({"cache"}, {it.key()});

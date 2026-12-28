@@ -4,6 +4,23 @@
 #include <QDBusMessage>
 
 namespace Aerial {
+namespace {
+QVariantMap jobDetails(QJsonObject record)
+{
+    auto results = record.value("scopedResults").toObject();
+    for (auto it = results.begin(); it != results.end(); ++it) {
+        auto result = it.value().toObject();
+        if (!result.contains("sourceAnswered")) continue;
+        result.remove("sourceAnswered");
+        it.value() = result;
+    }
+    if (record.value("scopedResults").isObject()) record["scopedResults"] = results;
+    return record.toVariantMap();
+}
+}
+
+QVariantMap JobObject::details() const { return jobDetails(latest()); }
+
 JobObject::JobObject(QString path, QDBusConnection bus, std::function<QJsonObject()> latest, QObject *parent)
     : QObject(parent), path(std::move(path)), bus(std::move(bus)), latest(std::move(latest))
 {
@@ -13,7 +30,7 @@ void JobObject::update(const QJsonObject &value)
 {
     if (record == value) return;
     const bool finished = value.contains("finishedAt") && !record.contains("finishedAt");
-    QVariantMap changed{{"Details", value.toVariantMap()}};
+    QVariantMap changed{{"Details", jobDetails(value)}};
     const auto add = [&](const char *key, const char *property, auto convert) {
         const auto next = value.value(key);
         if (record.value(key) != next) changed.insert(property, QVariant::fromValue(convert(next)));

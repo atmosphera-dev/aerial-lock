@@ -111,7 +111,8 @@ private:
     void releaseActive();
     void recordDownload(const QString &key);
     void recordSourceResult(const QString &sourceId, const QString &code, int httpStatus,
-                            std::optional<bool> manifestChanged, const QString &retryKey, bool retryScheduled = true);
+                            std::optional<bool> manifestChanged, const QString &retryKey, bool retryScheduled = true,
+                            std::optional<bool> answered = std::nullopt);
     QStringList sourceScope(const QJsonObject &job, Outcome outcome) const;
     QJsonObject activitySourceNames() const;
     ConfigRepository &config;
