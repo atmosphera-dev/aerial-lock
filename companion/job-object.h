@@ -39,7 +39,7 @@ public:
     QString outcome() const { return record.value("outcome").toString(); }
     QStringList outcomeScope() const { return record.value("scope").toVariant().toStringList(); }
     bool cancellable() const { return !record.contains("finishedAt"); }
-    QVariantMap details() const { return latest().toVariantMap(); }
+    QVariantMap details() const;
 signals:
     void Finished(const QString &result, const QString &errorCode);
 private:

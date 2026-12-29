@@ -3,6 +3,8 @@
 #include "../companion/transfer-queue.h"
 #include "../companion/policy-monitor.h"
 #include "../companion/service.h"
+#include "../companion/job-object.h"
+#include "../common/client/client-support.h"
 #include "../common/content-snapshot.h"
 #include "fsync-fixture.h"
 #include <QCoreApplication>
@@ -237,6 +239,17 @@ protected:
 private:
     QPointer<ScriptedReply> &current;
     QByteArray body;
+};
+
+class JobPropertyObserver : public QObject {
+    Q_OBJECT
+public:
+    QList<QVariantMap> updates;
+public slots:
+    void changed(const QString &interface, const QVariantMap &values, const QStringList &)
+    {
+        if (interface == "org.aeriallock.Aerial1.Job1") updates.append(values);
+    }
 };
 
 class PolicyPeer : public QDBusVirtualObject {
@@ -631,6 +644,144 @@ private slots:
         QCOMPARE(log.page(0, 500).rows.size(), 3);
         QCOMPARE(log.page(0, 1).rows.at(0).toObject().value("count"), 1);
         QVERIFY(log.page(0, 1).rows.at(0).toObject().value("id") != id);
+    }
+
+    void activityAnsweredSourceRecovery_data()
+    {
+        QTest::addColumn<QJsonValue>("answered");
+        QTest::newRow("older-receipt") << QJsonValue(QJsonValue::Undefined);
+        QTest::newRow("no-answer") << QJsonValue(false);
+        QTest::newRow("answered") << QJsonValue(true);
+    }
+
+    void activityAnsweredSourceRecovery()
+    {
+        QFETCH(QJsonValue, answered);
+        QTemporaryDir root;
+        ActivityLog log(root.path());
+        const auto report = [&](const QString &id, const QJsonObject &results) {
+            for (const auto &row : ActivityLog::fromJob(id, {{"kind", "manual"}, {"state", "failed"}, {"finishedAt", 100000},
+                     {"errorCode", "CacheFull"}, {"reportedScopedResult", true}, {"scopedResults", results}}))
+                if (!log.append(row.toObject())) return false;
+            return true;
+        };
+        const QJsonObject failure{{"sourceId", "fixture"}, {"code", "HttpError"}, {"outcome", "connection-failed"}};
+        auto other = failure; other["sourceId"] = "other";
+        QJsonObject full{{"sourceId", "fixture"}, {"code", "CacheFull"}, {"outcome", "storage-limit"}};
+        QVERIFY(report("outage", {{"fixture-manifest", failure}, {"other-manifest", other}}));
+        QVERIFY(report("full", {{"fixture-manifest", full}}));
+        const auto before = log.page(0, 10).rows;
+        QCOMPARE(before.size(), 3);
+        if (!answered.isUndefined()) full["sourceAnswered"] = answered;
+        QVERIFY(report("answered", {{"fixture-manifest", full}}));
+        const auto rows = log.page(0, 10).rows;
+        QCOMPARE(rows.size(), 3);
+        for (const auto &value : rows) {
+            const auto row = value.toObject();
+            QVERIFY(!row.contains("sourceAnswered")); // The Activity row format stays unchanged.
+            const bool recovered = answered.toBool() && row.value("scope") == QJsonArray{"fixture"};
+            QCOMPARE(row.value("open").toBool(), !recovered);
+            if (row.value("scope") == QJsonArray{"other"}) {
+                for (const auto &prior : before)
+                    if (prior.toObject().value("scope") == QJsonArray{"other"}) QCOMPARE(value, prior);
+            }
+        }
+        QVERIFY(report("next-outage", {{"fixture-manifest", failure}}));
+        QCOMPARE(log.page(0, 10).rows.size(), answered.toBool() ? 4 : 3);
+        QCOMPARE(log.page(0, 1).rows.first().toObject().value("count").toInt(), answered.toBool() ? 1 : 2);
+    }
+
+    void activityAnsweredCacheNamedSource_data()
+    {
+        QTest::addColumn<bool>("replay");
+        QTest::addColumn<bool>("shared");
+        QTest::addColumn<bool>("targeted");
+        for (const bool replay : {false, true})
+            for (const auto &scope : {"targeted", "single", "shared"})
+                QTest::newRow(qPrintable(QString("%1-%2").arg(replay ? "batch" : "direct", scope)))
+                    << replay << (QString(scope) == "shared") << (QString(scope) == "targeted");
+    }
+
+    void activityAnsweredCacheNamedSource()
+    {
+        QFETCH(bool, replay);
+        QFETCH(bool, shared);
+        QFETCH(bool, targeted);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        ActivityLog log(root.path());
+        const auto job = [](const QJsonObject &result) {
+            return QJsonObject{{"kind", "manual"}, {"state", "failed"}, {"finishedAt", 100000},
+                {"errorCode", "CacheFull"}, {"reportedScopedResult", true},
+                {"scopedResults", QJsonObject{{"cache-manifest", result}}}};
+        };
+        const QJsonObject failure{{"sourceId", "cache"}, {"code", "HttpError"}, {"outcome", "connection-failed"}};
+        auto connection = ActivityLog::fromJob("outage", job(failure)).first().toObject();
+        if (shared) connection["scope"] = QJsonArray{"cache", "other"};
+        if (!targeted) connection["targets"] = QJsonArray{};
+        QVERIFY(log.append(connection));
+        QJsonObject full{{"sourceId", "cache"}, {"code", "CacheFull"}, {"outcome", "storage-limit"}};
+        for (const auto &row : ActivityLog::fromJob("full", job(full))) QVERIFY(log.append(row.toObject()));
+        const auto before = log.page(0, 10).rows;
+        QCOMPARE(before.size(), 2);
+        const auto cacheId = before.first().toObject().value("id");
+        full["sourceAnswered"] = true;
+        const auto recovery = ActivityLog::fromJob("answered", job(full));
+        if (replay) {
+            QVERIFY(log.stage("answered", recovery));
+            QVERIFY(log.commitStaged("answered"));
+            ActivityLog restarted(root.path());
+            QVERIFY(restarted.replay());
+            QVERIFY(restarted.replay()); // Replaying twice cannot change the recovery's meaning.
+        } else {
+            for (const auto &row : recovery) QVERIFY(log.append(row.toObject()));
+        }
+        const auto page = log.page(0, 10);
+        QVERIFY(page.ok);
+        QCOMPARE(page.rows.size(), 2); // CacheFull coalesces; it must not close and reopen.
+        const auto cache = page.rows.first().toObject();
+        QCOMPARE(cache.value("outcome"), QJsonValue("storage-limit"));
+        QCOMPARE(cache.value("id"), cacheId);
+        QCOMPARE(cache.value("count").toInt(), 2);
+        QVERIFY(cache.value("open").toBool());
+        const auto source = page.rows.last().toObject();
+        QCOMPARE(source.value("outcome"), QJsonValue("connection-failed"));
+        QCOMPARE(source.value("open").toBool(), shared);
+        QCOMPARE(source.value("scope"), shared ? QJsonValue(QJsonArray{"other"}) : QJsonValue(QJsonArray{"cache"}));
+        QVERIFY(recovery.first().toObject().value("sourceOnly").toBool());
+        for (const auto &row : page.rows) QVERIFY(!row.toObject().contains("sourceOnly"));
+    }
+
+    void jobDetailsKeepSourceAnswerInternal()
+    {
+        const QJsonObject result{{"code", "CacheFull"}, {"sourceId", "fixture"}, {"outcome", "storage-limit"}};
+        QJsonObject record{{"kind", "manual"}, {"scopedResults", QJsonObject{{"manifest", result}}},
+            {"sourceResults", QJsonObject{{"fixture", result}}}};
+        const auto expected = record.toVariantMap();
+        auto internal = result; internal["sourceAnswered"] = true;
+        record["scopedResults"] = QJsonObject{{"manifest", internal}};
+        auto bus = QDBusConnection::sessionBus();
+        const QString path = "/aerial_test_job";
+        JobObject object(path, bus, [&] { return record; }, nullptr);
+        QVERIFY(bus.registerObject(path, &object, QDBusConnection::ExportAdaptors));
+        const auto unregister = qScopeGuard([&] { bus.unregisterObject(path); });
+        JobPropertyObserver observer;
+        QVERIFY(bus.connect(bus.baseService(), path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                            &observer, SLOT(changed(QString,QVariantMap,QStringList))));
+        object.update(record);
+        QTRY_COMPARE(observer.updates.size(), 1);
+        QCOMPARE(Client::unpack(observer.updates.first().value("Details")).toMap(), expected);
+        auto message = QDBusMessage::createMethodCall(bus.baseService(), path, "org.freedesktop.DBus.Properties", "Get");
+        message << QString("org.aeriallock.Aerial1.Job1") << QString("Details");
+        QDBusPendingReply<QDBusVariant> reply = bus.asyncCall(message);
+        QTRY_VERIFY(reply.isFinished());
+        QVERIFY(!reply.isError());
+        QCOMPARE(Client::unpack(reply.value().variant()).toMap(), expected);
+        QCOMPARE(object.details(), expected);
+        // The latest-read path must apply the same projection after an update.
+        internal["sourceAnswered"] = false;
+        record["scopedResults"] = QJsonObject{{"manifest", internal}};
+        QCOMPARE(object.details(), expected);
     }
 
     void activityResumesPartialSeed()
@@ -4742,6 +4893,104 @@ private slots:
         QVERIFY(queue.outcome() != "connection-failed");
         now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
         QCOMPARE(queue.outcome(), "connection-failed");
+    }
+
+    void queueAnsweredFullCacheClosesOnlySourceIncident_data()
+    {
+        QTest::addColumn<bool>("job");
+        QTest::newRow("observation") << false;
+        QTest::newRow("next-manifest") << true;
+    }
+
+    void queueAnsweredFullCacheClosesOnlySourceIncident()
+    {
+        QFETCH(bool, job);
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one", "too-large"});
+        server.bodies["/too-large.mp4"] = media + QByteArray(300000, 'x');
+        const auto paths = queueConfig(directory.path(), {source(server)}, true);
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&now] { return now; }, [] { return 0; });
+        QVERIFY(config.update(config.document().revision, {{"cache", QJsonObject{{"maxBytes", 220000}}}}).ok());
+        TransferQueue queue(config, cache, state, network, probe, {}, [&now] { return now; });
+        queue.start(); QTRY_COMPARE(queue.outcome(), "cache-full");
+        ActivityLog log(paths.state);
+        const auto incident = [&](const QString &scope) {
+            for (const auto &value : log.page(0, 500).rows) {
+                const auto row = value.toObject();
+                if (row.value("scope") == QJsonArray{scope} && row.value("severity") == "action") return row;
+            }
+            return QJsonObject{};
+        };
+        // An independent source's incident must not be recovered by this source.
+        for (const auto &row : ActivityLog::fromJob("other-outage", {{"kind", "observation"}, {"finishedAt", now},
+                 {"scopedResults", QJsonObject{{"other-manifest", QJsonObject{{"sourceId", "other"}, {"code", "HttpError"},
+                     {"outcome", "connection-failed"}}}}}}))
+            QVERIFY(log.append(row.toObject()));
+        const auto other = incident("other");
+        QVERIFY(other.value("open").toBool());
+        server.modes["/fixture.json"] = "retry";
+        for (int i = 0; i < 2; ++i) { now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now); }
+        const auto first = incident("fixture");
+        QVERIFY(first.value("open").toBool());
+        QCOMPARE(first.value("count"), 1);
+
+        auto assets = QJsonDocument::fromJson(manifest({"one", "too-large"})).object().value("assets").toArray();
+        assets.append(QJsonObject{{"id", "excluded"}, {"url-4K-SDR", "excluded.mp4"},
+            {"pointsOfInterest", QJsonObject{{"0", QString(230000, 'x')}}}});
+        server.bodies["/fixture.json"] = QJsonDocument(QJsonObject{{"assets", assets}}).toJson();
+        server.modes["/fixture.json"] = "full";
+        now += 3600;
+        if (job) {
+            const auto id = queue.refresh(); QTRY_VERIFY(ended(queue, id));
+            QCOMPARE(queue.job(id).value("sourceResults").toObject().value("fixture").toObject().value("code"), "CacheFull");
+        }
+        queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now);
+        QCOMPARE(incident("fixture").value("id"), first.value("id"));
+        QCOMPARE(incident("fixture").value("open"), false);
+        QCOMPARE(incident("other"), other);
+        // A manual request records the independent cache failure as actionable.
+        const auto full = queue.acquire({}, 1); QTRY_VERIFY(ended(queue, full));
+        QVERIFY(incident("cache").value("open").toBool());
+        QCOMPARE(incident("fixture").value("open"), false);
+        QCOMPARE(incident("other"), other);
+
+        server.modes["/fixture.json"] = "retry";
+        for (int i = 0; i < 2; ++i) { now += 3600; queue.evaluate(); QTRY_COMPARE(state.lastCheck(), now); }
+        const auto next = incident("fixture");
+        QVERIFY(next.value("open").toBool());
+        QVERIFY(next.value("id") != first.value("id"));
+        QCOMPARE(next.value("count"), 1);
+        QVERIFY(incident("cache").value("open").toBool());
+        QCOMPARE(incident("other"), other);
+    }
+
+    void queueAcquisitionAnswerResetsEarlierRetry()
+    {
+        QTemporaryDir directory; HttpFixture server; server.media = media;
+        server.bodies["/fixture.json"] = manifest({"one"});
+        const auto paths = queueConfig(directory.path(), {source(server)});
+        ConfigRepository config(paths); CacheStore cache(paths.cache); HttpTransport network;
+        qint64 now = 100000;
+        PlannerState state(paths.state, [&now] { return now; }, [] { return 0; });
+        TransferQueue queue(config, cache, state, network, probe, {}, [&now] { return now; });
+        queue.start();
+        server.modes["/fixture.json"] = "retry";
+        const auto failed = queue.acquire(); QTRY_VERIFY(ended(queue, failed));
+        const auto scoped = queue.job(failed).value("scopedResults").toObject();
+        QCOMPARE(scoped.size(), 1);
+        const auto key = scoped.keys().first();
+        QCOMPARE(state.failureAttempts(key), 1);
+        now += 3600;
+        server.modes["/fixture.json"] = "full";
+        const auto answered = queue.acquire(); QTRY_VERIFY(ended(queue, answered));
+        QCOMPARE(queue.job(answered).value("state"), "succeeded");
+        QCOMPARE(state.failureAttempts(key), 0);
+        server.modes["/fixture.json"] = "retry";
+        const auto again = queue.acquire(); QTRY_VERIFY(ended(queue, again));
+        QCOMPARE(state.failureAttempts(key), 1);
+        QCOMPARE(queue.job(again).value("sourceResults").toObject().value("fixture").toObject().value("outcome"), "connection-failed");
     }
 
     void queueRetiresManifestObservation_data()

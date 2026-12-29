@@ -115,12 +115,14 @@ QString downloadedKey(const QJsonArray &clips, const QJsonArray &keys, qsizetype
 
 // The sources an incident still names after a recovery. A job can fail for
 // several sources at once, but each of them recovers on its own. Incidents with
-// targets, and those of the whole cache, are resolved by other rules.
+// targets, and those of the whole cache, are resolved by other rules. A
+// source-only recovery treats "cache" as a source ID, not the cache scope.
 QStringList unresolvedScope(const QJsonObject &incident, const QJsonObject &recovery)
 {
     auto scope = strings(incident.value("scope"));
     if (!incident.value("targets").toArray().isEmpty() || recovery.contains("recoveredOutcome")) return scope;
-    for (const auto &id : strings(recovery.value("scope"))) if (id != "cache") scope.removeAll(id);
+    for (const auto &id : strings(recovery.value("scope")))
+        if (id != "cache" || recovery.value("sourceOnly").toBool()) scope.removeAll(id);
     return scope;
 }
 
@@ -454,12 +456,13 @@ bool ActivityLog::appendRecord(const QJsonObject &record, State &state, bool *ch
     if (replay) return true;
     if (recovery) {
         for (auto [segment, row] : matching) {
+            if (record.value("sourceOnly").toBool() && cacheOutcome(outcomeFromId(row.value("outcome").toString()))) continue;
             const auto resolved = strings(record.value("targets"));
             auto remaining = strings(row.value("targets"));
             if (row.value("lastAt").toInteger() > at) continue;
             if (record.contains("recoveredOutcome") && row.value("outcome") != record.value("recoveredOutcome")) continue;
             if (remaining.isEmpty() && row.value("scope") == QJsonArray{"cache"}
-                && !record.contains("recoveredOutcome") && !resolved.isEmpty()) continue;
+                && !record.value("sourceOnly").toBool() && !record.contains("recoveredOutcome") && !resolved.isEmpty()) continue;
             if (!remaining.isEmpty()) {
                 const auto priorSize = remaining.size();
                 for (const auto &target : resolved) remaining.removeAll(target);
@@ -792,10 +795,11 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
             {"removedBytes", prune.value("removedBytes").toInteger()}, {"removedCount", prune.value("removedFiles").toInt()},
             {"manifestChanged", changed}, {"targets", QJsonArray::fromStringList(uniqueStrings(targets))}});
     };
-    auto recover = [&](const QStringList &scope, const QStringList &targets, const QString &outcome = {}) {
+    auto recover = [&](const QStringList &scope, const QStringList &targets, const QString &outcome = {}, bool sourceOnly = false) {
         QJsonObject row{{"outcome", "ready"}, {"recovery", true}, {"lastAt", at}, {"scope", QJsonArray::fromStringList(scope)},
             {"targets", QJsonArray::fromStringList(targets)}};
         if (!outcome.isEmpty()) row["recoveredOutcome"] = outcome;
+        if (sourceOnly) row["sourceOnly"] = true;
         rows.append(row);
     };
     const bool succeeded = reason.isEmpty() && job.value("state") == "succeeded";
@@ -814,6 +818,8 @@ QJsonArray ActivityLog::fromJob(const QString &receipt, const QJsonObject &job, 
         const auto value = it.value().toObject();
         const auto id = value.value("sourceId").toString();
         if (id.isEmpty()) continue;
+        if (value.value("sourceAnswered").toBool() && value.value("code") != "Success")
+            recover({id}, {it.key()}, {}, true);
         if (value.value("code") == "Success") {
             recover({id}, {it.key()});
             recover({"cache"}, {it.key()});

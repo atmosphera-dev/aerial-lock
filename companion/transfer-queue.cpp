@@ -415,7 +415,8 @@ void TransferQueue::finishObservation(const QJsonObject &source, const QString &
     const auto id = source.value("id").toString();
     const auto kind = classifyOutcome({"observation", blocker, true, readyCount(), !retryRecorded || state.permanentlyFailed(key), state.failureAttempts(key)});
     QJsonObject result{{"code", blocker.isEmpty() ? QString("Success") : blocker}, {"sourceId", id},
-        {"outcome", outcomeId(kind)}, {"manifestChanged", blocker.isEmpty() && response.status != 304 && !sameCatalogue(before, after)}};
+        {"outcome", outcomeId(kind)}, {"sourceAnswered", sourceAnswered(failure)},
+        {"manifestChanged", blocker.isEmpty() && response.status != 304 && !sameCatalogue(before, after)}};
     const auto scope = resultScope(result);
     const QJsonObject receipt{{"kind", "observation"}, {"finishedAt", clock()}, {"state", blocker.isEmpty() ? "succeeded" : "failed"},
         {"errorCode", blocker}, {"outcome", outcomeId(kind)}, {"scope", QJsonArray::fromStringList(scope)},
@@ -798,7 +799,7 @@ void TransferQueue::nextManifest()
         if (invalidated) { schedule(); return; }
         recordSourceResult(source.value("id").toString(), failure, response.status,
                            failure.isEmpty() ? std::optional<bool>(response.status != 304 && !sameCatalogue(cached, result)) : std::nullopt,
-                           key, failure != "StorageError");
+                           key, failure != "StorageError", sourceAnswered(failure));
         current["checkedAt"] = clock();
         if (sourceAnswered(failure)) { observationResults.remove(key); state.clearFailure(key); }
         if (failure.isEmpty()) {
@@ -1092,7 +1093,8 @@ void TransferQueue::recordDownload(const QString &key)
 }
 
 void TransferQueue::recordSourceResult(const QString &sourceId, const QString &code, int httpStatus,
-                                       std::optional<bool> manifestChanged, const QString &retryKey, bool retryScheduled)
+                                       std::optional<bool> manifestChanged, const QString &retryKey, bool retryScheduled,
+                                       std::optional<bool> answered)
 {
     qint64 sequence = 0;
     for (const auto &job : jobs())
@@ -1111,6 +1113,7 @@ void TransferQueue::recordSourceResult(const QString &sourceId, const QString &c
         auto scoped = current.value("scopedResults").toObject();
         auto fact = outcome;
         fact["sourceId"] = sourceId;
+        if (answered) fact["sourceAnswered"] = *answered;
         scoped[retryKey] = fact;
         current["scopedResults"] = scoped;
     }
