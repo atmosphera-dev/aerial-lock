@@ -1,4 +1,5 @@
 #include "fixture.h"
+#include "framebuffer-color.h"
 #include "interactive-runtime.h"
 #include "poster-provider.h"
 #include <Appearance.h>
@@ -251,11 +252,11 @@ public:
         overviewFixtureBackup.reset();
         emit fixture.service->changed();
     }
-    Q_INVOKABLE bool resizeSurface(QObject *object, int width, int height)
+    Q_INVOKABLE bool focusSurface(QObject *object, int timeout = 5000)
     {
         auto *item = qobject_cast<QQuickItem *>(object);
-        if (!item || !item->window()) return false;
-        auto *window = item->window();
+        QPointer<QQuickWindow> window = item ? item->window() : nullptr;
+        if (!window || !window->isVisible() || !QTest::qWaitForWindowExposed(window, timeout)) return false;
         if (QGuiApplication::platformName().startsWith("wayland") && !qEnvironmentVariableIsEmpty("NIRI_SOCKET")) {
             QProcess inventory; inventory.start("niri", {"msg", "-j", "windows"});
             if (!inventory.waitForFinished(5000) || inventory.exitCode()) return false;
@@ -273,11 +274,28 @@ public:
                 QProcess command; command.start("niri", {"msg", "action", action, "--id", matches.first()});
                 if (!command.waitForFinished(5000) || command.exitCode()) return false;
             }
+        } else {
+            // Offscreen has no compositor; its QPA activation still sets focusWindow.
+            window->requestActivate();
+        }
+        return QTest::qWaitFor([&] { return window && QGuiApplication::focusWindow() == window; }, timeout);
+    }
+    Q_INVOKABLE bool resizeSurface(QObject *object, int width, int height)
+    {
+        auto *item = qobject_cast<QQuickItem *>(object);
+        if (!item || !item->window() || !focusSurface(object)) return false;
+        auto *window = item->window();
+        if (QGuiApplication::platformName().startsWith("wayland") && !qEnvironmentVariableIsEmpty("NIRI_SOCKET")) {
             window->setMaximumSize({16777215, 16777215});
             window->setMinimumSize({width, height}); window->setMaximumSize({width, height});
         }
         window->resize(width, height);
-        return QTest::qWaitFor([&] { return window->width() == width && window->height() == height; }, 5000)
+        // QWindow can report the requested size before QQuickWindow consumes its
+        // resize event. Only then is the scene's new geometry queued for polish.
+        return QTest::qWaitFor([&] {
+            return window->width() == width && window->height() == height
+                && window->contentItem()->size() == QSizeF(width, height);
+        }, 5000)
             && QQuickTest::qWaitForPolish(window, 5000);
     }
     Q_INVOKABLE void releaseSurface(QObject *object)
@@ -399,6 +417,10 @@ public:
             result << image.pixelColor(pixel);
         }
         return result;
+    }
+    Q_INVOKABLE bool framebufferColorEqual(const QColor &sample, const QColor &expected)
+    {
+        return Aerial::Settings::Test::framebufferColorEqual(sample, expected);
     }
     Q_INVOKABLE void observeTouch(QObject *object)
     {

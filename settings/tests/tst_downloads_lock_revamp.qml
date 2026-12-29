@@ -343,7 +343,7 @@ TestCase {
         // unit. This portable probe exercises only the real Main drawer.
         const main = createTemporaryObject(mainWindow, test, {visible: true, page: SettingsController.LockPage});
         verify(main);
-        tryVerify(() => main.active);
+        verify(Harness.focusSurface(main.contentItem));
         const drawer = named(main, "idleDialog");
         drawer.open();
         tryCompare(drawer, "opened", true);
@@ -489,7 +489,7 @@ TestCase {
             const tile = named(lock, "viewTheme_Enfield.qml");
             reveal(lock, tile);
             const topCenter = [{x: tile.width / 2, y: 1}];
-            tryVerify(() => Qt.colorEqual(Harness.pixels(tile, topCenter)[0], VF.Viewfinder.accent), 3000,
+            tryVerify(() => Harness.framebufferColorEqual(Harness.pixels(tile, topCenter)[0], VF.Viewfinder.accent), 3000,
                 "Selected theme outline paints the accent");
             for (const name of ["Macintosh", "Windows7", "MaterialYou", "Enfield", "Clockwork"]) {
                 const thumb = named(named(lock, "viewTheme_" + name + ".qml"), "themeLiveThumbnail");

@@ -1,4 +1,5 @@
 #include "appearance-bridge.h"
+#include "framebuffer-color.h"
 #include "interactive-runtime.h"
 #include "common/client/client-support.h"
 #include "native/desktop-appearance.h"
@@ -151,10 +152,10 @@ Window {
         QScopedPointer<QObject> root(component.create()); QVERIFY2(root, qPrintable(component.errorString()));
         auto *window = qobject_cast<QQuickWindow *>(root.data()); QVERIFY(window); QVERIFY(QTest::qWaitForWindowExposed(window));
         const auto frame = window->grabWindow(); QVERIFY(!frame.isNull());
-        QCOMPARE(frame.pixelColor(390 * frame.width() / window->width(), 170 * frame.height() / window->height()), appearance->colors()->content());
+        QVERIFY(Test::framebufferColorEqual(frame.pixelColor(390 * frame.width() / window->width(), 170 * frame.height() / window->height()), appearance->colors()->content()));
         auto *progress = root->findChild<QQuickItem *>("progress"); QVERIFY(progress);
         const auto sample = progress->mapToScene(QPointF(progress->width() / 4, progress->height() / 2));
-        QCOMPARE(frame.pixelColor(qRound(sample.x() * frame.width() / window->width()), qRound(sample.y() * frame.height() / window->height())).rgba(), appearance->colors()->accent().rgba());
+        QVERIFY(Test::framebufferColorEqual(frame.pixelColor(qRound(sample.x() * frame.width() / window->width()), qRound(sample.y() * frame.height() / window->height())), appearance->colors()->accent()));
         auto *action = root->findChild<QQuickItem *>("action"); QVERIFY(action); action->forceActiveFocus();
         const auto originalPalette = QApplication::palette();
         peer.call("Set", {{"scheme", uint(2)}, {"rgb", QVariantList{.1, .7, .3}}, {"signal", true}});
@@ -162,8 +163,8 @@ Window {
         QTRY_COMPARE(appearance->colors()->accent(), QColor::fromRgbF(.1, .7, .3));
         QTRY_COMPARE(root->property("resolvedContent").value<QColor>(), appearance->colors()->content());
         QTest::qWait(50); const auto light = window->grabWindow(); QVERIFY(!light.isNull());
-        QCOMPARE(light.pixelColor(390 * light.width() / window->width(), 170 * light.height() / window->height()), appearance->colors()->content());
-        QCOMPARE(light.pixelColor(qRound(sample.x() * light.width() / window->width()), qRound(sample.y() * light.height() / window->height())).rgba(), appearance->colors()->accent().rgba());
+        QVERIFY(Test::framebufferColorEqual(light.pixelColor(390 * light.width() / window->width(), 170 * light.height() / window->height()), appearance->colors()->content()));
+        QVERIFY(Test::framebufferColorEqual(light.pixelColor(qRound(sample.x() * light.width() / window->width()), qRound(sample.y() * light.height() / window->height())), appearance->colors()->accent()));
         QVERIFY(light != frame); QVERIFY(action->hasActiveFocus()); QVERIFY(action->property("checked").toBool());
         QCOMPARE(action->property("text").toString(), QString("Keep value")); QCOMPARE(QApplication::palette(), originalPalette);
         auto *choice = root->findChild<QQuickItem *>("choice"); QVERIFY(choice);
