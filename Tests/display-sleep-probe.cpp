@@ -46,6 +46,28 @@ private slots:
         QCOMPARE(chosen.socketPath, QString("/niri"));
     }
 
+    void outcomeClassification_data() {
+        QTest::addColumn<bool>("sent");
+        QTest::addColumn<bool>("answered");
+        QTest::addColumn<bool>("accepted");
+        QTest::addColumn<Aerial::DisplayRequestOutcome>("expected");
+        using Outcome = Aerial::DisplayRequestOutcome;
+        QTest::newRow("accepted") << true << true << true << Outcome::Accepted;
+        QTest::newRow("refused") << true << true << false << Outcome::Refused;
+        QTest::newRow("never-sent") << false << false << false << Outcome::Refused;
+        QTest::newRow("failed-before-send") << false << true << false << Outcome::Refused;
+        QTest::newRow("unanswered") << true << false << false << Outcome::Unknown;
+        QTest::newRow("unconfirmed-success") << true << false << true << Outcome::Unknown;
+    }
+
+    void outcomeClassification() {
+        QFETCH(bool, sent);
+        QFETCH(bool, answered);
+        QFETCH(bool, accepted);
+        QFETCH(Aerial::DisplayRequestOutcome, expected);
+        QCOMPARE(Aerial::classifyDisplayRequest(sent, answered, accepted), expected);
+    }
+
     void socketRequest() {
         QTemporaryDir dir(QDir::temp().filePath("esc-XXXXXX"));
         QVERIFY(dir.isValid());
@@ -93,6 +115,7 @@ private slots:
         QTest::addColumn<QByteArray>("expected");
         QTest::addColumn<QByteArray>("script");
         QTest::addColumn<QByteArray>("warning");
+        QTest::addColumn<bool>("asleep");
         const QByteArray hyprland("HYPRLAND_INSTANCE_SIGNATURE"), sway("SWAYSOCK");
         const QByteArray lua("dispatch\nhl.dsp.dpms({ action = \"off\" })\n"), legacy("dispatch\ndpms\noff\n");
         const QByteArray output("--\noutput\n*\npower\noff\n");
@@ -100,18 +123,18 @@ private slots:
         // Replies of Hyprland 0.57 and of 0.54 to the form each does not know.
         QTest::newRow("hyprland-lua") << hyprland << QString("hyprctl") << lua
             << QByteArray("case $2 in hl.*) echo ok;; *) echo 'error: 3 syntax error near off'; exit 7;; esac\n")
-            << QByteArray();
+            << QByteArray() << true;
         QTest::newRow("hyprland-legacy") << hyprland << QString("hyprctl") << lua + legacy
-            << QByteArray("case $2 in dpms) echo ok;; *) echo 'Invalid dispatcher';; esac\n") << QByteArray();
+            << QByteArray("case $2 in dpms) echo ok;; *) echo 'Invalid dispatcher';; esac\n") << QByteArray() << true;
         QTest::newRow("hyprland-refused") << hyprland << QString("hyprctl") << lua + legacy
-            << QByteArray("echo 'Invalid dispatcher'\n") << refused;
-        QTest::newRow("hyprland-silent") << hyprland << QString("hyprctl") << lua + legacy
-            << QByteArray("exit 0\n") << refused;
-        QTest::newRow("hyprland-ok-but-failed") << hyprland << QString("hyprctl") << lua + legacy
-            << QByteArray("echo ok; exit 6\n") << refused;
-        QTest::newRow("sway") << sway << QString("swaymsg") << output << QByteArray("exit 0\n") << QByteArray();
+            << QByteArray("echo 'Invalid dispatcher'\n") << refused << false;
+        QTest::newRow("hyprland-silent") << hyprland << QString("hyprctl") << lua
+            << QByteArray("exit 0\n") << refused << true;
+        QTest::newRow("hyprland-ok-but-failed") << hyprland << QString("hyprctl") << lua
+            << QByteArray("echo ok; exit 6\n") << refused << true;
+        QTest::newRow("sway") << sway << QString("swaymsg") << output << QByteArray("exit 0\n") << QByteArray() << true;
         QTest::newRow("sway-refused") << sway << QString("swaymsg") << output << QByteArray("exit 2\n")
-            << QByteArray("DisplaySleep: compositor command failed");
+            << QByteArray("DisplaySleep: compositor command failed") << false;
     }
 
     void commands() {
@@ -120,6 +143,7 @@ private slots:
         QFETCH(QByteArray, expected);
         QFETCH(QByteArray, script);
         QFETCH(QByteArray, warning);
+        QFETCH(bool, asleep);
         QTest::failOnWarning(QRegularExpression(".*"));
         if (!warning.isEmpty()) QTest::ignoreMessage(QtWarningMsg, warning.constData());
         QTemporaryDir dir(QDir::temp().filePath("esc-XXXXXX"));
@@ -141,7 +165,7 @@ private slots:
         QVERIFY(sleep.property("pending").toBool());
         QTRY_VERIFY(!sleep.findChild<QProcess *>());
         QVERIFY(!sleep.property("pending").toBool());
-        QCOMPARE(sleep.property("asleep").toBool(), warning.isEmpty());
+        QCOMPARE(sleep.property("asleep").toBool(), asleep);
         QVERIFY(record.open(QIODevice::ReadOnly));
         QCOMPARE(record.readAll(), expected);
     }
@@ -335,6 +359,10 @@ private slots:
             << QByteArray("DisplaySleep: compositor command failed");
         QTest::newRow("deadline") << QByteArray("exec /usr/bin/sleep 30\n")
             << QByteArray("DisplaySleep: compositor command timed out");
+        QTest::newRow("crash") << QByteArray("kill -KILL $$\n")
+            << QByteArray("DisplaySleep: compositor command failed");
+        QTest::newRow("broken-pipe") << QByteArray("kill -PIPE $$\n")
+            << QByteArray("DisplaySleep: compositor command failed");
     }
 
     void failedWakeRetries() {
@@ -464,6 +492,133 @@ private slots:
         QVERIFY(!sleep.pending());
         QTRY_COMPARE(peer->state(), QLocalSocket::UnconnectedState);
         QVERIFY(!server.hasPendingConnections()); // niri wakes on release itself.
+    }
+
+    void socketOutcome_data() {
+        QTest::addColumn<QString>("result");
+        QTest::addColumn<bool>("release");
+        for (const auto *result : {"timeout", "broken", "refused", "never-sent"})
+            for (const bool release : {false, true})
+                QTest::newRow(qPrintable(QString("%1-%2").arg(result, release ? "release" : "input")))
+                    << QString(result) << release;
+    }
+
+    void socketOutcome() {
+        QFETCH(QString, result);
+        QFETCH(bool, release);
+        QTest::failOnWarning(QRegularExpression(".*"));
+        QTemporaryDir dir(QDir::temp().filePath("outcome-XXXXXX"));
+        QLocalServer server;
+        const auto path = dir.filePath("niri.sock");
+        if (result != "never-sent")
+            QVERIFY(server.listen(path));
+        qputenv("NIRI_SOCKET", QFile::encodeName(path));
+        const auto warning = result == "timeout" ? "DisplaySleep: niri request timed out"
+            : result == "refused" ? "DisplaySleep: niri rejected the request"
+            : "DisplaySleep: niri socket failed";
+        QTest::ignoreMessage(QtWarningMsg, warning);
+        DisplaySleep sleep;
+        QVERIFY(sleep.requestSleep());
+        if (result != "never-sent") {
+            QTRY_VERIFY(server.hasPendingConnections());
+            auto *peer = server.nextPendingConnection();
+            QTRY_VERIFY(peer->canReadLine()); // The entire request was sent.
+            peer->readAll();
+            if (result == "broken")
+                peer->abort();
+            else if (result == "refused") {
+                peer->write("{\"Err\":\"refused\"}\n");
+                peer->flush();
+            }
+        }
+        QTRY_VERIFY(!sleep.pending());
+        const bool unknown = result == "timeout" || result == "broken";
+        QCOMPARE(sleep.asleep(), unknown);
+        if (release)
+            sleep.releaseSleep();
+        else
+            sleep.requestWake();
+        QVERIFY(!sleep.asleep());
+        QVERIFY(!sleep.pending());
+        QVERIFY(!server.hasPendingConnections()); // niri wakes on input/release.
+    }
+
+    void processOutcome_data() {
+        QTest::addColumn<QString>("result");
+        QTest::addColumn<bool>("release");
+        QTest::addColumn<bool>("hyprland");
+        for (const auto *result : {"timeout", "broken", "crash", "pipe", "refused", "never-sent", "failed-start", "connect-failed"})
+            for (const bool release : {false, true})
+                for (const bool hyprland : {false, true})
+                    QTest::newRow(qPrintable(QString("%1-%2-%3").arg(result,
+                        release ? "release" : "input", hyprland ? "hyprland" : "sway")))
+                        << QString(result) << release << hyprland;
+    }
+
+    void processOutcome() {
+        QFETCH(QString, result);
+        QFETCH(bool, release);
+        QFETCH(bool, hyprland);
+        QTest::failOnWarning(QRegularExpression(".*"));
+        QTemporaryDir dir(QDir::temp().filePath("outcome-XXXXXX"));
+        const auto recordPath = dir.filePath("argv");
+        const auto read = [&] {
+            QFile record(recordPath);
+            return record.open(QIODevice::ReadOnly) ? record.readAll() : QByteArray();
+        };
+        QFile executable(dir.filePath(hyprland ? "hyprctl" : "swaymsg"));
+        if (result != "never-sent") {
+            QVERIFY(executable.open(QIODevice::WriteOnly));
+            if (result == "failed-start")
+                executable.write("#!/does-not-exist\n");
+            else {
+                const QByteArray off = result == "timeout" ? "exec /usr/bin/sleep 30\n"
+                    : result == "broken" ? (hyprland ? "echo \"Couldn't read (6)\"; exit 6\n"
+                        : "echo 'Unable to receive IPC response' >&2; exit 1\n")
+                    : result == "connect-failed" ? (hyprland ? "echo \"Couldn't connect to socket. (4)\"; exit 4\n"
+                        : "echo 'Unable to connect to socket' >&2; exit 1\n")
+                    : result == "pipe" ? "kill -PIPE $$\n"
+                    : result == "crash" ? "kill -KILL $$\n"
+                    : hyprland ? "echo 'error: refused'; exit 7\n" : "exit 2\n";
+                executable.write("#!/bin/sh\n"
+                    "printf '%s\\n' \"$*\" >> \"$DISPLAY_SLEEP_TEST_RECORD\"\n"
+                    "case \"$*\" in *off*)\n" + off + ";; esac\necho ok\n");
+            }
+            QVERIFY(executable.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+            executable.close();
+        }
+        qputenv(hyprland ? "HYPRLAND_INSTANCE_SIGNATURE" : "SWAYSOCK", "test");
+        qputenv("PATH", QFile::encodeName(dir.path()));
+        qputenv("DISPLAY_SLEEP_TEST_RECORD", QFile::encodeName(recordPath));
+        const bool unknown = result == "timeout" || result == "broken" || result == "crash" || result == "pipe";
+        const auto warning = result == "never-sent"
+            ? (hyprland ? "DisplaySleep: hyprctl not found" : "DisplaySleep: swaymsg not found")
+            : result == "failed-start" ? "DisplaySleep: compositor command failed to start"
+            : result == "timeout" ? "DisplaySleep: compositor command timed out"
+            : hyprland ? "DisplaySleep: Hyprland did not accept the request"
+            : "DisplaySleep: compositor command failed";
+        QTest::ignoreMessage(QtWarningMsg, warning);
+        DisplaySleep sleep;
+        QCOMPARE(sleep.requestSleep(), result != "never-sent");
+        QTRY_VERIFY(!sleep.pending());
+        QCOMPARE(sleep.asleep(), unknown);
+        const auto offCommands = read().count('\n');
+        QCOMPARE(offCommands, result == "never-sent" || result == "failed-start" ? 0
+            : hyprland && (result == "refused" || result == "connect-failed") ? 2 : 1);
+        if (release)
+            sleep.releaseSleep();
+        else
+            sleep.requestWake();
+        if (unknown) {
+            QTRY_VERIFY(read().contains("on"));
+            QTRY_VERIFY(!sleep.pending());
+            QVERIFY(!sleep.asleep());
+            QTRY_COMPARE(read().count('\n'), offCommands + (release && hyprland ? 2 : 1));
+        } else {
+            QVERIFY(!sleep.pending());
+            QVERIFY(!sleep.asleep());
+            QCOMPARE(read().count('\n'), offCommands);
+        }
     }
 };
 

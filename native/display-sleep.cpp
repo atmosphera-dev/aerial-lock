@@ -38,6 +38,21 @@ const char *commandError(SleepTarget::Kind kind, bool exitedZero, const QByteArr
         return exitedZero && reply.trimmed() == "ok" ? nullptr : "Hyprland did not accept the request";
     return exitedZero ? nullptr : "compositor command failed";
 }
+
+DisplayRequestOutcome commandOutcome(SleepTarget::Kind kind, bool started, bool completed,
+                                    int code, const QByteArray &reply, const QByteArray &diagnostic) {
+    // These are the clients' pre-write failures, not compositor replies.
+    const bool neverSent = kind == SleepTarget::Hyprland ? code >= 1 && code <= 4
+        : diagnostic.contains("Unable to open Unix socket") || diagnostic.contains("Unable to connect to ");
+    const bool sent = started && !(completed && neverSent);
+    // swaymsg reserves 2 for a negative command reply and 1 for transport errors.
+    // hyprctl returns 0/7 for replies, 5/6 for write/read failures. A silent
+    // disconnect is not a refusal even when hyprctl exits successfully.
+    const bool answered = completed && (kind == SleepTarget::Hyprland
+        ? (code == 0 || code == 7) && !reply.trimmed().isEmpty()
+        : code == 0 || code == 2);
+    return classifyDisplayRequest(sent, answered, !commandError(kind, code == 0, reply));
+}
 }
 
 SleepTarget selectSleepTarget(const QProcessEnvironment &env) {
@@ -47,6 +62,14 @@ SleepTarget selectSleepTarget(const QProcessEnvironment &env) {
         return {SleepTarget::Hyprland, {}};
     if (!env.value(QStringLiteral("SWAYSOCK")).isEmpty()) return {SleepTarget::Sway, {}};
     return {SleepTarget::None, {}};
+}
+
+DisplayRequestOutcome classifyDisplayRequest(bool sent, bool answered, bool accepted) {
+    if (!sent)
+        return DisplayRequestOutcome::Refused;
+    if (!answered)
+        return DisplayRequestOutcome::Unknown;
+    return accepted ? DisplayRequestOutcome::Accepted : DisplayRequestOutcome::Refused;
 }
 
 DisplaySleep::DisplaySleep(QObject *parent) : QObject(parent) {
@@ -172,20 +195,22 @@ void DisplaySleep::beginWake() {
         startProcess(target.kind);
         break;
     case SleepTarget::None:
-        completeRequest("unsupported compositor");
+        completeRequest(DisplayRequestOutcome::Refused, "unsupported compositor");
         break;
     }
 }
 
-void DisplaySleep::completeRequest(const char *error) {
+void DisplaySleep::completeRequest(DisplayRequestOutcome outcome, const char *error) {
     // Clear the old request state before notifying: consumers can request the
     // next action synchronously from asleepChanged.
     const bool wasWaking = std::exchange(waking, false);
     const bool queued = std::exchange(wakePending, false);
     if (error)
         reportFailure(error);
-    else
+    if (outcome == DisplayRequestOutcome::Accepted)
         setAsleep(!wasWaking);
+    else if (!wasWaking && outcome == DisplayRequestOutcome::Unknown)
+        setAsleep(true); // The compositor may have applied "off" before losing its reply.
     // An input during sleep wins even when the sleep failed or timed out.
     // An input during a failed wake retries; an accepted wake needs no repeat.
     // A notification consumer may already have started that wake.
@@ -195,9 +220,12 @@ void DisplaySleep::completeRequest(const char *error) {
 }
 
 void DisplaySleep::startSocket(const QString &path) {
+    requestSent = false;
     socket = new QLocalSocket(this);
     connect(socket, &QLocalSocket::connected, this, [this] {
-        if (socket->write(niriRequest, sizeof(niriRequest) - 1) != sizeof(niriRequest) - 1)
+        const auto written = socket->write(niriRequest, sizeof(niriRequest) - 1);
+        requestSent = written > 0;
+        if (written != sizeof(niriRequest) - 1)
             finishSocket("cannot send niri request");
     });
     connect(socket, &QLocalSocket::readyRead, this, [this] {
@@ -205,7 +233,7 @@ void DisplaySleep::startSocket(const QString &path) {
             return;
         const auto reply = QJsonDocument::fromJson(socket->readLine()).object();
         finishSocket(reply.value(QStringLiteral("Ok")) == QStringLiteral("Handled")
-                    ? nullptr : "niri rejected the request");
+                    ? nullptr : "niri rejected the request", true);
     });
     connect(socket, &QLocalSocket::errorOccurred, this, [this] {
         finishSocket("niri socket failed");
@@ -216,13 +244,13 @@ void DisplaySleep::startSocket(const QString &path) {
     socket->connectToServer(path);
 }
 
-void DisplaySleep::finishSocket(const char *error) {
+void DisplaySleep::finishSocket(const char *error, bool answered) {
     auto *finished = std::exchange(socket, nullptr);
     deadline.stop();
     finished->disconnect(this);
     finished->disconnectFromServer();
     finished->deleteLater();
-    completeRequest(error);
+    completeRequest(classifyDisplayRequest(requestSent, answered, !error), error);
 }
 
 bool DisplaySleep::startProcess(SleepTarget::Kind kind) {
@@ -230,7 +258,7 @@ bool DisplaySleep::startProcess(SleepTarget::Kind kind) {
     executable = QStandardPaths::findExecutable(
         hyprland ? QStringLiteral("hyprctl") : QStringLiteral("swaymsg"));
     if (executable.isEmpty()) {
-        completeRequest(hyprland ? "hyprctl not found" : "swaymsg not found");
+        completeRequest(DisplayRequestOutcome::Refused, hyprland ? "hyprctl not found" : "swaymsg not found");
         return false;
     }
     commandKind = kind;
@@ -242,31 +270,39 @@ bool DisplaySleep::startProcess(SleepTarget::Kind kind) {
 }
 
 void DisplaySleep::runNextCommand() {
+    requestSent = false;
     process = new QProcess(this);
-    process->setStandardErrorFile(QProcess::nullDevice());
+    // A started client may dispatch before it crashes or is killed. In contrast,
+    // FailedToStart proves that no request could have reached the compositor.
+    connect(process, &QProcess::started, this, [this] { requestSent = true; });
     connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
             finishProcess("compositor command failed to start");
     });
     connect(process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        const auto reply = process->readAllStandardOutput();
         const auto *error = commandError(commandKind, status == QProcess::NormalExit && code == 0,
-                                         process->readAllStandardOutput());
+                                         reply);
+        const auto outcome = commandOutcome(commandKind, requestSent,
+            status == QProcess::NormalExit && deadline.isActive(), code, reply, process->readAllStandardError());
         // Once the deadline has passed nothing would bound another command.
-        if (error && deadline.isActive() && !commands.isEmpty()) {
+        // An unanswered alternative may already have applied the action: do not
+        // let a later alternative erase that uncertainty.
+        if (outcome == DisplayRequestOutcome::Refused && deadline.isActive() && !commands.isEmpty()) {
             process->deleteLater();
             runNextCommand();
             return;
         }
-        finishProcess(error);
+        finishProcess(error, outcome);
     });
     process->start(executable, commands.takeFirst());
 }
 
-void DisplaySleep::finishProcess(const char *error) {
+void DisplaySleep::finishProcess(const char *error, DisplayRequestOutcome outcome) {
     auto *finished = std::exchange(process, nullptr);
     deadline.stop();
     finished->deleteLater();
-    completeRequest(error);
+    completeRequest(outcome, error);
 }
 
 void DisplaySleep::reportFailure(const char *reason) {
