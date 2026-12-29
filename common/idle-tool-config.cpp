@@ -285,7 +285,9 @@ int legacyNoctalia(const IdleToolProcess &p, bool) { return detectShell(p, "noct
 
 int dank(const IdleToolProcess &p, bool onBattery)
 {
-    const auto dir = configHome(p.environment) + "/dms";
+    const auto home = configHome(p.environment);
+    const auto dir = QFileInfo::exists(home + "/dms/settings.json")
+        ? home + "/dms" : home + "/DankMaterialShell";
     const auto base = jsonFile(dir + "/settings.json");
     if (QFileInfo::exists(dir + "/settings.json") && !base) return 0;
     auto settings = base.value_or(QJsonObject());

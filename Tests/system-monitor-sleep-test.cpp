@@ -312,6 +312,41 @@ private slots:
         const auto found = findSystemMonitorSleep({p}, false);
         QVERIFY(found); QCOMPARE(found->seconds, 120);
     }
+    void dankVersionsAndPrecedence_data()
+    {
+        QTest::addColumn<QStringList>("args");
+        QTest::newRow("1x-name") << QStringList{"-c", "DankMaterialShell"};
+        QTest::newRow("1x-path") << QStringList{"-p", "/home/example/.config/quickshell/DankMaterialShell"};
+        QTest::newRow("1x-dms-path") << QStringList{"-p", "/usr/share/quickshell/dms"};
+        QTest::newRow("2x-name") << QStringList{"-c", "dms"};
+        QTest::newRow("2x-path") << QStringList{"-p", "/usr/share/dux-shell/dms"};
+    }
+    void dankVersionsAndPrecedence()
+    {
+        QFETCH(QStringList, args);
+        QTemporaryDir dir;
+        auto p = process("qs", dir.path(), args);
+        const auto oldPath = dir.filePath("config/DankMaterialShell/settings.json");
+        const auto newPath = dir.filePath("config/dms/settings.json");
+        write(oldPath, R"({"acMonitorTimeout":420,"batteryMonitorTimeout":120})");
+        auto found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->tool, "DankMaterialShell"); QCOMPARE(found->seconds, 420);
+        found = findSystemMonitorSleep({p}, true);
+        QVERIFY(found); QCOMPARE(found->seconds, 120);
+        write(newPath, R"({"acMonitorTimeout":600,"batteryMonitorTimeout":180})");
+        found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->seconds, 600);
+        found = findSystemMonitorSleep({p}, true);
+        QVERIFY(found); QCOMPARE(found->seconds, 180);
+        write(newPath, R"({"acMonitorTimeout":0,"batteryMonitorTimeout":0})");
+        QVERIFY(!findSystemMonitorSleep({p}, false));
+        write(newPath, "{broken");
+        QVERIFY(!findSystemMonitorSleep({p}, false));
+        QVERIFY(QFile::remove(oldPath));
+        write(newPath, R"({"acMonitorTimeout":540})");
+        found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->seconds, 540);
+    }
 };
 QTEST_GUILESS_MAIN(SystemMonitorSleepTest)
 #include "system-monitor-sleep-test.moc"
