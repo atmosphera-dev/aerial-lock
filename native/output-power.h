@@ -43,6 +43,7 @@ signals:
     void sysfsRootChanged();
     void observationChanged();
     void inputSinceOffChanged();
+    void userInput();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

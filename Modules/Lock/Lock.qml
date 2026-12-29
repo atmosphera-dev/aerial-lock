@@ -413,10 +413,14 @@ Scope {
         }
     }
 
-    DisplaySleep { id: displaySleep }
+    MonitorSleep {
+        id: monitorSleep
+        secure: root.locked && root.secure && !root.tearingDown
+        powers: Object.values(root.surfacePower)
+    }
     function requestDisplaySleep() {
         if (lockContext.displaySleepAllowed && !root.unlockInProgress && !lockContext.power.interactionActive)
-            displaySleep.requestSleep()
+            monitorSleep.requestSleep()
     }
 
     Binding { target: lockContext.auth; property: "status"; value: root.statusMessage }
@@ -976,6 +980,7 @@ Scope {
                 id: outputPower
                 window: lockSurface.inputWindow
                 onWindowChanged: bgLoader.reportPowerSource(lockSurface.screen)
+                onUserInput: monitorSleep.inputObserved()
             }
 
             // Never eager: active stays false when

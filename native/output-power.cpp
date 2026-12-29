@@ -181,9 +181,12 @@ bool OutputPower::isUserInput(const QEvent *event)
 // Observes only: event types and pointer positions, never key contents.
 bool OutputPower::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_window.data() && isUserInput(event) && !m_inputSinceOff) {
-        m_inputSinceOff = true;
-        emit inputSinceOffChanged();
+    if (watched == m_window.data() && isUserInput(event)) {
+        emit userInput();
+        if (!m_inputSinceOff) {
+            m_inputSinceOff = true;
+            emit inputSinceOffChanged();
+        }
     }
     return false;
 }

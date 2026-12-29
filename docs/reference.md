@@ -229,7 +229,10 @@ Type and submit on any locked output; all surfaces share one draft and the panel
 
 Press `Esc` to cancel an open power confirmation or clear typed password text.
 With an empty password field, press and release `Esc` to turn off the monitors
-on niri, Hyprland and Sway. The session stays locked.
+on niri, Hyprland and Sway. A key, click, touch or pointer movement wakes the
+monitors Aerial turned off. The session stays locked, and a waking key still
+counts as password input.
+Releasing the lock also restores monitors Aerial turned off, even without input, and does not wait for the wake command.
 
 The installed supervisor launches the shared guarded runner on every attempt,
 including solid-background/no-video locks. Its private Qt generic plugin watches
@@ -741,7 +744,9 @@ Aerial pauses video and accent sampling on each powered-off lock screen output
 when it can read a matching DRM connector in `/sys/class/drm`. It resumes the
 same video when the output wakes. While the monitor showing the password panel
 is off, Aerial also stops drawing the panel and its clock. You can type your
-password right away: the key that wakes the monitor counts. If Aerial cannot
+password right away: the key that wakes the monitor counts. Aerial also restores
+waking after its supervisor replaces a crashed locker with every output off.
+If Aerial cannot
 determine the output's power state, playback and drawing continue.
 
 The locker logs `playback: decode=... codec=...` after it observes video
