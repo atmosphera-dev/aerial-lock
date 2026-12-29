@@ -144,6 +144,62 @@ if [ -n "$output" ]; then
     echo "$output" >&2
 fi
 
+# Some Qt versions omit critical diagnostics from their plain output. Ask the
+# same analyzer about the same files again, without changing the gate result.
+print_json_diagnostics() {
+    local diagnostics
+    diagnostics=$("$QMLLINT" --json - "${IMPORT_OPTS[@]}" "${all_files[@]}" 2>/dev/null) || true
+    python3 -c '
+import json
+import sys
+
+def text_field(entry, key, default):
+    value = entry.get(key, default)
+    return value if isinstance(value, str) and value else default
+
+def list_field(entry, key):
+    value = entry.get(key, [])
+    return value if isinstance(value, list) else []
+
+def diagnostic_position(filename, warning):
+    parts = [filename]
+    line, column = warning.get("line", 0), warning.get("column", 0)
+    if type(line) is int and line > 0:
+        parts.append(str(line))
+        if type(column) is int and column > 0:
+            parts.append(str(column))
+    return ":".join(parts)
+
+try:
+    report = json.load(sys.stdin)
+except ValueError:
+    report = {}
+if not isinstance(report, dict):
+    report = {}
+reported = False
+for file in list_field(report, "files"):
+    if not isinstance(file, dict):
+        continue
+    filename = text_field(file, "filename", "<unknown file>")
+    for warning in list_field(file, "warnings"):
+        if not isinstance(warning, dict):
+            continue
+        severity = text_field(warning, "type", "warning")
+        message = text_field(warning, "message", "")
+        if severity in ("info", "debug") or not message:
+            continue
+        identifier = text_field(warning, "id", "unknown")
+        position = diagnostic_position(filename, warning)
+        print(f"{position}: {severity}: {message} [{identifier}]", file=sys.stderr)
+        reported = True
+if not reported:
+    print("qmllint: failed without naming a problem", file=sys.stderr)
+' <<< "$diagnostics"
+}
+if [ "$ec" -ne 0 ] && ! grep -Eq '^(Warning|Error):' <<< "$output"; then
+    print_json_diagnostics || true
+fi
+
 if [ $has_errors -eq 1 ]; then
     echo "qmllint: FAILED" >&2
     exit 1
