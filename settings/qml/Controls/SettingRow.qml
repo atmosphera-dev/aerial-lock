@@ -9,6 +9,8 @@ Item {
     property string error: ""
     property string glyph: ""
     property bool divider: true
+    property real contentOpacity: 1
+    property bool keepDetailReadable: false
     readonly property real laneInset: 16
     readonly property real laneGap: 12
     readonly property real iconWidth: leadingIcon.implicitWidth
@@ -21,14 +23,15 @@ Item {
         anchors.leftMargin: root.laneInset
         anchors.rightMargin: root.laneInset
         spacing: root.laneGap
-        Icon { id: leadingIcon; objectName: "settingLeadingIcon"; visible: root.glyph !== ""; glyph: root.glyph; color: Viewfinder.ink2 }
+        Icon { id: leadingIcon; objectName: "settingLeadingIcon"; visible: root.glyph !== ""; glyph: root.glyph; color: Viewfinder.ink2; opacity: root.contentOpacity }
         ColumnLayout {
             id: copy
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             spacing: 2
-            Txt { objectName: "settingTitle"; Layout.fillWidth: true; text: root.title; weight: Font.DemiBold }
+            Txt { objectName: "settingTitle"; Layout.fillWidth: true; text: root.title; weight: Font.DemiBold; opacity: root.contentOpacity }
             RowLayout {
+                opacity: root.keepDetailReadable ? 1 : root.contentOpacity
                 Layout.fillWidth: true
                 spacing: 6
                 visible: root.detail.length > 0
@@ -42,12 +45,13 @@ Item {
                     border.color: Viewfinder.ink3
                     color: root.detailMark
                 }
-                Txt { Layout.fillWidth: true; text: root.detail; color: Viewfinder.ink2; font.pixelSize: 13 }
+                Txt { objectName: "settingDetail"; Layout.fillWidth: true; text: root.detail; color: Viewfinder.ink2; font.pixelSize: 13 }
             }
             Txt {
                 Layout.fillWidth: true
                 visible: text.length > 0
                 text: root.error
+                opacity: root.contentOpacity
                 color: Viewfinder.rec
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap
@@ -55,7 +59,7 @@ Item {
                 maximumLineCount: 6
             }
         }
-        RowLayout { id: actionRow; spacing: 8 }
+        RowLayout { id: actionRow; spacing: 8; opacity: root.contentOpacity }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Viewfinder.line; visible: root.divider }
 }

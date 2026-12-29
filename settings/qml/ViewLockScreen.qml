@@ -755,7 +755,8 @@ ViewPage {
             title: qsTr("Turn off monitors while locked")
             glyph: "monitor"
             detail: root.monitorSleep.available ? qsTr("Aerial plays this long, then the monitors sleep") : root.monitorSleep.reason
-            opacity: root.monitorSleep.available ? 1 : 0.5
+            contentOpacity: root.monitorSleep.available ? 1 : 0.5
+            keepDetailReadable: true
             enabled: root.monitorSleep.available
             Accessible.name: title
             Accessible.description: detail

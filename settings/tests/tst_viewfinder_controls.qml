@@ -57,6 +57,28 @@ Item {
         name: "ViewfinderControls"
         when: windowShown
 
+        function test_setting_reason_stays_readable() {
+            const title = findChild(setting, "settingTitle")
+            const icon = findChild(setting, "settingLeadingIcon")
+            try {
+                setting.detail = "Another timer already turns the monitors off"
+                setting.contentOpacity = 0.5
+                setting.keepDetailReadable = true
+                compare(setting.opacity, 1)
+                compare(title.opacity, 0.5)
+                compare(icon.opacity, 0.5)
+                const detail = findChild(setting, "settingDetail")
+                compare(detail.color, VF.Viewfinder.ink2)
+                compare(detail.parent.opacity, 1)
+                setting.keepDetailReadable = false
+                compare(detail.parent.opacity, 0.5)
+            } finally {
+                setting.contentOpacity = 1
+                setting.keepDetailReadable = false
+                setting.detail = ""
+            }
+        }
+
         function test_picker_control_extensions() {
             const editor = findChild(field, "fieldEditor")
             const label = findChild(field, "fieldLabel")

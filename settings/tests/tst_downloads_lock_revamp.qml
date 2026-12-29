@@ -437,6 +437,9 @@ TestCase {
         verify(Harness.monitorSleepFixture("hypridle", 90, true));
         tryVerify(() => !Harness.monitorSleep.checking && !row.enabled);
         compare(row.detail, "hypridle already turns them off after 1 min 30 s");
+        compare(row.opacity, 1);
+        compare(row.contentOpacity, 0.5);
+        compare(row.keepDetailReadable, true);
         compare(row.Accessible.description, row.detail);
         compare(control.Accessible.description, row.detail);
         compare(Harness.accessibleDescription(control), row.detail);
