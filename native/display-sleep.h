@@ -13,6 +13,9 @@ class QProcess;
 
 namespace Aerial {
 
+enum class DisplayRequestOutcome { Accepted, Refused, Unknown };
+DisplayRequestOutcome classifyDisplayRequest(bool sent, bool answered, bool accepted);
+
 // Issues one compositor action. Actual output state still comes from OutputPower.
 class DisplaySleep : public QObject {
     Q_OBJECT
@@ -35,12 +38,12 @@ signals:
 private:
     void setAsleep(bool value);
     void beginWake();
-    void completeRequest(const char *error = nullptr);
+    void completeRequest(DisplayRequestOutcome outcome = DisplayRequestOutcome::Accepted, const char *error = nullptr);
     void startSocket(const QString &path);
-    void finishSocket(const char *error = nullptr);
+    void finishSocket(const char *error = nullptr, bool answered = false);
     bool startProcess(SleepTarget::Kind kind);
     void runNextCommand();
-    void finishProcess(const char *error = nullptr);
+    void finishProcess(const char *error, DisplayRequestOutcome outcome = DisplayRequestOutcome::Refused);
     void stopProcess();
     void reportFailure(const char *reason);
     void expire();
@@ -56,6 +59,7 @@ private:
     bool sleeping = false;
     bool waking = false;
     bool wakePending = false;
+    bool requestSent = false;
 };
 
 }
