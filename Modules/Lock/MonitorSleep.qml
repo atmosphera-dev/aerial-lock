@@ -35,8 +35,10 @@ Scope {
     }
 
     function handleSecureChange(): void {
-        if (!root.secure)
+        if (!root.secure) {
             root.arming = false
+            displaySleep.releaseSleep()
+        }
         root.checkAdoption()
     }
 

@@ -47,17 +47,26 @@ DisplaySleep::DisplaySleep(QObject *parent) : QObject(parent) {
 }
 
 DisplaySleep::~DisplaySleep() {
-    if (!process || process->state() == QProcess::NotRunning)
+    stopProcess();
+}
+
+void DisplaySleep::stopProcess() {
+    auto *child = std::exchange(process, nullptr);
+    if (!child)
         return;
     // QProcess's destructor waits for a running child. Let normal process
-    // retirement reap it asynchronously even if this lock is being released.
-    process->disconnect(this);
-    process->setParent(nullptr);
-    connect(process, &QProcess::stateChanged, process, [child = process](QProcess::ProcessState state) {
+    // retirement reap a cancelled request without holding up lock release.
+    child->disconnect(this);
+    child->setParent(nullptr);
+    if (child->state() == QProcess::NotRunning) {
+        child->deleteLater();
+        return;
+    }
+    connect(child, &QProcess::stateChanged, child, [child](QProcess::ProcessState state) {
         if (state == QProcess::NotRunning)
             child->deleteLater();
     });
-    process->kill();
+    child->kill();
 }
 
 bool DisplaySleep::requestSleep() {
@@ -89,6 +98,47 @@ void DisplaySleep::setAsleep(bool value) {
 
 void DisplaySleep::adoptSleep() {
     setAsleep(true);
+}
+
+void DisplaySleep::releaseSleep() {
+    const bool hadPending = pending();
+    const bool needsWake = sleeping || hadPending;
+    deadline.stop();
+    if (auto *cancelled = std::exchange(socket, nullptr)) {
+        cancelled->disconnect(this);
+        cancelled->abort();
+        cancelled->deleteLater();
+    }
+    stopProcess();
+    commands.clear();
+    waking = false;
+    wakePending = false;
+    // Clear ownership before notifications: duplicate/reentrant release paths
+    // must not send another wake. Arming alone has no native request to undo.
+    setAsleep(false);
+    if (needsWake) {
+        const auto target = selectSleepTarget(QProcessEnvironment::systemEnvironment());
+        const auto wakeCommands = displayCommands(target.kind, true);
+        if (!wakeCommands.isEmpty()) {
+            QProcess wake;
+            wake.setProgram(QStandardPaths::findExecutable(
+                target.kind == SleepTarget::Hyprland ? QStringLiteral("hyprctl") : QStringLiteral("swaymsg")));
+            wake.setStandardInputFile(QProcess::nullDevice());
+            wake.setStandardOutputFile(QProcess::nullDevice());
+            wake.setStandardErrorFile(QProcess::nullDevice());
+            // Both Hyprland forms are safe to dispatch without waiting: each
+            // config language refuses the other. Detached children survive
+            // both this object's destruction and the locker's immediate exit.
+            for (const auto &arguments : wakeCommands) {
+                wake.setArguments(arguments);
+                if (wake.program().isEmpty() || !wake.startDetached())
+                    reportFailure("cannot start detached monitor wake");
+            }
+        }
+        // niri restores the monitors itself when the secure lock is released.
+    }
+    if (hadPending)
+        emit pendingChanged();
 }
 
 void DisplaySleep::requestWake() {

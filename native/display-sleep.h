@@ -24,6 +24,7 @@ public:
     Q_INVOKABLE bool requestSleep();
     Q_INVOKABLE void requestWake();
     Q_INVOKABLE void adoptSleep();
+    Q_INVOKABLE void releaseSleep();
     bool asleep() const { return sleeping; }
     bool pending() const { return socket || process; }
 
@@ -40,6 +41,7 @@ private:
     bool startProcess(SleepTarget::Kind kind);
     void runNextCommand();
     void finishProcess(const char *error = nullptr);
+    void stopProcess();
     void reportFailure(const char *reason);
     void expire();
 

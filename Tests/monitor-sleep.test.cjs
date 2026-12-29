@@ -75,6 +75,7 @@ test('the production component owns adoption and both wake paths', () => {
         displaySleep: {
             adoptSleep() { calls.push('adopt'); },
             requestWake() { calls.push('wake'); },
+            releaseSleep() { calls.push('release'); state.asleep = false; state.pending = false; },
             requestSleep() { calls.push('sleep'); state.pending = true; return true; }
         },
         wakeMonitor: {isIdle: false}
@@ -141,7 +142,22 @@ test('the production component owns adoption and both wake paths', () => {
     state.handleSecureChange();
     state.sendSleep(true);
     assert.equal(state.arming, false);
-    assert.equal(calls.length, 8);
+    assert.deepEqual(calls.slice(8), ['release']);
+
+    // Secure loss owns release for pending/asleep too, not just arming.
+    for (const phase of ['asleep', 'pending', 'at-rest']) {
+        state.secure = true;
+        state.asleep = phase === 'asleep';
+        state.pending = phase === 'pending';
+        state.handleSecureChange();
+        const before = calls.length;
+        state.secure = false;
+        state.handleSecureChange();
+        assert.equal(calls[before], 'release');
+        assert.equal(state.asleep, false);
+        assert.equal(state.pending, false);
+        assert.equal(state.arming, false);
+    }
 
     // A refused command releases arming; observation returns to rest.
     state.secure = true;

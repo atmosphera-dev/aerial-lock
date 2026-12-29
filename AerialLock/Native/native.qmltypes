@@ -63,6 +63,7 @@ Module {
         Method { name: "requestSleep"; type: "bool" }
         Method { name: "requestWake" }
         Method { name: "adoptSleep" }
+        Method { name: "releaseSleep" }
     }
     Component {
         name: "Aerial::OutputPower"

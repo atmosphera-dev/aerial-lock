@@ -9,6 +9,8 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <algorithm>
+#include <memory>
 
 using Aerial::DisplaySleep;
 using Aerial::SleepTarget;
@@ -362,6 +364,106 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
         QTRY_VERIFY(!sleep.findChild<QProcess *>());
         QVERIFY(!sleep.property("asleep").toBool());
+    }
+
+    void releaseSleep_data() {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<QByteArray>("form");
+        for (const auto *state : {"asleep", "sleep-in-flight", "wake-in-flight", "arming", "at-rest", "called-twice"})
+            QTest::newRow(state) << QString(state) << QByteArray("sway");
+        QTest::newRow("hyprland-lua") << QString("asleep") << QByteArray("lua");
+        QTest::newRow("hyprland-legacy") << QString("asleep") << QByteArray("legacy");
+        QTest::newRow("niri-asleep") << QString("asleep") << QByteArray("niri");
+    }
+
+    void releaseSleep() {
+        QFETCH(QString, state);
+        QFETCH(QByteArray, form);
+        QTemporaryDir dir(QDir::temp().filePath("release-XXXXXX"));
+        QVERIFY(dir.isValid());
+        const bool hyprland = form == "lua" || form == "legacy";
+        QFile executable(dir.filePath(hyprland ? "hyprctl" : "swaymsg"));
+        QVERIFY(executable.open(QIODevice::WriteOnly));
+        // No command can finish until AFTER releaseSleep returns and the owner
+        // is destroyed. A timeout bounds a failed fixture without timing claims.
+        executable.write("#!/bin/bash\n"
+                         "printf \"%s\\n\" \"$*\" >> \"$DISPLAY_SLEEP_TEST_RECORD.started\"\n"
+                         "while [ ! -f \"$DISPLAY_SLEEP_TEST_RECORD.ready\" ]; do\n"
+                         "(( SECONDS < 10 )) || exit 1\n/usr/bin/sleep .01\ndone\n"
+                         "printf \"%s\\n\" \"$*\" >> \"$DISPLAY_SLEEP_TEST_RECORD\"\n"
+                         "case \"" + form + ":$2\" in lua:hl.*|legacy:dpms|sway:output)\n"
+                         "printf \"accepted\\n\" >> \"$DISPLAY_SLEEP_TEST_RECORD.accepted\";; esac\n"
+                         "printf \"done\\n\" >> \"$DISPLAY_SLEEP_TEST_RECORD.done\"\n");
+        QVERIFY(executable.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        executable.close();
+        qputenv(form == "niri" ? "NIRI_SOCKET" : hyprland ? "HYPRLAND_INSTANCE_SIGNATURE" : "SWAYSOCK", "test");
+        qputenv("PATH", QFile::encodeName(dir.path()));
+        const auto recordPath = dir.filePath("argv");
+        qputenv("DISPLAY_SLEEP_TEST_RECORD", QFile::encodeName(recordPath));
+        auto sleep = std::make_unique<DisplaySleep>();
+        if (state != "arming" && state != "at-rest" && state != "sleep-in-flight")
+            sleep->adoptSleep();
+        if (state == "sleep-in-flight")
+            QVERIFY(sleep->requestSleep());
+        if (state == "wake-in-flight")
+            sleep->requestWake();
+        if (state.endsWith("in-flight")) {
+            QTRY_VERIFY(QFile::exists(recordPath + ".started"));
+            QVERIFY(sleep->pending());
+        }
+        // Reentrant and repeated notifications are the same terminal action.
+        connect(sleep.get(), &DisplaySleep::asleepChanged, sleep.get(), [&sleep] {
+            if (!sleep->asleep())
+                QMetaObject::invokeMethod(sleep.get(), "releaseSleep");
+        });
+        QVERIFY(QMetaObject::invokeMethod(sleep.get(), "releaseSleep"));
+        QVERIFY(!sleep->asleep());
+        QVERIFY(!sleep->pending());
+        QVERIFY(QMetaObject::invokeMethod(sleep.get(), "releaseSleep"));
+        QVERIFY(!QFile::exists(recordPath));
+        sleep.reset();
+        QFile ready(recordPath + ".ready");
+        QVERIFY(ready.open(QIODevice::WriteOnly));
+        ready.close();
+        const bool wake = form != "niri" && state != "arming" && state != "at-rest";
+        if (!wake) {
+            QVERIFY(!QFile::exists(recordPath + ".started"));
+            return;
+        }
+        const auto read = [](const QString &path) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly))
+                return QByteArray();
+            return file.readAll();
+        };
+        QTRY_COMPARE(read(recordPath + ".done"), hyprland ? QByteArray("done\ndone\n") : QByteArray("done\n"));
+        QCOMPARE(read(recordPath + ".accepted"), QByteArray("accepted\n"));
+        auto actual = read(recordPath).split('\n');
+        actual.removeAll(QByteArray());
+        std::sort(actual.begin(), actual.end());
+        QList<QByteArray> expected = hyprland
+            ? QList<QByteArray>{"dispatch hl.dsp.dpms({ action = \"on\" })", "dispatch dpms on"}
+            : QList<QByteArray>{"-- output * power on"};
+        std::sort(expected.begin(), expected.end());
+        QCOMPARE(actual, expected);
+    }
+
+    void releasePendingNiri() {
+        QTemporaryDir dir(QDir::temp().filePath("release-XXXXXX"));
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("niri.sock")));
+        qputenv("NIRI_SOCKET", QFile::encodeName(server.fullServerName()));
+        DisplaySleep sleep;
+        QVERIFY(sleep.requestSleep());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_VERIFY(peer->canReadLine());
+        peer->readAll();
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "releaseSleep"));
+        QVERIFY(!sleep.asleep());
+        QVERIFY(!sleep.pending());
+        QTRY_COMPARE(peer->state(), QLocalSocket::UnconnectedState);
+        QVERIFY(!server.hasPendingConnections()); // niri wakes on release itself.
     }
 };
 
