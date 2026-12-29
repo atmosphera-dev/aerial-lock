@@ -391,6 +391,12 @@ settings. A masked service cannot be activated; unmask before manual use.
 | `lockScreen.details.name.position` / `lockScreen.details.caption.position` | Independently choose `"top-left"`, `"top-right"`, `"bottom-left"` (default), `"bottom-right"` or `"center"`. When they share an area, the name appears above the caption. Text wraps and leaves room for the theme's controls. |
 | `lockScreen.details.source` | Legacy option for custom themes that display the configured source name (default `false`). |
 
+The monitor timer starts when the lock is secure and restarts after input or
+waking. Aerial checks for running system monitor-sleep tools at each due idle
+period, off the GUI thread. If one is configured, it steps aside until the next
+input without changing the saved setting. A failed sleep is retried only after
+another idle period. These settings are read once per lock.
+
 Change formats under Overview > App > Formats and the font and video details under
 Lock screen. For example, `aerialctl config set formats.clock '"24"'` sets the
 24-hour clock. An older service must be restarted after an upgrade to expose

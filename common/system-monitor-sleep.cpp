@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
+#include <unistd.h>
 
 namespace Aerial {
 namespace {
@@ -65,5 +66,10 @@ std::optional<SystemMonitorSleep> findSystemMonitorSleep(const QList<IdleToolPro
         }
     }
     return {};
+}
+
+std::optional<SystemMonitorSleep> scanSystemMonitorSleep(bool onBattery)
+{
+    return findSystemMonitorSleep(runningIdleTools("/proc", getuid(), qEnvironmentVariable("WAYLAND_DISPLAY")), onBattery);
 }
 }

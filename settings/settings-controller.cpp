@@ -131,9 +131,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
       decodeWarning(service.profilePaths()), recentColorModel(service.profilePaths().state),
       colorEditorSession(this, [this](const QString &hex) { return chooseSolidColor(hex); })
 {
-    monitorSleepRead = monitorRead ? std::move(monitorRead) : MonitorSleepRead([](bool onBattery) {
-        return findSystemMonitorSleep(runningIdleTools("/proc", getuid(), qEnvironmentVariable("WAYLAND_DISPLAY")), onBattery);
-    });
+    monitorSleepRead = monitorRead ? std::move(monitorRead) : MonitorSleepRead(scanSystemMonitorSleep);
     connect(&decodeWarning, &DecodeWarning::changed, this, &SettingsController::changed);
     rateExpiry.setSingleShot(true);
     rateExpiry.setTimerType(Qt::PreciseTimer);

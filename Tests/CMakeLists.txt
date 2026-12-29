@@ -63,6 +63,13 @@ add_executable(system-monitor-sleep-test system-monitor-sleep-test.cpp
 set_target_properties(system-monitor-sleep-test PROPERTIES AUTOMOC ON)
 target_link_libraries(system-monitor-sleep-test PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME system-monitor-sleep COMMAND system-monitor-sleep-test)
+add_executable(system-monitor-sleep-reader-test system-monitor-sleep-reader-test.cpp
+    "${AERIAL_LOCK_SOURCE}/native/system-monitor-sleep-reader.cpp"
+    "${AERIAL_LOCK_SOURCE}/native/system-monitor-sleep-reader.h"
+    "${AERIAL_LOCK_SOURCE}/common/system-monitor-sleep.cpp" "${AERIAL_LOCK_SOURCE}/common/idle-tool-config.cpp")
+set_target_properties(system-monitor-sleep-reader-test PROPERTIES AUTOMOC ON)
+target_link_libraries(system-monitor-sleep-reader-test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME system-monitor-sleep-reader COMMAND system-monitor-sleep-reader-test)
 add_executable(still-image-test still-image-test.cpp "${AERIAL_LOCK_SOURCE}/common/still-image.cpp"
     "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.cpp" "${AERIAL_LOCK_SOURCE}/common/still-image-resolver.h")
 set_target_properties(still-image-test PROPERTIES AUTOMOC ON)
