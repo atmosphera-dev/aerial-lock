@@ -691,6 +691,67 @@ private slots:
         QCOMPARE(log.page(0, 1).rows.first().toObject().value("count").toInt(), answered.toBool() ? 1 : 2);
     }
 
+    void activityAnsweredCacheNamedSource_data()
+    {
+        QTest::addColumn<bool>("replay");
+        QTest::addColumn<bool>("shared");
+        QTest::addColumn<bool>("targeted");
+        for (const bool replay : {false, true})
+            for (const auto &scope : {"targeted", "single", "shared"})
+                QTest::newRow(qPrintable(QString("%1-%2").arg(replay ? "batch" : "direct", scope)))
+                    << replay << (QString(scope) == "shared") << (QString(scope) == "targeted");
+    }
+
+    void activityAnsweredCacheNamedSource()
+    {
+        QFETCH(bool, replay);
+        QFETCH(bool, shared);
+        QFETCH(bool, targeted);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        ActivityLog log(root.path());
+        const auto job = [](const QJsonObject &result) {
+            return QJsonObject{{"kind", "manual"}, {"state", "failed"}, {"finishedAt", 100000},
+                {"errorCode", "CacheFull"}, {"reportedScopedResult", true},
+                {"scopedResults", QJsonObject{{"cache-manifest", result}}}};
+        };
+        const QJsonObject failure{{"sourceId", "cache"}, {"code", "HttpError"}, {"outcome", "connection-failed"}};
+        auto connection = ActivityLog::fromJob("outage", job(failure)).first().toObject();
+        if (shared) connection["scope"] = QJsonArray{"cache", "other"};
+        if (!targeted) connection["targets"] = QJsonArray{};
+        QVERIFY(log.append(connection));
+        QJsonObject full{{"sourceId", "cache"}, {"code", "CacheFull"}, {"outcome", "storage-limit"}};
+        for (const auto &row : ActivityLog::fromJob("full", job(full))) QVERIFY(log.append(row.toObject()));
+        const auto before = log.page(0, 10).rows;
+        QCOMPARE(before.size(), 2);
+        const auto cacheId = before.first().toObject().value("id");
+        full["sourceAnswered"] = true;
+        const auto recovery = ActivityLog::fromJob("answered", job(full));
+        if (replay) {
+            QVERIFY(log.stage("answered", recovery));
+            QVERIFY(log.commitStaged("answered"));
+            ActivityLog restarted(root.path());
+            QVERIFY(restarted.replay());
+            QVERIFY(restarted.replay()); // Replaying twice cannot change the recovery's meaning.
+        } else {
+            for (const auto &row : recovery) QVERIFY(log.append(row.toObject()));
+        }
+        const auto page = log.page(0, 10);
+        QVERIFY(page.ok);
+        QCOMPARE(page.rows.size(), 2); // CacheFull coalesces; it must not close and reopen.
+        const auto cache = page.rows.first().toObject();
+        QCOMPARE(cache.value("outcome"), QJsonValue("storage-limit"));
+        QCOMPARE(cache.value("id"), cacheId);
+        QCOMPARE(cache.value("count").toInt(), 2);
+        QVERIFY(cache.value("open").toBool());
+        const auto source = page.rows.last().toObject();
+        QCOMPARE(source.value("outcome"), QJsonValue("connection-failed"));
+        QCOMPARE(source.value("open").toBool(), shared);
+        QCOMPARE(source.value("scope"), shared ? QJsonValue(QJsonArray{"other"}) : QJsonValue(QJsonArray{"cache"}));
+        QVERIFY(recovery.first().toObject().value("sourceOnly").toBool());
+        for (const auto &row : page.rows) QVERIFY(!row.toObject().contains("sourceOnly"));
+    }
+
     void jobDetailsKeepSourceAnswerInternal()
     {
         const QJsonObject result{{"code", "CacheFull"}, {"sourceId", "fixture"}, {"outcome", "storage-limit"}};
