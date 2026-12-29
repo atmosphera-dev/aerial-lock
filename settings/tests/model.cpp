@@ -727,6 +727,383 @@ private slots:
             .value("text").toString(), "Reviewed");
     }
 
+    void reviewedEditsKeepTheirOriginalBaseline_data()
+    {
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<bool>("uncertain");
+        QTest::addColumn<bool>("external");
+        QTest::addColumn<bool>("newer");
+        for (const auto &key : {interval, QString("lockScreen.message.text"),
+                 QString("lockScreen.clockFonts.Macintosh"), QString("fallbackBackground")})
+            for (bool uncertain : {false, true})
+                for (bool external : {false, true})
+                    for (bool newer : {false, true}) {
+                        const auto name = key + (uncertain ? "-unknown" : "-rejected")
+                            + (external ? "-external" : "-unchanged") + (newer ? "-newer" : "-single");
+                        QTest::newRow(qPrintable(name)) << key << uncertain << external << newer;
+                    }
+    }
+    void reviewedEditsKeepTheirOriginalBaseline()
+    {
+        QFETCH(QString, key);
+        QFETCH(bool, uncertain);
+        QFETCH(bool, external);
+        QFETCH(bool, newer);
+        const bool message = key == "lockScreen.message.text";
+        const bool font = key.startsWith("lockScreen.clockFonts.");
+        const bool fallback = key == "fallbackBackground";
+        const QVariant original = key == interval ? QVariant(3600) : fallback
+            ? QVariant(QVariantMap{{"mode", "solid"}}) : QVariant(font ? "Inter" : "Original");
+        const QVariant first = key == interval ? QVariant(21600) : fallback
+            ? QVariant(QVariantMap{{"mode", "desktop"}}) : QVariant(font ? "Poppins" : "First");
+        const QVariant other = key == interval ? QVariant(12345) : fallback
+            ? QVariant(QVariantMap{{"mode", "image"}}) : QVariant(font ? "Rubik" : "External");
+        const QVariant latest = key == interval ? QVariant(86400) : fallback
+            ? QVariant(QVariantMap{{"mode", "still"}}) : QVariant(font ? "Urbanist" : "Reviewed");
+        const auto document = [&](const QVariant &value) {
+            return QString::fromUtf8(QJsonDocument(Client::settingPatch(key, QJsonValue::fromVariant(value)))
+                .toJson(QJsonDocument::Compact));
+        };
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", document(original)}, {"holdWrite", true},
+            {"ignoreWrite", true}, {"reject", !uncertain}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(service.ready());
+        // The minimal protocol peer omits desktop paths. Supply the same
+        // catalogue inputs that the real service publishes for the font picker.
+        auto &snapshot = const_cast<Client::ServiceConnection::Snapshot &>(service.snapshot());
+        snapshot.properties["Paths"] = QVariantMap{{"bundle", paths.bundle}, {"config", paths.config}};
+        emit service.changed();
+        const auto edit = [&](const QVariant &value) {
+            if (message) { settings.updateMessageDraft(value.toString(), false); settings.flushMessageDraft(); }
+            else if (font) settings.setClockFont("Macintosh.qml", value.toString());
+            else if (fallback) settings.chooseFallbackBackground(value.toMap().value("mode").toString());
+            else settings.edit(key, value);
+        };
+        const auto shown = [&]() -> QVariant {
+            return font ? QVariant(settings.clockFontChoices().value("Macintosh.qml").toString())
+                : settings.controls().value(key).toMap().value("value");
+        };
+        const auto saved = [&] {
+            QJsonValue value(service.snapshot().user);
+            for (const auto &part : key.split('.')) value = value.toObject().value(part);
+            return value.toVariant();
+        };
+        QSignalSpy replies(&service, &Client::ServiceConnection::mutationFinished);
+        edit(first);
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        if (newer) {
+            if (external) {
+                peer.call("Configure", {{"settings", document(other)}, {"revision", "r2"}});
+                service.refresh();
+                QTRY_COMPARE(service.snapshot().revision, QString("r2"));
+            }
+            if (message) settings.updateMessageDraft(uncertain ? "Queued" : latest.toString(), uncertain);
+            else edit(latest);
+        }
+        if (!uncertain && newer) {
+            // The held rejection concerns only the first value. A newer intent
+            // still dispatches, but must keep the baseline the page showed.
+            peer.call("Configure", {{"holdWrite", false}, {"ignoreWrite", false}, {"reject", false}});
+            peer.call("Release");
+            QTRY_VERIFY(!replies.isEmpty());
+            if (external) {
+                QTRY_VERIFY(!settings.controls().value(key).toMap().value("pending").toBool());
+                if (font) QTRY_VERIFY(settings.hasUnsavedEdits());
+                else QTRY_VERIFY(settings.controls().value(key).toMap().value("error").toString().contains("Changed elsewhere"));
+                QCOMPARE(saved(), other);
+                QCOMPARE(shown(), latest);
+                QCOMPARE(peer.count("UpdateSettings"), 1);
+                if (message) settings.edit(key, latest);
+                else edit(latest);
+            }
+            QTRY_VERIFY(!settings.hasUnsavedEdits());
+            QCOMPARE(saved(), latest);
+            QCOMPARE(shown(), latest);
+            QCOMPARE(peer.count("UpdateSettings"), 2);
+            return;
+        }
+        if (uncertain)
+            service.mutationFinished(1, {}, "org.freedesktop.DBus.Error.NoReply");
+        else peer.call("Release");
+        QTRY_VERIFY(settings.hasUnsavedEdits());
+        if (!font) QTRY_VERIFY(!settings.controls().value(key).toMap().value("error").toString().isEmpty());
+        QCOMPARE(shown(), newer ? (message ? QVariant("Queued") : latest) : first);
+        QCOMPARE(peer.count("UpdateSettings"), 1);
+        peer.call("Configure", {{"holdWrite", false}, {"ignoreWrite", false}, {"reject", false},
+            {"settings", document(external ? other : original)}, {"revision", "r3"}});
+        service.refresh();
+        QTRY_COMPARE(service.snapshot().revision, QString("r3"));
+        // Completing an existing composition is a new edit, not permission to
+        // overwrite a file changed since the original attempted write.
+        edit(latest);
+        if (external) {
+            QVERIFY(settings.hasUnsavedEdits());
+            QCOMPARE(peer.count("UpdateSettings"), 1);
+            QCOMPARE(saved(), other);
+            QCOMPARE(shown(), latest);
+            if (!font) QVERIFY(settings.controls().value(key).toMap().value("error").toString().contains("Changed elsewhere"));
+            // An explicit same-value retry uses edit; typing a different
+            // message above exercises the draft path.
+            if (message) settings.edit(key, latest);
+            else edit(latest);
+        }
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        QCOMPARE(saved(), latest);
+        QCOMPARE(shown(), latest);
+        QCOMPARE(peer.count("UpdateSettings"), 2);
+    }
+
+    void newerInFlightEditKeepsTheDisplayedBaseline_data()
+    {
+        QTest::addColumn<QString>("intent");
+        QTest::addColumn<QString>("reply");
+        QTest::addColumn<bool>("external");
+        for (const auto &intent : {"scalar", "font", "fallback", "message-queued", "message-draft"})
+            for (const auto &reply : {"confirmed", "rejected", "Conflict"})
+                for (bool external : {false, true})
+                    QTest::newRow(qPrintable(QString(intent) + "-" + reply + (external ? "-external" : "-unchanged")))
+                        << QString(intent) << QString(reply) << external;
+    }
+    void newerInFlightEditKeepsTheDisplayedBaseline()
+    {
+        QFETCH(QString, intent);
+        QFETCH(QString, reply);
+        QFETCH(bool, external);
+        const bool font = intent == "font";
+        const bool fallback = intent == "fallback";
+        const bool message = intent.startsWith("message");
+        const bool draft = intent == "message-draft";
+        const QString key = font ? "lockScreen.clockFonts.Macintosh" : fallback ? "fallbackBackground"
+            : message ? "lockScreen.message.text" : interval;
+        const QVariant original = fallback ? QVariant(QVariantMap{{"mode", "solid"}, {"imagePath", "/before.png"}})
+            : font ? QVariant("Inter") : message ? QVariant("Original") : QVariant(3600);
+        const QVariant first = fallback ? QVariant(QVariantMap{{"mode", "desktop"}})
+            : font ? QVariant("Poppins") : message ? QVariant("First") : QVariant(21600);
+        const QVariant latest = fallback ? QVariant(QVariantMap{{"imagePath", "/selected.png"}})
+            : font ? QVariant("Urbanist") : message ? QVariant("Newest") : QVariant(86400);
+        // For partial patches the first write is still confirmed, but a field
+        // it does not own was changed externally before the newer edit began.
+        const QVariant other = fallback
+            ? QVariant(QVariantMap{{"mode", reply == "confirmed" ? "desktop" : "solid"}, {"imagePath", "/external.png"}})
+            : font ? QVariant("Rubik") : message ? QVariant("External") : QVariant(12345);
+        const auto document = [&](const QVariant &value) {
+            return QString::fromUtf8(QJsonDocument(Client::settingPatch(key, QJsonValue::fromVariant(value)))
+                .toJson(QJsonDocument::Compact));
+        };
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const ConfigPaths paths{AERIAL_SETTINGS_TEST_SOURCE, root.filePath("config.json"), root.filePath("cache"),
+            root.filePath("state"), root.filePath("runtime")};
+        SettingsPeer peer;
+        QVERIFY(peer.start(paths));
+        peer.call("Configure", {{"settings", document(original)}, {"holdWrite", true},
+            {"reject", reply == "rejected"}, {"conflict", reply == "Conflict"}});
+        Client::ServiceConnection service(QDBusConnection::sessionBus(), paths, paths.bundle);
+        SettingsController settings(service);
+        service.start();
+        QTRY_VERIFY(service.ready());
+        auto &snapshot = const_cast<Client::ServiceConnection::Snapshot &>(service.snapshot());
+        snapshot.properties["Paths"] = QVariantMap{{"bundle", paths.bundle}, {"config", paths.config}};
+        emit service.changed();
+        const auto edit = [&](const QVariant &value) {
+            if (font) settings.setClockFont("Macintosh.qml", value.toString());
+            else settings.edit(key, value);
+        };
+        const auto saved = [&] {
+            QJsonValue value(service.snapshot().user);
+            for (const auto &part : key.split('.')) value = value.toObject().value(part);
+            return value.toVariant();
+        };
+        const auto shown = [&] {
+            return font ? QVariant(settings.clockFontChoices().value("Macintosh.qml").toString())
+                : settings.controls().value(key).toMap().value("value");
+        };
+        QSignalSpy replies(&service, &Client::ServiceConnection::mutationFinished);
+        edit(first);
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        if (external) {
+            peer.call("Configure", {{"settings", document(other)}, {"revision", "r3"}});
+            service.refresh();
+            QTRY_COMPARE(service.snapshot().revision, QString("r3"));
+        }
+        // The pending value, not the external snapshot, was shown to the user.
+        if (!fallback) QCOMPARE(shown(), first);
+        if (draft) settings.updateMessageDraft(latest.toString(), true);
+        else {
+            // Replacing an already queued value also keeps its original base.
+            edit(first);
+            edit(latest);
+        }
+        peer.call("Configure", {{"holdWrite", false}, {"reject", false}, {"conflict", false}});
+        peer.call("Release");
+        QTRY_VERIFY(!replies.isEmpty());
+        if (draft) {
+            // Wait for the first reply and post-reply observation, with the
+            // composition still open, to exercise advanceEditBaselines on it.
+            QTRY_VERIFY(!settings.controls().value(key).toMap().value("pending").toBool());
+            settings.updateMessageDraft(latest.toString(), false);
+            settings.flushMessageDraft();
+        }
+        if (external) {
+            if (font) {
+                // Fonts have no public pending descriptor. An unrelated write
+                // queues behind any font mutation, giving a consumer-visible
+                // drain barrier rather than a timing-based no-write assertion.
+                settings.edit("formats.clock", "24");
+                QTRY_COMPARE(service.snapshot().user.value("formats").toObject().value("clock").toString(), "24");
+            }
+            if (!font) QTRY_VERIFY(!settings.controls().value(key).toMap().value("pending").toBool());
+            QVERIFY(settings.hasUnsavedEdits());
+            QCOMPARE(saved(), other);
+            QCOMPARE(peer.count("UpdateSettings"), font ? 2 : 1);
+            if (fallback) QCOMPARE(shown().toMap().value("imagePath").toString(), "/selected.png");
+            else QCOMPARE(shown(), latest);
+        } else {
+            QTRY_VERIFY(!settings.hasUnsavedEdits());
+            QCOMPARE(peer.count("UpdateSettings"), 2);
+            if (fallback) {
+                const auto background = saved().toMap();
+                QCOMPARE(background.value("mode").toString(), reply == "confirmed" ? "desktop" : "solid");
+                QCOMPARE(background.value("imagePath").toString(), "/selected.png");
+            } else QCOMPARE(saved(), latest);
+        }
+    }
+
+    void rejectedWriteDispatchesNewerEditToRealFile_data()
+    {
+        QTest::addColumn<bool>("external");
+        QTest::newRow("unchanged") << false;
+        QTest::newRow("external") << true;
+    }
+    void rejectedWriteDispatchesNewerEditToRealFile()
+    {
+        QFETCH(bool, external);
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        fixture.controller.reset();
+        bool queued = false;
+        // Observe the real rejection before the controller consumes it. The
+        // controller still shows its in-flight value while the newer edit
+        // starts; no daemon-side delay or production test hook is needed.
+        connect(fixture.service.get(), &Client::ServiceConnection::mutationFinished, this,
+            [&](quint64, const QVariant &, const QString &error) {
+                if (queued) return;
+                queued = true;
+                QVERIFY(error.endsWith(".InvalidSetting"));
+                if (external) {
+                    fixture.cli({"config", "set", interval, "12345"});
+                    const auto revision = readConfig(fixture.paths).revision;
+                    fixture.service->refresh();
+                    QTRY_COMPARE(fixture.service->snapshot().revision, revision);
+                    QCOMPARE(fixture.control(interval).value("value").toInt(), -1);
+                }
+                fixture.controller->edit(interval, 86400);
+            });
+        fixture.controller = std::make_unique<SettingsController>(*fixture.service);
+        QSignalSpy replies(fixture.service.get(), &Client::ServiceConnection::mutationFinished);
+        fixture.controller->edit(interval, -1);
+        QTRY_VERIFY(queued);
+        if (external) {
+            QTRY_VERIFY(fixture.control(interval).value("error").toString().contains("Changed elsewhere"));
+            QVERIFY(!fixture.control(interval).value("pending").toBool());
+            QCOMPARE(readConfig(fixture.paths).effective.value("acquisition").toObject()
+                .value("checkIntervalSeconds").toInt(), 12345);
+            QCOMPARE(fixture.control(interval).value("value").toInt(), 86400);
+            QCOMPARE(replies.size(), 1);
+            fixture.controller->edit(interval, 86400);
+        }
+        QTRY_VERIFY(!fixture.controller->hasUnsavedEdits());
+        QCOMPARE(replies.size(), 2);
+        QCOMPARE(readConfig(fixture.paths).effective.value("acquisition").toObject()
+            .value("checkIntervalSeconds").toInt(), 86400);
+        QCOMPARE(fixture.control(interval).value("value").toInt(), 86400);
+    }
+
+    void reviewedEditProtectsRealFile_data()
+    {
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<bool>("uncertain");
+        for (const auto &key : {interval, QString("lockScreen.message.text"),
+                 QString("lockScreen.clockFonts.Macintosh"), QString("fallbackBackground")})
+            for (bool uncertain : {false, true})
+                QTest::newRow(qPrintable(key + (uncertain ? "-unknown" : "-rejected"))) << key << uncertain;
+    }
+    void reviewedEditProtectsRealFile()
+    {
+        QFETCH(QString, key);
+        QFETCH(bool, uncertain);
+        Fixture fixture;
+        QVERIFY(fixture.start());
+        auto &settings = *fixture.controller;
+        const bool font = key.startsWith("lockScreen.clockFonts.");
+        const bool fallback = key == "fallbackBackground";
+        const QVariant first = key == interval ? QVariant(21600) : fallback
+            ? QVariant(QVariantMap{{"mode", "desktop"}}) : QVariant(font ? "Poppins" : "First");
+        const QVariant other = key == interval ? QVariant(12345) : fallback
+            ? QVariant(QVariantMap{{"mode", "image"}}) : QVariant(font ? "Rubik" : "External");
+        const QVariant latest = key == interval ? QVariant(86400) : fallback
+            ? QVariant(QVariantMap{{"mode", "still"}}) : QVariant(font ? "Urbanist" : "Reviewed");
+        const auto edit = [&](const QVariant &value) {
+            if (font) settings.setClockFont("Macintosh.qml", value.toString());
+            else if (fallback) settings.chooseFallbackBackground(value.toMap().value("mode").toString());
+            else if (key == "lockScreen.message.text") {
+                settings.updateMessageDraft(value.toString(), false);
+                settings.flushMessageDraft();
+            } else settings.edit(key, value);
+        };
+        const auto saved = [&] {
+            QJsonValue value(readConfig(fixture.paths).user);
+            for (const auto &part : key.split('.')) value = value.toObject().value(part);
+            return value.toVariant();
+        };
+        const auto original = QString::fromUtf8(QJsonDocument(fixture.service->snapshot().user).toJson(QJsonDocument::Compact));
+        fixture.daemon.terminate();
+        QVERIFY(fixture.daemon.waitForFinished(5000));
+        QTRY_VERIFY(settings.reconnecting());
+        SettingsPeer peer;
+        QVERIFY(peer.start(fixture.paths));
+        peer.call("Configure", {{"settings", original}, {"holdRead", true}, {"holdWrite", uncertain},
+            {"ignoreWrite", true}, {"reject", !uncertain}});
+        peer.call("Configure", {{"holdRead", false}});
+        peer.call("Release");
+        QTRY_VERIFY(fixture.service->ready());
+        QSignalSpy replies(fixture.service.get(), &Client::ServiceConnection::mutationFinished);
+        edit(first);
+        QTRY_COMPARE(peer.count("UpdateSettings"), 1);
+        if (!uncertain) QTRY_COMPARE(replies.size(), 1);
+        peer.call("Relinquish");
+        QTRY_VERIFY(settings.reconnecting());
+        fixture.daemon.start(QString(AERIAL_SETTINGS_TEST_SOURCE) + "/companion/aerial", {});
+        QVERIFY(fixture.daemon.waitForStarted());
+        QTRY_VERIFY(fixture.service->ready());
+        if (!font) QTRY_VERIFY(!fixture.control(key).value("pending").toBool());
+        QVERIFY(settings.hasUnsavedEdits());
+        // The recovered real service owns the file for the remainder of the
+        // test; CLI and readConfig observe actual durable bytes, not peer state.
+        const auto json = QJsonDocument(QJsonArray{QJsonValue::fromVariant(other)}).toJson(QJsonDocument::Compact);
+        fixture.cli({"config", "set", key, QString::fromUtf8(json.mid(1, json.size() - 2))});
+        const auto externalRevision = readConfig(fixture.paths).revision;
+        QTRY_COMPARE(fixture.service->snapshot().revision, externalRevision);
+        QCOMPARE(saved(), other);
+        edit(latest);
+        QVERIFY(settings.hasUnsavedEdits());
+        QCOMPARE(saved(), other);
+        QCOMPARE(fixture.service->snapshot().revision, externalRevision);
+        if (!font) QVERIFY(fixture.control(key).value("error").toString().contains("Changed elsewhere"));
+        if (key == "lockScreen.message.text") settings.edit(key, latest);
+        else edit(latest);
+        QTRY_VERIFY(!settings.hasUnsavedEdits());
+        QCOMPARE(saved(), latest);
+    }
+
     void clockPickerProjectsChoicesAndLocale()
     {
         Fixture fixture; QVERIFY(fixture.start());

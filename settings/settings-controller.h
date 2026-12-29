@@ -149,6 +149,8 @@ private:
     struct Edit { QString key; QVariant value; EditBase base; std::optional<SolidColorEdit> solidColor; };
     struct InFlight { Edit edit; quint64 id; bool replied = false; QString revision; };
     EditBase editBase(const QString &key) const;
+    EditBase newEditBase(const QString &key) const;
+    void retainEditForReview(const Edit &edit);
     bool overlaps(const Edit &edit) const;
     bool canDropMessageDraft(const Edit &draft) const;
     QString enqueueEdit(const QString &key, const QVariant &value, EditBase base,
@@ -212,7 +214,8 @@ private:
     EditBase imageRequestBase;
     QMap<QString, QString> errors;
     QMap<QString, Edit> queued;
-    QMap<QString, QVariant> unresolved;
+    struct UnresolvedEdit { QVariant value; std::optional<EditBase> base; };
+    QMap<QString, UnresolvedEdit> unresolved;
     std::optional<InFlight> activeEdit;
     std::optional<Edit> messageDraft;
     bool messageComposing = false;
