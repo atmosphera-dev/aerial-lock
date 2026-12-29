@@ -232,6 +232,7 @@ With an empty password field, press and release `Esc` to turn off the monitors
 on niri, Hyprland and Sway. A key, click, touch or pointer movement wakes the
 monitors Aerial turned off. The session stays locked, and a waking key still
 counts as password input.
+Releasing the lock also restores monitors Aerial turned off, even without input, and does not wait for the wake command.
 
 The installed supervisor launches the shared guarded runner on every attempt,
 including solid-background/no-video locks. Its private Qt generic plugin watches
