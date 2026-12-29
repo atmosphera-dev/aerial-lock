@@ -144,6 +144,8 @@ private slots:
         QFETCH(QEvent::Type, type);
         Output output;
         QVERIFY(output.valid());
+        QSignalSpy input(&output.observer, SIGNAL(userInput()));
+        QVERIFY(input.isValid());
         output.setDpms("Off");
         QTRY_COMPARE(output.observer.power(), QStringLiteral("off"));
         const QPointF at(10, 10);
@@ -159,8 +161,10 @@ private slots:
             event = std::make_unique<QWheelEvent>(at, at, QPoint(), QPoint(0, 120), Qt::NoButton,
                 Qt::NoModifier, Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(&output.window, event.get());
+        QCoreApplication::sendEvent(&output.window, event.get());
         QVERIFY(output.observer.inputSinceOff());
-        QCOMPARE(output.window.received, 1);
+        QCOMPARE(input.count(), 2);
+        QCOMPARE(output.window.received, 2);
     }
 
     void onlyRealPointerMotionCounts()
@@ -181,6 +185,36 @@ private slots:
         move(output.window, QPointF(11, 10));
         QVERIFY(output.observer.inputSinceOff());
         QCOMPARE(output.window.received, 3);
+    }
+
+    void userInputIsAnEventNotALatchedValue()
+    {
+        Output output;
+        QVERIFY(output.valid());
+        QSignalSpy input(&output.observer, SIGNAL(userInput()));
+        QVERIFY(input.isValid());
+        QSignalSpy latched(&output.observer, &OutputPower::inputSinceOffChanged);
+        for (const auto *dpms : {"On", "Off", "Standby"}) {
+            output.setDpms(dpms);
+            const auto expected = QByteArray(dpms) == "On" ? "on" : QByteArray(dpms) == "Off" ? "off" : "unknown";
+            QTRY_COMPARE(output.observer.power(), QString::fromLatin1(expected));
+            const auto count = input.count();
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
+            QCoreApplication::sendEvent(&output.window, &press);
+            QCoreApplication::sendEvent(&output.window, &press);
+            QCOMPARE(input.count(), count + 2);
+            QVERIFY(output.observer.inputSinceOff());
+        }
+        QCOMPARE(latched.count(), 3); // Set on input, reset only on the off edge.
+        const QPointF first(10, 10);
+        QEnterEvent enter(first, first, first);
+        QCoreApplication::sendEvent(&output.window, &enter);
+        move(output.window, first);
+        QCOMPARE(input.count(), 6);
+        move(output.window, QPointF(11, 10));
+        QCOMPARE(input.count(), 7);
+        move(output.window, QPointF(11, 10));
+        QCOMPARE(input.count(), 7);
     }
 
     void pollFollowsPower()

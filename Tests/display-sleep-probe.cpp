@@ -6,6 +6,7 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -51,7 +52,11 @@ private slots:
         qputenv("NIRI_SOCKET", QFile::encodeName(server.fullServerName()));
         qputenv("PATH", QFile::encodeName(dir.path()));
         DisplaySleep sleep;
+        QSignalSpy pending(&sleep, SIGNAL(pendingChanged()));
+        QVERIFY(pending.isValid());
+        QVERIFY(!sleep.property("pending").toBool());
         QVERIFY(sleep.requestSleep());
+        QVERIFY(sleep.property("pending").toBool());
         QVERIFY(!sleep.requestSleep());
         QTRY_VERIFY(server.hasPendingConnections());
         auto *peer = server.nextPendingConnection();
@@ -67,12 +72,17 @@ private slots:
         QVERIFY(!sleep.requestSleep());
         peer->write("\"Handled\"}\n");
         QTRY_COMPARE(peer->state(), QLocalSocket::UnconnectedState);
+        QVERIFY(!sleep.property("pending").toBool());
+        QCOMPARE(pending.count(), 2);
+        QVERIFY(sleep.property("asleep").toBool());
         QVERIFY(sleep.requestSleep());
         QTRY_VERIFY(server.hasPendingConnections());
         peer = server.nextPendingConnection();
         QTRY_VERIFY(peer->canReadLine());
         QTest::ignoreMessage(QtWarningMsg, "DisplaySleep: niri request timed out");
         QTRY_COMPARE(peer->state(), QLocalSocket::UnconnectedState);
+        QVERIFY(!sleep.property("pending").toBool());
+        QCOMPARE(pending.count(), 4);
     }
 
     void commands_data() {
@@ -122,9 +132,14 @@ private slots:
         qputenv("PATH", QFile::encodeName(dir.path()));
         qputenv("DISPLAY_SLEEP_TEST_RECORD", QFile::encodeName(record.fileName()));
         DisplaySleep sleep;
+        QVERIFY(sleep.metaObject()->indexOfProperty("pending") >= 0);
         QVERIFY(sleep.requestSleep());
+        QVERIFY(sleep.property("pending").toBool());
         QVERIFY(!sleep.requestSleep());
+        QVERIFY(sleep.property("pending").toBool());
         QTRY_VERIFY(!sleep.findChild<QProcess *>());
+        QVERIFY(!sleep.property("pending").toBool());
+        QCOMPARE(sleep.property("asleep").toBool(), warning.isEmpty());
         QVERIFY(record.open(QIODevice::ReadOnly));
         QCOMPARE(record.readAll(), expected);
     }
@@ -136,17 +151,217 @@ private slots:
         DisplaySleep unsupported;
         QTest::ignoreMessage(QtWarningMsg, "DisplaySleep: unsupported compositor");
         QVERIFY(!unsupported.requestSleep());
+        QVERIFY(unsupported.metaObject()->indexOfProperty("pending") >= 0);
+        QVERIFY(!unsupported.property("pending").toBool());
 
         DisplaySleep missingTool;
         qputenv("SWAYSOCK", "test");
         QTest::ignoreMessage(QtWarningMsg, "DisplaySleep: swaymsg not found");
         QVERIFY(!missingTool.requestSleep());
+        QVERIFY(!missingTool.property("pending").toBool());
 
         DisplaySleep missingSocket;
+        QSignalSpy pending(&missingSocket, SIGNAL(pendingChanged()));
+        QVERIFY(pending.isValid());
         qputenv("NIRI_SOCKET", QFile::encodeName(dir.filePath("missing.sock")));
         QTest::ignoreMessage(QtWarningMsg, "DisplaySleep: niri socket failed");
         QVERIFY(missingSocket.requestSleep());
         QTRY_VERIFY(!missingSocket.findChild<QLocalSocket *>());
+        QVERIFY(!missingSocket.property("pending").toBool());
+        QCOMPARE(pending.count(), 2); // Missing sockets may fail synchronously.
+    }
+
+    void adoptAndWakeNiri() {
+        qputenv("NIRI_SOCKET", "/not-used");
+        DisplaySleep sleep;
+        const auto asleep = [&sleep] { return sleep.property("asleep").toBool(); };
+        QVERIFY(sleep.metaObject()->indexOfProperty("asleep") >= 0);
+        QSignalSpy changes(&sleep, SIGNAL(asleepChanged()));
+        QVERIFY(changes.isValid());
+        QVERIFY(!asleep());
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        QVERIFY(!asleep());
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "adoptSleep"));
+        QVERIFY(asleep());
+        QCOMPARE(changes.count(), 1);
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "adoptSleep"));
+        QVERIFY(asleep());
+        QCOMPARE(changes.count(), 1);
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        QVERIFY(!asleep());
+        QCOMPARE(changes.count(), 2);
+        QVERIFY(!sleep.findChild<QLocalSocket *>());
+    }
+
+    void wakeDuringSleep_data() {
+        QTest::addColumn<QByteArray>("reply");
+        QTest::addColumn<QByteArray>("warning");
+        QTest::newRow("accepted") << QByteArray("{\"Ok\":\"Handled\"}\n") << QByteArray();
+        QTest::newRow("refused") << QByteArray("{\"Err\":\"refused\"}\n")
+            << QByteArray("DisplaySleep: niri rejected the request");
+        QTest::newRow("timed-out") << QByteArray()
+            << QByteArray("DisplaySleep: niri request timed out");
+    }
+
+    void wakeDuringSleep() {
+        QFETCH(QByteArray, reply);
+        QFETCH(QByteArray, warning);
+        QTemporaryDir dir(QDir::temp().filePath("wake-XXXXXX"));
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("niri.sock")));
+        qputenv("NIRI_SOCKET", QFile::encodeName(server.fullServerName()));
+        DisplaySleep sleep;
+        QVERIFY(sleep.metaObject()->indexOfProperty("asleep") >= 0);
+        QVERIFY(sleep.requestSleep());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_VERIFY(peer->canReadLine());
+        peer->readAll();
+        QVERIFY(!sleep.property("asleep").toBool());
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        if (!warning.isEmpty())
+            QTest::ignoreMessage(QtWarningMsg, warning.constData());
+        if (!reply.isEmpty()) {
+            peer->write(reply);
+            peer->flush();
+        }
+        QTRY_VERIFY(!sleep.findChild<QLocalSocket *>());
+        QVERIFY(!sleep.property("asleep").toBool());
+        QVERIFY(!server.hasPendingConnections()); // niri needs no wake command.
+    }
+
+    void wakeCommands_data() {
+        QTest::addColumn<QByteArray>("environment");
+        QTest::addColumn<QString>("tool");
+        QTest::addColumn<QByteArray>("expected");
+        QTest::addColumn<QByteArray>("script");
+        const QByteArray lua("dispatch\nhl.dsp.dpms({ action = \"on\" })\n");
+        const QByteArray legacy("dispatch\ndpms\non\n");
+        QTest::newRow("lua") << QByteArray("HYPRLAND_INSTANCE_SIGNATURE") << QString("hyprctl") << lua
+            << QByteArray("echo ok\n");
+        QTest::newRow("legacy") << QByteArray("HYPRLAND_INSTANCE_SIGNATURE") << QString("hyprctl") << lua + legacy
+            << QByteArray("case $2 in dpms) echo ok;; *) echo 'Invalid dispatcher';; esac\n");
+        QTest::newRow("sway") << QByteArray("SWAYSOCK") << QString("swaymsg")
+            << QByteArray("--\noutput\n*\npower\non\n") << QByteArray("exit 0\n");
+    }
+
+    void processWakeDuringSleep_data() {
+        QTest::addColumn<QByteArray>("offResult");
+        QTest::addColumn<QByteArray>("warning");
+        QTest::addColumn<bool>("reentrant");
+        QTest::newRow("accepted") << QByteArray("exit 0\n") << QByteArray() << false;
+        QTest::newRow("accepted-reentrant") << QByteArray("exit 0\n") << QByteArray() << true;
+        QTest::newRow("refused") << QByteArray("exit 2\n")
+            << QByteArray("DisplaySleep: compositor command failed") << false;
+        QTest::newRow("deadline") << QByteArray("exec /usr/bin/sleep 30\n")
+            << QByteArray("DisplaySleep: compositor command timed out") << false;
+    }
+
+    void processWakeDuringSleep() {
+        QFETCH(QByteArray, offResult);
+        QFETCH(QByteArray, warning);
+        QFETCH(bool, reentrant);
+        QTemporaryDir dir(QDir::temp().filePath("wake-XXXXXX"));
+        QFile executable(dir.filePath("swaymsg"));
+        QVERIFY(executable.open(QIODevice::WriteOnly));
+        executable.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$DISPLAY_SLEEP_TEST_RECORD\"\n"
+                         "if [ \"$5\" = off ]; then\n"
+                         "while [ ! -f \"$DISPLAY_SLEEP_TEST_RECORD.ready\" ]; do /usr/bin/sleep .01; done\n"
+                         + offResult + "fi\nexit 0\n");
+        executable.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        executable.close();
+        qputenv("SWAYSOCK", "test");
+        qputenv("PATH", QFile::encodeName(dir.path()));
+        QFile record(dir.filePath("argv"));
+        qputenv("DISPLAY_SLEEP_TEST_RECORD", QFile::encodeName(record.fileName()));
+        DisplaySleep sleep;
+        if (reentrant) {
+            connect(&sleep, &DisplaySleep::asleepChanged, &sleep, [&sleep] {
+                if (sleep.asleep())
+                    sleep.requestWake();
+            });
+        }
+        QVERIFY(sleep.requestSleep());
+        QTRY_VERIFY(record.exists());
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        QVERIFY(!sleep.property("asleep").toBool());
+        if (!warning.isEmpty())
+            QTest::ignoreMessage(QtWarningMsg, warning.constData());
+        QFile ready(dir.filePath("argv.ready"));
+        QVERIFY(ready.open(QIODevice::WriteOnly));
+        ready.close();
+        QTRY_VERIFY(!sleep.findChild<QProcess *>());
+        QVERIFY(!sleep.property("asleep").toBool());
+        QVERIFY(record.open(QIODevice::ReadOnly));
+        QCOMPARE(record.readAll(), QByteArray("--\noutput\n*\npower\noff\n--\noutput\n*\npower\non\n"));
+    }
+
+    void wakeCommands() {
+        QFETCH(QByteArray, environment);
+        QFETCH(QString, tool);
+        QFETCH(QByteArray, expected);
+        QFETCH(QByteArray, script);
+        QTemporaryDir dir(QDir::temp().filePath("wake-XXXXXX"));
+        QFile executable(dir.filePath(tool));
+        QVERIFY(executable.open(QIODevice::WriteOnly));
+        executable.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$DISPLAY_SLEEP_TEST_RECORD\"\n" + script);
+        executable.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        executable.close();
+        qputenv(environment.constData(), "test");
+        qputenv("PATH", QFile::encodeName(dir.path()));
+        QFile record(dir.filePath("argv"));
+        qputenv("DISPLAY_SLEEP_TEST_RECORD", QFile::encodeName(record.fileName()));
+        DisplaySleep sleep;
+        QVERIFY(sleep.metaObject()->indexOfProperty("pending") >= 0);
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "adoptSleep"));
+        QVERIFY(sleep.property("asleep").toBool());
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        QVERIFY(sleep.property("pending").toBool());
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake")); // no second in-flight wake.
+        QTRY_VERIFY(!sleep.findChild<QProcess *>());
+        QVERIFY(!sleep.property("pending").toBool());
+        QVERIFY(!sleep.property("asleep").toBool());
+        QVERIFY(record.open(QIODevice::ReadOnly));
+        QCOMPARE(record.readAll(), expected);
+    }
+
+    void failedWakeRetries_data() {
+        QTest::addColumn<QByteArray>("first");
+        QTest::addColumn<QByteArray>("warning");
+        QTest::newRow("refused") << QByteArray("exit 2\n")
+            << QByteArray("DisplaySleep: compositor command failed");
+        QTest::newRow("deadline") << QByteArray("exec /usr/bin/sleep 30\n")
+            << QByteArray("DisplaySleep: compositor command timed out");
+    }
+
+    void failedWakeRetries() {
+        QFETCH(QByteArray, first);
+        QFETCH(QByteArray, warning);
+        QTemporaryDir dir(QDir::temp().filePath("wake-XXXXXX"));
+        QFile executable(dir.filePath("swaymsg"));
+        const auto write = [&](const QByteArray &script) {
+            QVERIFY(executable.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            executable.write("#!/bin/sh\n" + script);
+            executable.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            executable.close();
+        };
+        write(first);
+        qputenv("SWAYSOCK", "test");
+        qputenv("PATH", QFile::encodeName(dir.path()));
+        DisplaySleep sleep;
+        QVERIFY(sleep.metaObject()->indexOfProperty("pending") >= 0);
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "adoptSleep"));
+        QTest::ignoreMessage(QtWarningMsg, warning.constData());
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        QVERIFY(sleep.property("pending").toBool());
+        QTRY_VERIFY(!sleep.findChild<QProcess *>());
+        QVERIFY(!sleep.property("pending").toBool());
+        QVERIFY(sleep.property("asleep").toBool());
+        write("exit 0\n");
+        QVERIFY(QMetaObject::invokeMethod(&sleep, "requestWake"));
+        QTRY_VERIFY(!sleep.findChild<QProcess *>());
+        QVERIFY(!sleep.property("asleep").toBool());
     }
 };
 

@@ -14,15 +14,16 @@ constexpr int deadlineMs = 2000;
 constexpr char niriRequest[] = "{\"Action\":{\"PowerOffMonitors\":{}}}\n";
 
 // Alternatives, tried in order until the compositor accepts one.
-QList<QStringList> sleepCommands(SleepTarget::Kind kind) {
+QList<QStringList> displayCommands(SleepTarget::Kind kind, bool waking) {
+    const auto action = waking ? QStringLiteral("on") : QStringLiteral("off");
     switch (kind) {
     case SleepTarget::Hyprland:
         // The form follows the running config's language: Lua (from 0.55, the
         // only one from 0.57) or hyprlang. Each refuses the other's form.
-        return {QStringList{"dispatch", "hl.dsp.dpms({ action = \"off\" })"},
-                QStringList{"dispatch", "dpms", "off"}};
+        return {QStringList{"dispatch", "hl.dsp.dpms({ action = \"" + action + "\" })"},
+                QStringList{"dispatch", "dpms", action}};
     case SleepTarget::Sway:
-        return {QStringList{"--", "output", "*", "power", "off"}};
+        return {QStringList{"--", "output", "*", "power", action}};
     case SleepTarget::Niri:
     case SleepTarget::None:
         break;
@@ -72,6 +73,7 @@ bool DisplaySleep::requestSleep() {
     if (socket || process || (lastRequest.isValid() && !lastRequest.hasExpired(cooldownMs)))
         return false;
     lastRequest.start();
+    waking = false;
     const auto target = selectSleepTarget(QProcessEnvironment::systemEnvironment());
     switch (target.kind) {
     case SleepTarget::Niri:
@@ -85,6 +87,61 @@ bool DisplaySleep::requestSleep() {
         return false;
     }
     return false;
+}
+
+void DisplaySleep::setAsleep(bool value) {
+    if (sleeping == value)
+        return;
+    sleeping = value;
+    emit asleepChanged();
+}
+
+void DisplaySleep::adoptSleep() {
+    setAsleep(true);
+}
+
+void DisplaySleep::requestWake() {
+    if (socket || process) {
+        wakePending = true;
+        return;
+    }
+    if (sleeping)
+        beginWake();
+}
+
+void DisplaySleep::beginWake() {
+    waking = true;
+    const auto target = selectSleepTarget(QProcessEnvironment::systemEnvironment());
+    switch (target.kind) {
+    case SleepTarget::Niri:
+        // niri has already woken on this input; no IPC action is needed.
+        completeRequest();
+        break;
+    case SleepTarget::Hyprland:
+    case SleepTarget::Sway:
+        startProcess(target.kind);
+        break;
+    case SleepTarget::None:
+        completeRequest("unsupported compositor");
+        break;
+    }
+}
+
+void DisplaySleep::completeRequest(const char *error) {
+    // Clear the old request state before notifying: consumers can request the
+    // next action synchronously from asleepChanged.
+    const bool wasWaking = std::exchange(waking, false);
+    const bool queued = std::exchange(wakePending, false);
+    if (error)
+        reportFailure(error);
+    else
+        setAsleep(!wasWaking);
+    // An input during sleep wins even when the sleep failed or timed out.
+    // An input during a failed wake retries; an accepted wake needs no repeat.
+    // A notification consumer may already have started that wake.
+    if (queued && (!wasWaking || sleeping) && !socket && !process)
+        beginWake();
+    emit pendingChanged();
 }
 
 void DisplaySleep::startSocket(const QString &path) {
@@ -105,6 +162,7 @@ void DisplaySleep::startSocket(const QString &path) {
     });
     socket->setReadBufferSize(4096);
     deadline.start(deadlineMs);
+    emit pendingChanged();
     socket->connectToServer(path);
 }
 
@@ -114,8 +172,7 @@ void DisplaySleep::finishSocket(const char *error) {
     finished->disconnect(this);
     finished->disconnectFromServer();
     finished->deleteLater();
-    if (error)
-        reportFailure(error);
+    completeRequest(error);
 }
 
 bool DisplaySleep::startProcess(SleepTarget::Kind kind) {
@@ -123,13 +180,14 @@ bool DisplaySleep::startProcess(SleepTarget::Kind kind) {
     executable = QStandardPaths::findExecutable(
         hyprland ? QStringLiteral("hyprctl") : QStringLiteral("swaymsg"));
     if (executable.isEmpty()) {
-        reportFailure(hyprland ? "hyprctl not found" : "swaymsg not found");
+        completeRequest(hyprland ? "hyprctl not found" : "swaymsg not found");
         return false;
     }
     commandKind = kind;
-    commands = sleepCommands(kind);
+    commands = displayCommands(kind, waking);
     deadline.start(deadlineMs); // for all alternatives together
     runNextCommand();
+    emit pendingChanged();
     return true;
 }
 
@@ -158,8 +216,7 @@ void DisplaySleep::finishProcess(const char *error) {
     auto *finished = std::exchange(process, nullptr);
     deadline.stop();
     finished->deleteLater();
-    if (error)
-        reportFailure(error);
+    completeRequest(error);
 }
 
 void DisplaySleep::reportFailure(const char *reason) {

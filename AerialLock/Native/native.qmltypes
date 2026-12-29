@@ -56,7 +56,13 @@ Module {
         name: "Aerial::DisplaySleep"
         prototype: "QObject"
         exports: ["AerialLock.Native/DisplaySleep 1.0"]
+        Property { name: "asleep"; type: "bool"; isReadonly: true; notify: "asleepChanged" }
+        Property { name: "pending"; type: "bool"; isReadonly: true; notify: "pendingChanged" }
+        Signal { name: "asleepChanged" }
+        Signal { name: "pendingChanged" }
         Method { name: "requestSleep"; type: "bool" }
+        Method { name: "requestWake" }
+        Method { name: "adoptSleep" }
     }
     Component {
         name: "Aerial::OutputPower"
@@ -71,6 +77,7 @@ Module {
         Signal { name: "sysfsRootChanged" }
         Signal { name: "observationChanged" }
         Signal { name: "inputSinceOffChanged" }
+        Signal { name: "userInput" }
     }
     Component {
         name: "Aerial::DesktopAppearance"
