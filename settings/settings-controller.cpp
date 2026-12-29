@@ -3,6 +3,8 @@
 #include "theme-preview.h"
 #include "common/content-snapshot.h"
 #include "common/playable-videos.h"
+#include "common/sleep-target.h"
+#include <unistd.h>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QColor>
@@ -41,9 +43,9 @@ QVariantList mergeActivityPages(const QVariantList &loaded, const QVariantList &
     return result;
 }
 
-std::optional<qlonglong> adjustedIdleTimeout(qlonglong seconds, int direction)
+std::optional<qlonglong> adjustedIdleTimeout(qlonglong seconds, int direction, qlonglong minimum)
 {
-    if (direction < 0 && seconds > idleStepSeconds) return seconds - idleStepSeconds;
+    if (direction < 0 && seconds > std::max(minimum, idleStepSeconds)) return std::max(minimum, seconds - idleStepSeconds);
     if (direction > 0 && seconds > 0 && seconds < largestIdlePreset)
         return std::min(largestIdlePreset, seconds + idleStepSeconds);
     return std::nullopt;
@@ -122,13 +124,16 @@ QString regionTitle(const QLocale &locale)
 }
 
 }
-SettingsController::SettingsController(Client::ServiceConnection &service, QObject *parent)
+SettingsController::SettingsController(Client::ServiceConnection &service, QObject *parent, MonitorSleepRead monitorRead)
     : QObject(parent), service(service), portalClient(QDBusConnection::sessionBus()), sourceController(service, portalClient),
       cacheController(service), themeCatalog(service), systemdController(QDBusConnection::sessionBus()),
       noticesModel(service, sourceController, systemdController, *cacheController.statusModel()),
       decodeWarning(service.profilePaths()), recentColorModel(service.profilePaths().state),
       colorEditorSession(this, [this](const QString &hex) { return chooseSolidColor(hex); })
 {
+    monitorSleepRead = monitorRead ? std::move(monitorRead) : MonitorSleepRead([](bool onBattery) {
+        return findSystemMonitorSleep(runningIdleTools("/proc", getuid(), qEnvironmentVariable("WAYLAND_DISPLAY")), onBattery);
+    });
     connect(&decodeWarning, &DecodeWarning::changed, this, &SettingsController::changed);
     rateExpiry.setSingleShot(true);
     rateExpiry.setTimerType(Qt::PreciseTimer);
@@ -145,6 +150,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
     connect(&portalClient, &PortalClient::finished, this, &SettingsController::imageChosen);
     connect(&wallpaper, &StillImageResolver::changed, this, &SettingsController::changed);
     connect(&videoReader, &QFutureWatcherBase::finished, this, &SettingsController::finishVideoInventory);
+    connect(&monitorSleepReader, &QFutureWatcherBase::finished, this, &SettingsController::finishMonitorSleep);
     connect(&themeCatalog, &ThemeCatalog::changed, this, &SettingsController::changed);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &SettingsController::refreshWallpaper);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &SettingsController::refreshWallpaper);
@@ -582,8 +588,67 @@ QUrl SettingsController::clockFontFile(const QString &relative) const
 
 void SettingsController::stepIdleTimeout(int direction)
 {
-    const auto seconds = projectEdit("idle.timeoutSeconds").value("value").toLongLong();
-    if (const auto next = adjustedIdleTimeout(seconds, direction)) edit("idle.timeoutSeconds", *next);
+    stepTimeout("idle.timeoutSeconds", direction);
+}
+
+void SettingsController::stepMonitorSleep(int direction)
+{
+    stepTimeout("lockScreen.monitorSleep.seconds", direction);
+}
+
+void SettingsController::stepTimeout(const QString &key, int direction)
+{
+    const auto seconds = projectEdit(key).value("value").toLongLong();
+    if (const auto next = adjustedIdleTimeout(seconds, direction, key == "idle.timeoutSeconds" ? 0 : 60)) edit(key, *next);
+}
+
+QVariantMap SettingsController::monitorSleep() const
+{
+    const bool supported = selectSleepTarget(QProcessEnvironment::systemEnvironment()).kind != SleepTarget::None;
+    return {{"available", supported && !systemSleep}, {"supported", supported},
+        {"tool", systemSleep ? systemSleep->tool : QString()}, {"seconds", systemSleep ? systemSleep->seconds : 0},
+        {"reason", !supported ? tr("Aerial can't turn off monitors on this compositor")
+            : !systemSleep ? QString() : systemSleep->seconds > 0
+                ? tr("%1 already turns them off after %2").arg(systemSleep->tool, monitorSleepDuration(systemSleep->seconds))
+                : tr("%1 already turns them off").arg(systemSleep->tool)},
+        {"checking", monitorSleepActive}};
+}
+
+QString SettingsController::monitorSleepDuration(int seconds) const
+{
+    const auto minutes = seconds / 60, remainder = seconds % 60;
+    if (!minutes) return tr("%1 s").arg(formatSettings().numberText(remainder, 0));
+    const auto text = tr("%1 min").arg(formatSettings().numberText(minutes, 0));
+    return remainder ? tr("%1 %2 s").arg(text, formatSettings().numberText(remainder, 0)) : text;
+}
+
+void SettingsController::refreshMonitorSleep()
+{
+    if (monitorSleepActive) {
+        monitorSleepQueued = true;
+        return;
+    }
+    monitorSleepQueued = false;
+    monitorSleepActive = true;
+    const auto onBattery = backgroundPower() == "battery";
+    QPromise<std::optional<SystemMonitorSleep>> promise;
+    promise.start();
+    monitorSleepReader.setFuture(promise.future());
+    QThreadPool::globalInstance()->start([promise = std::move(promise), read = monitorSleepRead, onBattery]() mutable {
+        promise.addResult(read(onBattery));
+        promise.finish();
+    });
+    emit changed();
+}
+
+void SettingsController::finishMonitorSleep()
+{
+    monitorSleepActive = false;
+    // A refresh requested during this read needs a fresh process/power snapshot.
+    // Keep the last published answer until that newer check has finished.
+    if (monitorSleepQueued) refreshMonitorSleep();
+    else systemSleep = monitorSleepReader.result();
+    emit changed();
 }
 
 QJsonObject SettingsController::projectedDetails() const
@@ -772,6 +837,7 @@ QVariantMap SettingsController::controls() const
         "lockScreen.details.enabled", "lockScreen.details.name.show", "lockScreen.details.name.position",
         "lockScreen.details.caption.show", "lockScreen.details.caption.position", "lockScreen.details.source",
         "lockScreen.message.text", "lockScreen.message.show",
+        "lockScreen.monitorSleep.enabled", "lockScreen.monitorSleep.seconds",
         "lockScreen.matchDesktopAppearance", "lockScreen.video.enabled", "lockScreen.video.onBattery", "lockScreen.video.stillOnBattery",
         "formats.region", "formats.clock", "formats.sizes"};
     for (const auto &key : keys) {
@@ -811,10 +877,11 @@ QVariantMap SettingsController::controls() const
         }
         QVariantMap descriptor{{"value", value}, {"on", on}, {"inherited", inherited}, {"pending", edit.value("pending")},
             {"error", problem}, {"choices", choices}, {"selected", selected}, {"custom", custom}};
-        if (key == "idle.timeoutSeconds") {
+        if (key == "idle.timeoutSeconds" || key == "lockScreen.monitorSleep.seconds") {
             const auto seconds = value.toLongLong();
-            descriptor["canIncrease"] = adjustedIdleTimeout(seconds, 1).has_value();
-            descriptor["canDecrease"] = adjustedIdleTimeout(seconds, -1).has_value();
+            const auto minimum = key == "idle.timeoutSeconds" ? 0 : 60;
+            descriptor["canIncrease"] = adjustedIdleTimeout(seconds, 1, minimum).has_value();
+            descriptor["canDecrease"] = adjustedIdleTimeout(seconds, -1, minimum).has_value();
         }
         if (key == "backgroundColor") {
             const QColor color(value.toString());
@@ -1007,6 +1074,7 @@ QString SettingsController::downloadObservation() const
 void SettingsController::edit(const QString &key, const QVariant &value)
 {
     if (!controls().contains(key) || panel() != "settings") return;
+    if (key.startsWith("lockScreen.monitorSleep.") && !monitorSleep().value("available").toBool()) return;
     const QVariant sent = key == "acquisition.automatic.allowedResolutions" && value.metaType().id() == QMetaType::Bool
         ? QVariant(value.toBool() ? QVariantList{1080, 2160} : QVariantList{1080}) : value;
     enqueueEdit(key, sent, newEditBase(key));

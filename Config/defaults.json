@@ -2,6 +2,7 @@
   "language": "en",
   "formats": { "region": "", "clock": "system", "sizes": "decimal" },
   "lockScreen": {
+    "monitorSleep": { "enabled": false, "seconds": 600 },
     "video": { "enabled": true, "onBattery": true, "stillOnBattery": false },
     "matchDesktopAppearance": false,
     "clockFonts": {},

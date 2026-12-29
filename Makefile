@@ -273,7 +273,7 @@ $(filter %output-power.o,$(INPUT_OBJS)):
 $(OBJDIR)/moc-display-sleep.cpp: native/display-sleep.h | $(OBJDIR)
 	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Core) $< -o $@
 
-$(OBJDIR)/display-sleep.o: native/display-sleep.cpp native/display-sleep.h $(OBJDIR)/native-config
+$(OBJDIR)/display-sleep.o: native/display-sleep.cpp native/display-sleep.h common/sleep-target.h $(OBJDIR)/native-config
 $(OBJDIR)/moc-display-sleep.o: $(OBJDIR)/moc-display-sleep.cpp $(OBJDIR)/native-config
 $(filter %display-sleep.o,$(INPUT_OBJS)):
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $(filter %.cpp,$^) $$(pkg-config --cflags Qt6Network) -o $@

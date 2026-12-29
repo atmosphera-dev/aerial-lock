@@ -39,15 +39,6 @@ const char *commandError(SleepTarget::Kind kind, bool exitedZero, const QByteArr
 }
 }
 
-SleepTarget selectSleepTarget(const QProcessEnvironment &env) {
-    const auto niri = env.value(QStringLiteral("NIRI_SOCKET"));
-    if (!niri.isEmpty()) return {SleepTarget::Niri, niri};
-    if (!env.value(QStringLiteral("HYPRLAND_INSTANCE_SIGNATURE")).isEmpty())
-        return {SleepTarget::Hyprland, {}};
-    if (!env.value(QStringLiteral("SWAYSOCK")).isEmpty()) return {SleepTarget::Sway, {}};
-    return {SleepTarget::None, {}};
-}
-
 DisplaySleep::DisplaySleep(QObject *parent) : QObject(parent) {
     deadline.setSingleShot(true);
     deadline.setTimerType(Qt::PreciseTimer);

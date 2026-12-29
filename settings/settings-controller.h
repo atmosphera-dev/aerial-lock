@@ -1,6 +1,7 @@
 #pragma once
 #include "common/client/service-connection.h"
 #include "common/still-image-resolver.h"
+#include "common/system-monitor-sleep.h"
 #include "cache-controller.h"
 #include "portal-client.h"
 #include "sources-controller.h"
@@ -23,6 +24,7 @@ namespace Aerial::Settings {
 class SettingsController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap controls READ controls NOTIFY changed)
+    Q_PROPERTY(QVariantMap monitorSleep READ monitorSleep NOTIFY changed)
     Q_PROPERTY(QVariantMap videoInventory READ videoInventory NOTIFY changed)
     Q_PROPERTY(QString backgroundPower READ backgroundPower NOTIFY changed)
     Q_PROPERTY(QString panel READ panel NOTIFY changed)
@@ -54,9 +56,10 @@ class SettingsController : public QObject {
     Q_PROPERTY(Aerial::Settings::RecentColors *recentColors READ recentColors CONSTANT)
     Q_PROPERTY(Aerial::Settings::ColorSession *colorSession READ colorSession CONSTANT)
 public:
+    using MonitorSleepRead = std::function<std::optional<SystemMonitorSleep>(bool)>;
     enum Page { OverviewPage = 0, SourcesPage, DownloadsPage, LockPage, ActivityPage, AboutPage };
     Q_ENUM(Page)
-    explicit SettingsController(Client::ServiceConnection &service, QObject *parent = nullptr);
+    explicit SettingsController(Client::ServiceConnection &service, QObject *parent = nullptr, MonitorSleepRead monitorRead = {});
     QVariantMap controls() const;
     QString panel() const;
     bool reconnecting() const { return service.hasSnapshot() && !service.ready(); }
@@ -108,6 +111,9 @@ public:
     Q_INVOKABLE QUrl clockFontFile(const QString &relative) const;
     Q_INVOKABLE QString clockFontSample(const QDateTime &at) const;
     Q_INVOKABLE void stepIdleTimeout(int direction);
+    Q_INVOKABLE void stepMonitorSleep(int direction);
+    Q_INVOKABLE void refreshMonitorSleep();
+    QVariantMap monitorSleep() const;
     Q_INVOKABLE bool setStorageLimitGb(const QString &gb);
     Q_INVOKABLE QString formatNumber(double value) const { return formatSettings().numberText(value); }
     Q_INVOKABLE QVariantList regions(const QString &filter) const;
@@ -178,6 +184,9 @@ private:
     void sampleTransferRate(const QVariantMap &transfer);
     bool videoInventoryInputsMatch() const;
     void finishVideoInventory();
+    void stepTimeout(const QString &key, int direction);
+    void finishMonitorSleep();
+    QString monitorSleepDuration(int seconds) const;
     Client::ServiceConnection &service;
     PortalClient portalClient;
     SourcesController sourceController;
@@ -209,6 +218,10 @@ private:
     QJsonArray inventoriedSources;
     QVariantList inventoriedClips;
     bool videoRefreshQueued = false, videoRefreshActive = false;
+    QFutureWatcher<std::optional<SystemMonitorSleep>> monitorSleepReader;
+    MonitorSleepRead monitorSleepRead;
+    std::optional<SystemMonitorSleep> systemSleep;
+    bool monitorSleepActive = false, monitorSleepQueued = false;
     quint64 imageRequest = 0;
     bool imageSetsStart = false;
     EditBase imageRequestBase;

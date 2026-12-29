@@ -25,6 +25,7 @@ endif()
 add_library(aerial-settings-core STATIC settings-controller.cpp settings-controller.h window-controller.cpp window-controller.h
     ../common/still-image.cpp ../common/still-image-resolver.cpp ../common/still-image-resolver.h
     ../common/playable-videos.cpp ../common/content-snapshot.cpp ../common/clip-details.cpp
+    ../common/system-monitor-sleep.cpp ../common/idle-tool-config.cpp ../common/system-monitor-sleep.h ../common/sleep-target.h
     ../common/appearance-portal.cpp ../common/appearance-portal.h
     sources-controller.cpp sources-controller.h cache-controller.cpp cache-controller.h theme-catalog.cpp theme-catalog.h
     viewfinder-fonts.cpp viewfinder-fonts.h

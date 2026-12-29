@@ -1,4 +1,5 @@
 #pragma once
+#include "../common/sleep-target.h"
 
 #include <QElapsedTimer>
 #include <QList>
@@ -11,14 +12,6 @@ class QLocalSocket;
 class QProcess;
 
 namespace Aerial {
-
-struct SleepTarget {
-    enum Kind { None, Niri, Hyprland, Sway };
-    Kind kind;
-    QString socketPath;
-};
-
-SleepTarget selectSleepTarget(const QProcessEnvironment &env);
 
 // Issues one compositor action. Actual output state still comes from OutputPower.
 class DisplaySleep : public QObject {

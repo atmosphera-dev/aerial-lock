@@ -8,6 +8,9 @@
 #include <QDBusReply>
 #include <QDBusPendingCallWatcher>
 #include <QThreadPool>
+#include <QScopeGuard>
+#include <QSemaphore>
+#include <atomic>
 #include <limits>
 using namespace Aerial;
 using namespace Aerial::Settings;
@@ -1924,6 +1927,106 @@ private slots:
         QVERIFY(settings.recentColors()->colors().isEmpty());
         QVERIFY(!QFile::exists(paths.state + "/settings-recent-colors.json"));
         QCOMPARE(fresh.count("UpdateSettings"), 0);
+    }
+    void monitorSleepControlsSaveAndStep()
+    {
+        const auto niri = qgetenv("NIRI_SOCKET");
+        const auto restore = qScopeGuard([niri] { if (niri.isNull()) qunsetenv("NIRI_SOCKET"); else qputenv("NIRI_SOCKET", niri); });
+        qputenv("NIRI_SOCKET", "/unused-test-socket");
+        Fixture fixture; QVERIFY(fixture.start());
+        const QString enabled = "lockScreen.monitorSleep.enabled", seconds = "lockScreen.monitorSleep.seconds";
+        QCOMPARE(fixture.control(enabled).value("on").toBool(), false);
+        QCOMPARE(fixture.control(seconds).value("value").toInt(), 600);
+        fixture.controller->edit(enabled, true);
+        QTRY_VERIFY(!fixture.control(enabled).value("pending").toBool());
+        QCOMPARE(QJsonDocument::fromJson(fixture.cli({"config", "show", "--json"})).object()
+            .value("lockScreen").toObject().value("monitorSleep").toObject().value("enabled").toBool(), true);
+        QVERIFY(fixture.control(enabled).value("on").toBool());
+        QVERIFY(QMetaObject::invokeMethod(fixture.controller.get(), "stepMonitorSleep", Q_ARG(int, -1)));
+        QTRY_COMPARE(fixture.control(seconds).value("value").toInt(), 540);
+        QTRY_VERIFY(!fixture.control(seconds).value("pending").toBool());
+        QCOMPARE(QJsonDocument::fromJson(fixture.cli({"config", "show", "--json"})).object()
+            .value("lockScreen").toObject().value("monitorSleep").toObject().value("seconds").toInt(), 540);
+        fixture.controller->edit(seconds, 60);
+        QTRY_COMPARE(fixture.control(seconds).value("value").toInt(), 60);
+        QTRY_VERIFY(!fixture.control(seconds).value("pending").toBool());
+        fixture.controller->edit(seconds, 90);
+        QTRY_COMPARE(fixture.control(seconds).value("value").toInt(), 90);
+        QTRY_VERIFY(!fixture.control(seconds).value("pending").toBool());
+        fixture.controller->stepMonitorSleep(-1);
+        QTRY_COMPARE(fixture.control(seconds).value("value").toInt(), 60);
+        QTRY_VERIFY(!fixture.control(seconds).value("pending").toBool());
+        QVERIFY(!fixture.control(seconds).value("canDecrease").toBool());
+    }
+    void monitorSleepRefreshPreservesBlockedValue()
+    {
+        const auto environment = QProcessEnvironment::systemEnvironment();
+        const auto restore = qScopeGuard([environment] {
+            for (const auto *key : {"NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"})
+                if (environment.contains(key)) qputenv(key, environment.value(key).toUtf8()); else qunsetenv(key);
+        });
+        qputenv("NIRI_SOCKET", "/unused-test-socket");
+        Fixture fixture; QVERIFY(fixture.start());
+        const QString enabled = "lockScreen.monitorSleep.enabled", seconds = "lockScreen.monitorSleep.seconds";
+        fixture.controller->edit(enabled, true);
+        QTRY_VERIFY(!fixture.control(enabled).value("pending").toBool());
+        auto gate = std::make_shared<QSemaphore>();
+        auto count = std::make_shared<std::atomic<int>>(0);
+        const auto release = qScopeGuard([gate] { gate->release(8); });
+        fixture.controller = std::make_unique<SettingsController>(*fixture.service, nullptr,
+            [gate, count](bool) -> std::optional<SystemMonitorSleep> {
+                const int read = ++*count;
+                if (!gate->tryAcquire(1, 5000)) return {};
+                return read == 3 ? std::nullopt : std::optional(SystemMonitorSleep{"hypridle", 90});
+            });
+        auto &settings = *fixture.controller;
+        settings.refreshMonitorSleep();
+        QTRY_COMPARE(count->load(), 1);
+        QVERIFY(settings.monitorSleep().value("available").toBool());
+        gate->release();
+        QTRY_VERIFY(!settings.monitorSleep().value("checking").toBool());
+        QCOMPARE(settings.monitorSleep().value("reason").toString(), QString("hypridle already turns them off after 1 min 30 s"));
+        QVERIFY(!settings.monitorSleep().value("available").toBool());
+        settings.edit(enabled, false); settings.stepMonitorSleep(-1);
+        QVERIFY(fixture.control(enabled).value("on").toBool());
+        QCOMPARE(fixture.control(seconds).value("value").toInt(), 600);
+        settings.refreshMonitorSleep(); settings.refreshMonitorSleep();
+        QTRY_COMPARE(count->load(), 2);
+        QVERIFY(!settings.monitorSleep().value("available").toBool());
+        gate->release();
+        QTRY_COMPARE(count->load(), 3);
+        QVERIFY(!settings.monitorSleep().value("available").toBool());
+        gate->release();
+        QTRY_VERIFY(!settings.monitorSleep().value("checking").toBool());
+        QVERIFY(settings.monitorSleep().value("available").toBool());
+        QVERIFY(fixture.control(enabled).value("on").toBool());
+        QCOMPARE(QJsonDocument::fromJson(fixture.cli({"config", "show", "--json"})).object()
+            .value("lockScreen").toObject().value("monitorSleep").toObject().value("enabled").toBool(), true);
+        qunsetenv("NIRI_SOCKET"); qunsetenv("HYPRLAND_INSTANCE_SIGNATURE"); qunsetenv("SWAYSOCK");
+        QVERIFY(!settings.monitorSleep().value("available").toBool());
+        QCOMPARE(settings.monitorSleep().value("reason").toString(), QString("Aerial can't turn off monitors on this compositor"));
+        settings.edit(enabled, false);
+        QVERIFY(fixture.control(enabled).value("on").toBool());
+    }
+    void monitorSleepReason_data()
+    {
+        QTest::addColumn<int>("seconds");
+        QTest::addColumn<QString>("reason");
+        QTest::newRow("minutes") << 600 << "swayidle already turns them off after 10 min";
+        QTest::newRow("seconds") << 45 << "swayidle already turns them off after 45 s";
+        QTest::newRow("mixed") << 90 << "swayidle already turns them off after 1 min 30 s";
+    }
+    void monitorSleepReason()
+    {
+        QFETCH(int, seconds); QFETCH(QString, reason);
+        const auto niri = qgetenv("NIRI_SOCKET");
+        const auto restore = qScopeGuard([niri] { if (niri.isNull()) qunsetenv("NIRI_SOCKET"); else qputenv("NIRI_SOCKET", niri); });
+        qputenv("NIRI_SOCKET", "/unused-test-socket");
+        Fixture fixture; QVERIFY(fixture.start());
+        SettingsController settings(*fixture.service, nullptr, [seconds](bool) { return SystemMonitorSleep{"swayidle", seconds}; });
+        settings.refreshMonitorSleep();
+        QTRY_VERIFY(!settings.monitorSleep().value("checking").toBool());
+        QCOMPARE(settings.monitorSleep().value("reason").toString(), reason);
     }
     void ownerLossRecovers()
     {

@@ -30,6 +30,25 @@ public:
     QString source;
     bool permissionsChild = false;
 private slots:
+    void monitorSleepDefaultsAndValidation()
+    {
+        QTemporaryDir root;
+        auto paths = ConfigPaths::environment(source);
+        paths.config = root.filePath("config.json");
+        const auto sleep = [](const ConfigDocument &document) {
+            return document.effective.value("lockScreen").toObject().value("monitorSleep").toObject();
+        };
+        const QJsonObject defaults{{"enabled", false}, {"seconds", 600}};
+        QCOMPARE(sleep(readConfig(paths)), defaults);
+        writeFile(paths.config, R"({"lockScreen":{"monitorSleep":{"enabled":true,"seconds":60}}})");
+        QCOMPARE(sleep(readConfig(paths)), (QJsonObject{{"enabled", true}, {"seconds", 60}}));
+        writeFile(paths.config, R"({"lockScreen":{"monitorSleep":{"enabled":"yes","seconds":59}}})");
+        const auto invalid = readConfig(paths);
+        QCOMPARE(sleep(invalid), defaults);
+        QCOMPARE(invalid.settingsDiagnostics.size(), 2);
+        writeFile(paths.config, R"({"lockScreen":{"monitorSleep":{"seconds":60.5}}})");
+        QCOMPARE(sleep(readConfig(paths)), defaults);
+    }
     void lockMessageDefaultsAndSparseOverride()
     {
         QTemporaryDir root;
