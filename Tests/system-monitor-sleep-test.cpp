@@ -301,6 +301,17 @@ private slots:
             QVERIFY2(!findSystemMonitorSleep({p}, false), invalid.constData());
         }
     }
+    void noctaliaStateIsReadAgainAfterIncludes()
+    {
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        write(dir.filePath("config/noctalia/config.toml"),
+            "[include]\nfiles = ['../../state/noctalia/settings.toml']\n"
+            "[idle.behavior.screen-off]\ntimeout = 600\naction = 'screen_off'\n");
+        write(dir.filePath("state/noctalia/settings.toml"), "[idle.behavior.screen-off]\ntimeout = 120\n");
+        const auto found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->seconds, 120);
+    }
 };
 QTEST_GUILESS_MAIN(SystemMonitorSleepTest)
 #include "system-monitor-sleep-test.moc"

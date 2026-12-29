@@ -438,10 +438,13 @@ int noctalia(const IdleToolProcess &p, bool)
         loadTomlDirectory(fields, *it + "/noctalia", env, budget);
     loadTomlDirectory(fields, env.value("NOCTALIA_CONFIG_HOME", configHome(env)) + "/noctalia", env, budget);
     const auto state = env.value("NOCTALIA_STATE_HOME", env.value("XDG_STATE_HOME", env.value("HOME") + "/.local/state"));
+    // State is an independent final layer, even when a declarative file also
+    // included it. Include-cycle deduplication must not consume that overlay.
+    ReadBudget stateBudget;
     if (QFileInfo::exists(state + "/noctalia/settings.toml"))
-        if (const auto text = budget.read(state + "/noctalia/settings.toml", 0))
+        if (const auto text = stateBudget.read(state + "/noctalia/settings.toml", 0))
             overlayToml(fields, tomlFields(*text)); // state layer never follows includes
-    if (budget.failed || fields.contains(invalidToml)) return 0;
+    if (budget.failed || stateBudget.failed || fields.contains(invalidToml)) return 0;
     QSet<QString> behaviors;
     for (auto it = fields.begin(); it != fields.end(); ++it)
         if (it.key().startsWith("idle.behavior.")) behaviors.insert(it.key().section('.', 0, -2));
