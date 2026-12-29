@@ -1,4 +1,5 @@
 Lock Lock.qml
+MonitorSleep MonitorSleep.qml
 LockContent LockContent.qml
 LockBackground LockBackground.qml
 StillSlideshow StillSlideshow.qml

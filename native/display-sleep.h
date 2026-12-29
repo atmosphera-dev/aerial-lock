@@ -16,12 +16,25 @@ namespace Aerial {
 // Issues one compositor action. Actual output state still comes from OutputPower.
 class DisplaySleep : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool asleep READ asleep NOTIFY asleepChanged)
+    Q_PROPERTY(bool pending READ pending NOTIFY pendingChanged)
 public:
     explicit DisplaySleep(QObject *parent = nullptr);
     ~DisplaySleep() override;
     Q_INVOKABLE bool requestSleep();
+    Q_INVOKABLE void requestWake();
+    Q_INVOKABLE void adoptSleep();
+    bool asleep() const { return sleeping; }
+    bool pending() const { return socket || process; }
+
+signals:
+    void asleepChanged();
+    void pendingChanged();
 
 private:
+    void setAsleep(bool value);
+    void beginWake();
+    void completeRequest(const char *error = nullptr);
     void startSocket(const QString &path);
     void finishSocket(const char *error = nullptr);
     bool startProcess(SleepTarget::Kind kind);
@@ -38,6 +51,9 @@ private:
     QString executable;
     QList<QStringList> commands;
     bool failureLogged = false;
+    bool sleeping = false;
+    bool waking = false;
+    bool wakePending = false;
 };
 
 }
