@@ -184,6 +184,7 @@ SettingsController::SettingsController(Client::ServiceConnection &service, QObje
 void SettingsController::sampled()
 {
     sampleViewfinder();
+    if (monitorSleepPower && *monitorSleepPower != backgroundPower()) refreshMonitorSleep();
     if (!videoInventoryInputsMatch()) refreshVideoInventory();
     settleEdit();
     dispatchEdit();
@@ -628,7 +629,8 @@ void SettingsController::refreshMonitorSleep()
     }
     monitorSleepQueued = false;
     monitorSleepActive = true;
-    const auto onBattery = backgroundPower() == "battery";
+    monitorSleepPower = backgroundPower();
+    const auto onBattery = *monitorSleepPower == "battery";
     QPromise<std::optional<SystemMonitorSleep>> promise;
     promise.start();
     monitorSleepReader.setFuture(promise.future());

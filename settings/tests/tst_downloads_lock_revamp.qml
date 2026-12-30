@@ -459,7 +459,7 @@ TestCase {
         saved(enabled, true);
     }
     function test_realMonitorSleepTools() {
-        if (!Harness.usesRealMonitorSleep()) return;
+        if (!Harness.usesRealMonitorSleep() || !Harness.monitorSleep.supported) return;
         const row = monitorRow(), control = named(row, "monitorSleepEnabled");
         edit("lockScreen.monitorSleep.enabled", true);
         for (const tool of ["swayidle", "hypridle"]) {
@@ -490,8 +490,29 @@ TestCase {
             verify(row.enabled && control.checked);
         }
     }
+    function test_monitorSleepSaveErrors_data() {
+        return [
+            { tag: "enabled", key: "lockScreen.monitorSleep.enabled", invalid: "invalid", valid: true },
+            { tag: "seconds", key: "lockScreen.monitorSleep.seconds", invalid: -1, valid: 600 }
+        ];
+    }
+    function test_monitorSleepSaveErrors(data) {
+        if (Harness.usesRealMonitorSleep()) return;
+        tryVerify(() => !Harness.monitorSleep.checking);
+        verify(Harness.monitorSleepFixture("", 0, true));
+        tryVerify(() => !Harness.monitorSleep.checking && Harness.monitorSleep.available);
+        const row = monitorRow();
+        Harness.edit(data.key, data.invalid);
+        tryVerify(() => !Harness.controls[data.key].pending && Harness.controls[data.key].error.length > 0);
+        compare(row.error, Harness.controls[data.key].error);
+        const message = descendant(row, c => c.text === row.error);
+        verify(message && message.visible);
+        Harness.edit(data.key, data.valid);
+        saved(data.key, data.valid);
+        tryCompare(row, "error", "");
+    }
     function test_monitorSleepFrames() {
-        if (!Harness.usesRealMonitorSleep() || !Harness.nativeRendering(surface)) return;
+        if (!Harness.usesRealMonitorSleep() || !Harness.monitorSleep.supported || !Harness.nativeRendering(surface)) return;
         const row = monitorRow(), control = named(row, "monitorSleepEnabled");
         refreshMonitor(); verify(row.enabled);
         for (const dark of [false, true]) {

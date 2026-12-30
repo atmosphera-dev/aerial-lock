@@ -754,6 +754,7 @@ ViewPage {
             Layout.fillWidth: true
             title: qsTr("Turn off monitors while locked")
             glyph: "monitor"
+            error: root.controls["lockScreen.monitorSleep.enabled"]?.error || root.monitorTimeout.error || ""
             detail: root.monitorSleep.available ? qsTr("Aerial plays this long, then the monitors sleep") : root.monitorSleep.reason
             contentOpacity: root.monitorSleep.available ? 1 : 0.5
             keepDetailReadable: true

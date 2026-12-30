@@ -73,7 +73,9 @@ public:
         if (realMonitorSleep || monitorSleep().value("checking").toBool()) return false;
         *monitorAnswer = tool.isEmpty() ? std::nullopt : std::optional(Aerial::SystemMonitorSleep{tool, seconds});
         restoreMonitorEnvironment();
-        if (supported && qEnvironmentVariableIsEmpty("NIRI_SOCKET")) qputenv("NIRI_SOCKET", "/test-monitor-support");
+        if (supported) {
+            if (qEnvironmentVariableIsEmpty("NIRI_SOCKET")) qputenv("NIRI_SOCKET", "/test-monitor-support");
+        }
         else { qunsetenv("NIRI_SOCKET"); qunsetenv("HYPRLAND_INSTANCE_SIGNATURE"); qunsetenv("SWAYSOCK"); }
         refreshMonitorSleep();
         return true;

@@ -2016,6 +2016,60 @@ private slots:
         QTest::newRow("seconds") << 45 << "swayidle already turns them off after 45 s";
         QTest::newRow("mixed") << 90 << "swayidle already turns them off after 1 min 30 s";
     }
+    void monitorSleepRefreshesOnPowerChange_data()
+    {
+        QTest::addColumn<bool>("whileReading");
+        QTest::newRow("completed") << false;
+        QTest::newRow("in-flight") << true;
+    }
+    void monitorSleepRefreshesOnPowerChange()
+    {
+        QFETCH(bool, whileReading);
+        const auto niri = qgetenv("NIRI_SOCKET");
+        const auto restore = qScopeGuard([niri] { if (niri.isNull()) qunsetenv("NIRI_SOCKET"); else qputenv("NIRI_SOCKET", niri); });
+        qputenv("NIRI_SOCKET", "/unused-test-socket");
+        Fixture fixture; QVERIFY(fixture.start());
+        auto &snapshot = const_cast<Client::ServiceConnection::Snapshot &>(fixture.service->snapshot());
+        const auto power = [&](const QString &source) {
+            auto facts = snapshot.properties.value("Observations").toMap();
+            facts["power"] = source;
+            snapshot.properties["Observations"] = facts;
+            emit fixture.service->changed();
+        };
+        power("battery");
+        auto gate = std::make_shared<QSemaphore>();
+        auto count = std::make_shared<std::atomic<int>>(0);
+        const auto release = qScopeGuard([gate] { gate->release(8); });
+        SettingsController settings(*fixture.service, nullptr,
+            [gate, count](bool battery) -> std::optional<SystemMonitorSleep> {
+                ++*count;
+                if (!gate->tryAcquire(1, 5000)) return {};
+                return battery ? std::optional(SystemMonitorSleep{"DankMaterialShell", 300}) : std::nullopt;
+            });
+        settings.refreshMonitorSleep();
+        QTRY_COMPARE(count->load(), 1);
+        if (!whileReading) {
+            gate->release();
+            QTRY_VERIFY(!settings.monitorSleep().value("checking").toBool());
+            QVERIFY(!settings.monitorSleep().value("available").toBool());
+        }
+        power("ac");
+        if (whileReading) gate->release();
+        QTRY_COMPARE(count->load(), 2);
+        gate->release();
+        QTRY_VERIFY(!settings.monitorSleep().value("checking").toBool());
+        QVERIFY(settings.monitorSleep().value("available").toBool());
+        // A service sample without a changed power input must not start a read.
+        power("ac");
+        QVERIFY(!settings.monitorSleep().value("checking").toBool());
+        QCOMPARE(count->load(), 2);
+        power("battery");
+        QTRY_COMPARE(count->load(), 3);
+        gate->release();
+        QTRY_VERIFY(!settings.monitorSleep().value("checking").toBool());
+        QVERIFY(!settings.monitorSleep().value("available").toBool());
+        QCOMPARE(settings.monitorSleep().value("seconds").toInt(), 300);
+    }
     void monitorSleepReason()
     {
         QFETCH(int, seconds); QFETCH(QString, reason);

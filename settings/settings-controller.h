@@ -221,6 +221,7 @@ private:
     QFutureWatcher<std::optional<SystemMonitorSleep>> monitorSleepReader;
     MonitorSleepRead monitorSleepRead;
     std::optional<SystemMonitorSleep> systemSleep;
+    std::optional<QString> monitorSleepPower;
     bool monitorSleepActive = false, monitorSleepQueued = false;
     quint64 imageRequest = 0;
     bool imageSetsStart = false;
