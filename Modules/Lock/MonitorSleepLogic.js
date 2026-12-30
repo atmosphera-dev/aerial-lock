@@ -31,7 +31,8 @@ function timerReady({secure, sleepEnabled, timerIdle, allowed, asleep, pending, 
         && !asleep && !pending && !arming
 }
 
-function acceptTimerScan({secure, sleepEnabled, timerIdle, allowed, asleep, pending, arming, scanGeneration, idleGeneration}) {
+function acceptTimerScan({secure, sleepEnabled, timerIdle, allowed, asleep, pending, arming, scanGeneration, idleGeneration, scanOnBattery, onBattery}) {
     return scanGeneration === idleGeneration
+        && scanOnBattery === onBattery
         && timerReady({secure, sleepEnabled, timerIdle, allowed, asleep, pending, arming})
 }

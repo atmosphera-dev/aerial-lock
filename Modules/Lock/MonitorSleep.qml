@@ -20,6 +20,7 @@ Scope {
     property bool timerAttempted: false
     property int idleGeneration: 0
     property int scanGeneration: -1
+    property bool scanOnBattery: false
     readonly property bool asleep: displaySleep.asleep
     readonly property bool pending: displaySleep.pending
     property bool adoptionChecked: false
@@ -31,7 +32,8 @@ Scope {
             return
         root.timerAttempted = true
         root.scanGeneration = root.idleGeneration
-        systemSleep.check(root.onBattery)
+        root.scanOnBattery = root.onBattery
+        systemSleep.check(root.scanOnBattery)
     }
 
     function handleTimerIdleChange(): void {
@@ -95,6 +97,7 @@ Scope {
     // Per-event notification, not inputSinceOff's cached value. The input
     // still reaches the auth editor even before the sleep command completes.
     function inputObserved(): void {
+        root.arming = false
         if (MonitorSleepLogic.wakeForInput(root))
             displaySleep.requestWake()
     }

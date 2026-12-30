@@ -19,10 +19,10 @@ test('timer readiness depends only on outside facts, not scan state', () => {
 test('scan results belong to the same idle period and a still-due lock', () => {
     const due = {secure: true, sleepEnabled: true, timerIdle: true, allowed: true,
         asleep: false, pending: false, arming: false, checking: true, timerAttempted: true,
-        idleGeneration: 2, scanGeneration: 2};
+        idleGeneration: 2, scanGeneration: 2, onBattery: false, scanOnBattery: false};
     assert.equal(logic.acceptTimerScan(due), true);
     for (const change of [{secure: false}, {sleepEnabled: false}, {timerIdle: false}, {allowed: false},
-        {asleep: true}, {pending: true}, {arming: true}, {idleGeneration: 3}])
+        {asleep: true}, {pending: true}, {arming: true}, {idleGeneration: 3}, {onBattery: true}])
         assert.equal(logic.acceptTimerScan({...due, ...change}), false, JSON.stringify(change));
 });
 
@@ -82,6 +82,25 @@ test('input and a new idle period during a scan replace the stale scan once', ()
     assert.equal(h.count('sleep'), 0);
     h.complete();
     assert.equal(h.count('sleep'), 1);
+});
+
+test('a changed power source drops the old answer and checks the new source once', () => {
+    for (const initiallyOnBattery of [false, true]) {
+        const h = timerHarness();
+        h.change({onBattery: initiallyOnBattery});
+        h.state.startTimerCheck();
+        assert.equal(h.state.scanOnBattery, initiallyOnBattery);
+        h.change({onBattery: !initiallyOnBattery});
+        assert.equal(h.count('check'), 1);
+        h.complete(initiallyOnBattery ? 'DankMaterialShell' : '');
+        assert.equal(h.count('sleep'), 0);
+        assert.equal(h.count('check'), 2);
+        assert.equal(h.state.scanOnBattery, !initiallyOnBattery);
+        h.complete(initiallyOnBattery ? '' : 'DankMaterialShell');
+        assert.equal(h.count('sleep'), initiallyOnBattery ? 1 : 0);
+        h.state.startTimerCheck();
+        assert.equal(h.count('check'), 2);
+    }
 });
 
 test('a block during a scan drops its answer and resumes after the block ends', () => {
@@ -232,12 +251,18 @@ test('the production component owns adoption and both wake paths', () => {
     assert.equal(calls.length, 3); // No compositor command before observation.
     state.requestSleep();
     state.inputObserved();
+    assert.equal(state.arming, false);
     assert.equal(calls.length, 3);
     state.wakeMonitor.isIdle = true;
     state.idleChanged();
+    state.sendSleep(true);
+    assert.equal(state.pending, false);
+    assert.equal(calls.length, 3); // Neither idle nor fallback can send after input.
+    state.requestSleep(); // A fresh Esc is still allowed.
     assert.equal(state.arming, false);
     assert.equal(state.pending, true);
     assert.deepEqual(calls.slice(3), ['sleep']);
+    state.idleChanged(); // Observe idle for the new request, not the cancelled one.
     state.inputObserved(); // DRM can already be off, command reply not yet received.
     state.wakeMonitor.isIdle = false;
     state.idleChanged();

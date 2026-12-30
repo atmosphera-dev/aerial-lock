@@ -68,6 +68,42 @@ Item {
             reader.complete("")
             compare(display.sleepRequests, 1)
         }
+        function test_powerChangeDuringScan_data() {
+            return [{tag: "ac-to-battery", before: false, oldTool: "", newTool: "DankMaterialShell", sleeps: 0},
+                    {tag: "battery-to-ac", before: true, oldTool: "DankMaterialShell", newTool: "", sleeps: 1}]
+        }
+        function test_powerChangeDuringScan(data) {
+            monitor.onBattery = data.before
+            idle.isIdle = true
+            compare(reader.checks, 1)
+            compare(monitor.scanOnBattery, data.before)
+            monitor.onBattery = !data.before
+            reader.complete(data.oldTool)
+            compare(display.sleepRequests, 0)
+            compare(reader.checks, 2)
+            compare(monitor.scanOnBattery, !data.before)
+            reader.complete(data.newTool)
+            compare(display.sleepRequests, data.sleeps)
+        }
+        function test_inputCancelsArming_data() {
+            return [{tag: "idle-report", idleReport: true},
+                    {tag: "fallback", idleReport: false}]
+        }
+        function test_inputCancelsArming(data) {
+            const wake = findChild(monitor, "monitorSleepWakeIdle")
+            wake.isIdle = false
+            monitor.requestSleep()
+            compare(monitor.arming, true)
+            compare(display.sleepRequests, 0)
+            monitor.inputObserved()
+            compare(monitor.arming, false)
+            wake.isIdle = data.idleReport
+            monitor.sendSleep(true)
+            compare(display.sleepRequests, 0)
+            monitor.requestSleep()
+            monitor.sendSleep(true)
+            compare(display.sleepRequests, 1)
+        }
         function test_failedSleepAndSteppingAside_data() {
             return [{tag: "failed-sleep", tool: "", sleeps: 1},
                     {tag: "system-tool", tool: "swayidle", sleeps: 0}]
