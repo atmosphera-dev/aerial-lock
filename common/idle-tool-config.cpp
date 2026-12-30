@@ -64,7 +64,7 @@ QString uncomment(const QString &line)
 
 // A deliberately non-executing shell lexer. Preserve command operands inside
 // quotes, including swaymsg's quoted output action and sh -c's command string.
-QStringList words(const QString &text)
+std::optional<QStringList> words(const QString &text, bool configLine = false)
 {
     QStringList result;
     QString word;
@@ -78,6 +78,9 @@ QStringList words(const QString &text)
             else word += c;
             started = true;
         } else if (c == '\'' || c == '"') { quote = c; started = true; }
+        else if (configLine && c == '#' && !started) break;
+        // wordexp rejects unquoted shell operators. Never evaluate expansions.
+        else if (configLine && QString("|&;<>(){}").contains(c)) return {};
         else if (c.isSpace()) {
             if (started) result.append(word);
             word.clear(); started = false;
@@ -93,17 +96,22 @@ QStringList commands(const QString &text)
     QStringList result;
     QString part;
     QChar quote;
-    bool escaped = false;
+    bool escaped = false, comment = false, wordStarted = false;
     for (const auto c : text) {
-        if (escaped) { part += c; escaped = false; continue; }
+        if (comment) {
+            if (c != '\n') continue;
+            comment = false;
+        }
+        if (escaped) { part += c; escaped = false; wordStarted = true; continue; }
         if (c == '\\' && quote != '\'') { part += c; escaped = true; continue; }
         if (!quote.isNull()) {
             part += c;
             if (c == quote) quote = {};
-        } else if (c == '\'' || c == '"') { quote = c; part += c; }
+        } else if (c == '\'' || c == '"') { quote = c; part += c; wordStarted = true; }
+        else if (c == '#' && !wordStarted) comment = true;
         else if (c == ';' || c == '&' || c == '|' || c == '\n') {
-            result.append(part); part.clear();
-        } else part += c;
+            result.append(part); part.clear(); wordStarted = false;
+        } else { part += c; wordStarted = !c.isSpace(); }
     }
     result.append(part);
     return result;
@@ -113,7 +121,7 @@ bool commandOff(const QString &command, int depth)
 {
     if (depth > includeLimit) return false;
     for (const auto &part : commands(command)) {
-        auto tokens = words(uncomment(part));
+        auto tokens = words(part).value_or(QStringList());
         if (tokens.isEmpty()) continue;
         if (tokens.first() == "exec" || tokens.first() == "command") tokens.removeFirst();
         if (tokens.isEmpty()) continue;
@@ -339,6 +347,7 @@ QString tomlKey(const QString &key)
 Toml tomlFields(const QString &contents)
 {
     Toml result;
+    QSet<QString> declaredTables;
     QString section, pending;
     const auto invalid = [] { return Toml{{invalidToml, true}}; };
     for (const auto &raw : contents.split('\n')) {
@@ -348,7 +357,8 @@ Toml tomlFields(const QString &contents)
         if (!pending.isEmpty()) { line = pending + line; pending.clear(); }
         if (line.startsWith('[') && line.endsWith(']') && !line.startsWith("[[")) {
             section = tomlKey(line.mid(1, line.size() - 2));
-            if (section.isEmpty()) return invalid();
+            if (section.isEmpty() || declaredTables.contains(section)) return invalid();
+            declaredTables.insert(section);
             continue;
         }
         const auto equal = line.indexOf('=');
@@ -453,14 +463,17 @@ int noctalia(const IdleToolProcess &p, bool)
     int result = 0;
     for (const auto &behavior : behaviors) {
         const auto enabled = fields.value(behavior + ".enabled", true);
-        const auto timeout = fields.value(behavior + ".timeout");
-        const auto actionValue = fields.value(behavior + ".action", "command");
-        if (enabled.metaType().id() != QMetaType::Bool || timeout.metaType().id() != QMetaType::Double
-            || actionValue.metaType().id() != QMetaType::QString) return 0;
+        if (enabled.metaType().id() != QMetaType::Bool) return 0;
         if (!enabled.toBool()) continue;
+        const auto timeout = fields.value(behavior + ".timeout", 0.0);
+        const auto lockedTimeout = fields.value(behavior + ".locked_timeout", 0.0);
+        const auto actionValue = fields.value(behavior + ".action", "command");
+        if (timeout.metaType().id() != QMetaType::Double || lockedTimeout.metaType().id() != QMetaType::Double
+            || actionValue.metaType().id() != QMetaType::QString) return 0;
         const auto action = actionValue.toString();
         if (action != "screen_off" && (action != "command" || !turnsMonitorsOff(fields.value(behavior + ".command").toString()))) continue;
-        result = earlier(result, secondsValue(fields.value(behavior + ".timeout").toString()));
+        // Noctalia's locked timeout follows its own lock screen, not Aerial.
+        result = earlier(result, secondsValue(timeout.toString()));
     }
     return result;
 }
@@ -503,20 +516,37 @@ QString identify(const IdleToolProcess &p)
 bool turnsMonitorsOff(const QString &command) { return commandOff(command, 0); }
 
 namespace MonitorSleepParsing {
-int swayidle(const QStringList &arguments, const QString &contents)
+std::optional<int> swayidleTokens(const QStringList &tokens)
 {
-    auto tokens = arguments;
-    for (auto line : contents.split('\n')) tokens.append(words(uncomment(line)));
     int result = 0;
     for (qsizetype i = 0; i < tokens.size();) {
         const auto token = tokens[i++];
-        if (token == "-C" || token == "-S") { ++i; continue; }
+        if (token == "-w" || token == "-d") continue;
+        if ((token == "-C" || token == "-S") && i < tokens.size()) { ++i; continue; }
         if (token == "timeout" && i + 1 < tokens.size()) {
             const auto seconds = secondsValue(tokens[i++]);
             if (turnsMonitorsOff(tokens[i++])) result = earlier(result, seconds);
-        } else if (token == "resume" || token == "before-sleep" || token == "after-resume" || token == "lock" || token == "unlock" || token == "idlehint") ++i;
+            if (i < tokens.size() && tokens[i] == "resume") {
+                if (i + 1 >= tokens.size()) return {};
+                i += 2;
+            }
+        } else if ((token == "before-sleep" || token == "after-resume" || token == "lock" || token == "unlock" || token == "idlehint") && i < tokens.size()) ++i;
+        else return {};
     }
     return result;
+}
+int swayidle(const QStringList &arguments, const QString &contents)
+{
+    const auto commandLine = swayidleTokens(arguments).value_or(0);
+    int config = 0;
+    for (const auto &line : contents.split('\n')) {
+        const auto tokens = words(line, true);
+        if (!tokens) return commandLine;
+        const auto seconds = swayidleTokens(*tokens);
+        if (!seconds) return commandLine;
+        config = earlier(config, *seconds);
+    }
+    return earlier(commandLine, config);
 }
 int hypridle(const QString &contents)
 {

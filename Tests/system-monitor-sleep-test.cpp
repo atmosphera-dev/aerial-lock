@@ -43,6 +43,13 @@ private slots:
         QTest::newRow("resume-only") << "notify-send 'screen off'" << false;
         QTest::newRow("script") << "/home/example/bin/sleep-monitors" << false;
         QTest::newRow("comment") << "# niri msg action power-off-monitors" << false;
+        QTest::newRow("comment-separator") << "echo ok # ignored; wlopm --off *" << false;
+        QTest::newRow("comment-pipe") << "echo ok # ignored | wlopm --off *" << false;
+        QTest::newRow("comment-newline") << "echo ok # ignored; true\nwlopm --off *" << true;
+        QTest::newRow("quoted-hash") << "echo '#'; wlopm --off *" << true;
+        QTest::newRow("escaped-hash") << "echo \\#; wlopm --off *" << true;
+        QTest::newRow("word-hash") << "echo ok#not-comment; wlopm --off *" << true;
+        QTest::newRow("nested-comment") << "sh -c 'echo ok # ignored; wlopm --off *'" << false;
         QTest::newRow("echo") << "echo 'hyprctl dispatch dpms off'" << false;
         QTest::newRow("unrelated") << "printf power-off-monitors" << false;
     }
@@ -66,6 +73,23 @@ private slots:
             "listener {\n timeout = 900\n on-timeout = wlopm --off '*'\n}\n"), 600);
         QCOMPARE(MonitorSleepParsing::hypridle("listener {\n timeout = 60\n on-timeout = $undefined\n}"), 0);
         QCOMPARE(MonitorSleepParsing::hypridle("listener {\n timeout = 60\n on-timeout = hyprctl dispatch dpms off\n"), 0);
+    }
+    void malformedSwayidleFile_data()
+    {
+        QTest::addColumn<QString>("contents");
+        QTest::newRow("unterminated") << "timeout 30 'unterminated\ntimeout 600 'wlopm --off *'\n";
+        QTest::newRow("trailing-escape") << "timeout 30 true\\\ntimeout 600 'wlopm --off *'\n";
+        QTest::newRow("unknown-before") << "unknown 30 true\ntimeout 600 'wlopm --off *'\n";
+        QTest::newRow("unknown-after") << "timeout 600 'wlopm --off *'\nunknown true\n";
+        QTest::newRow("shell-operator") << "timeout 30 true; true\ntimeout 600 'wlopm --off *'\n";
+        QTest::newRow("missing-command") << "timeout 30\ntimeout 600 'wlopm --off *'\n";
+    }
+    void malformedSwayidleFile()
+    {
+        QFETCH(QString, contents);
+        QCOMPARE(MonitorSleepParsing::swayidle({}, contents), 0);
+        // File validity and command-line observations are independent.
+        QCOMPARE(MonitorSleepParsing::swayidle({"timeout", "900", "wlopm --off *"}, contents), 900);
     }
     void shellIdle()
     {
@@ -309,6 +333,39 @@ private slots:
             "[include]\nfiles = ['../../state/noctalia/settings.toml']\n"
             "[idle.behavior.screen-off]\ntimeout = 600\naction = 'screen_off'\n");
         write(dir.filePath("state/noctalia/settings.toml"), "[idle.behavior.screen-off]\ntimeout = 120\n");
+        const auto found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->seconds, 120);
+    }
+    void noctaliaBehaviorDefaults_data()
+    {
+        QTest::addColumn<QByteArray>("extra");
+        QTest::newRow("disabled-without-timeout") << QByteArray("[idle.behavior.suspend]\nenabled = false\n");
+        QTest::newRow("default-zero") << QByteArray("[idle.behavior.suspend]\naction = 'suspend'\n");
+        QTest::newRow("explicit-zero") << QByteArray("[idle.behavior.suspend]\ntimeout = 0\naction = 'suspend'\n");
+        // Noctalia v5.8.0 application_ui.cpp:358-377 sets locked state only
+        // from its own lock screen hooks, never from Aerial's session lock.
+        QTest::newRow("locked-only-does-not-apply-under-aerial")
+            << QByteArray("[idle.behavior.locked-only]\nlocked_timeout = 30\naction = 'screen_off'\n");
+    }
+    void noctaliaBehaviorDefaults()
+    {
+        QFETCH(QByteArray, extra);
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        write(dir.filePath("config/noctalia/config.toml"),
+            "[idle.behavior.screen-off]\ntimeout = 600\naction = 'screen_off'\n" + extra);
+        const auto found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->seconds, 600);
+    }
+    void noctaliaDuplicateTables()
+    {
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        const QByteArray base = "[idle.behavior.screen-off]\ntimeout = 600\naction = 'screen_off'\n";
+        write(dir.filePath("config/noctalia/config.toml"), base + "[idle.behavior.screen-off]\nenabled = true\n");
+        QVERIFY(!findSystemMonitorSleep({p}, false));
+        write(dir.filePath("config/noctalia/config.toml"), base);
+        write(dir.filePath("config/noctalia/override.toml"), "[idle.behavior.screen-off]\ntimeout = 120\n");
         const auto found = findSystemMonitorSleep({p}, false);
         QVERIFY(found); QCOMPARE(found->seconds, 120);
     }
