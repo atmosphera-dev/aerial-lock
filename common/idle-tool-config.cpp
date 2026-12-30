@@ -318,9 +318,9 @@ int caelestia(const IdleToolProcess &p, bool)
     return settings ? MonitorSleepParsing::caelestia(*settings) : 0;
 }
 
-// Noctalia 5 uses TOML. Only the unambiguous scalar/table subset is read.
-// Unsupported composite values invalidate the observation, never expose a
-// lower-layer timer as though the overriding value did not exist.
+// Noctalia 5 uses TOML. Frame whole values before interpreting idle/include:
+// unrelated composites must not hide the timer, but unsupported idle/include
+// values must never expose a lower-layer timer as though no override existed.
 using Toml = QMap<QString, QVariant>;
 const QString invalidToml = QStringLiteral("@invalid");
 QString tomlString(const QString &text)
@@ -344,33 +344,101 @@ QString tomlKey(const QString &key)
     }
     return parts.join('.');
 }
+
+struct TomlValue {
+    QString text, brackets;
+    QChar quote;
+    bool multiline = false;
+    bool escaped = false;
+    bool invalid = false;
+
+    void append(const QString &line)
+    {
+        for (qsizetype i = 0; i < line.size(); ++i) {
+            const auto c = line[i];
+            if (!quote.isNull()) {
+                text += c;
+                if (escaped) { escaped = false; continue; }
+                if (quote == '"' && c == '\\') { escaped = true; continue; }
+                if (c != quote) continue;
+                if (!multiline) { quote = {}; continue; }
+                qsizetype count = 1;
+                while (i + count < line.size() && line[i + count] == quote) ++count;
+                if (count >= 3) {
+                    text += line.mid(i + 1, count - 1);
+                    i += count - 1;
+                    quote = {};
+                    multiline = false;
+                }
+                continue;
+            }
+            if (c == '#') break;
+            text += c;
+            if (c == '"' || c == '\'') {
+                quote = c;
+                if (line.mid(i, 3) == QString(3, c)) {
+                    multiline = true;
+                    text += QString(2, c);
+                    i += 2;
+                }
+            } else if (c == '[' || c == '{') brackets += c;
+            else if (c == ']' || c == '}') {
+                const auto opening = c == ']' ? '[' : '{';
+                if (brackets.isEmpty() || brackets.back() != opening) invalid = true;
+                else brackets.chop(1);
+            }
+        }
+        if (!quote.isNull() && !multiline) invalid = true;
+        text += '\n';
+        escaped = false;
+    }
+
+    bool complete() const { return quote.isNull() && brackets.isEmpty(); }
+};
+
 Toml tomlFields(const QString &contents)
 {
     Toml result;
     QSet<QString> declaredTables;
-    QString section, pending;
+    QString section, key;
+    TomlValue pending;
     const auto invalid = [] { return Toml{{invalidToml, true}}; };
     for (const auto &raw : contents.split('\n')) {
-        auto line = uncomment(raw);
-        if (line.isEmpty()) continue;
-        if (line.contains("\"\"\"") || line.contains("'''") || line.startsWith("[[")) return invalid();
-        if (!pending.isEmpty()) { line = pending + line; pending.clear(); }
-        if (line.startsWith('[') && line.endsWith(']') && !line.startsWith("[[")) {
-            section = tomlKey(line.mid(1, line.size() - 2));
-            if (section.isEmpty() || declaredTables.contains(section)) return invalid();
-            declaredTables.insert(section);
-            continue;
+        if (key.isEmpty()) {
+            const auto line = uncomment(raw);
+            if (line.isEmpty()) continue;
+            if (line.startsWith('[') && line.endsWith(']')) {
+                const bool array = line.startsWith("[[") && line.endsWith("]]");
+                const int width = array ? 2 : 1;
+                section = tomlKey(line.mid(width, line.size() - 2 * width));
+                if (section.isEmpty()) return invalid();
+                if (array) {
+                    if (section.startsWith("idle") || section.startsWith("include")) return invalid();
+                } else {
+                    if (declaredTables.contains(section)) return invalid();
+                    declaredTables.insert(section);
+                }
+                continue;
+            }
+            const auto equal = raw.indexOf('=');
+            if (equal < 0) return invalid();
+            key = tomlKey(raw.left(equal));
+            if (key.isEmpty()) return invalid();
+            if (!section.isEmpty()) key = section + '.' + key;
+            pending.append(raw.mid(equal + 1));
+        } else {
+            pending.append(raw);
         }
-        const auto equal = line.indexOf('=');
-        if (equal < 0) return invalid();
-        auto key = tomlKey(line.left(equal));
-        if (key.isEmpty()) return invalid();
-        if (!section.isEmpty()) key = section + '.' + key;
+        if (pending.invalid) return invalid();
+        if (!pending.complete()) continue;
+        const auto value = pending.text.trimmed();
+        pending = {};
+        const auto field = key;
+        key.clear();
+        if (!field.startsWith("idle") && !field.startsWith("include")) continue;
+        key = field;
         if (result.contains(key)) return invalid();
-        const auto value = line.mid(equal + 1).trimmed();
-        if (key == "include.files" && value.startsWith('[') && !value.endsWith(']')) {
-            pending = line; continue;
-        }
+        if (value.contains("\"\"\"") || value.contains("'''")) return invalid();
         if (key == "include.files") {
             QStringList files;
             if (!value.startsWith('[') || !value.endsWith(']')) return invalid();
@@ -398,8 +466,9 @@ Toml tomlFields(const QString &contents)
             if (ok && std::isfinite(number)) result[key] = number;
             else if (key.startsWith("idle") || key.startsWith("include")) return invalid();
         }
+        key.clear();
     }
-    if (!pending.isEmpty()) return invalid();
+    if (!key.isEmpty()) return invalid();
     return result;
 }
 

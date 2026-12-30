@@ -125,25 +125,29 @@ private slots:
     void processScoping()
     {
         QTemporaryDir dir;
+        QProcessEnvironment scanner;
+        scanner.insert("WAYLAND_DISPLAY", "wayland-1");
+        scanner.insert("XDG_RUNTIME_DIR", "/run/user/fixture");
         const auto put = [&](const QString &pid, const QByteArray &command, const QByteArray &display) {
             write(dir.path() + "/" + pid + "/cmdline", command);
-            write(dir.path() + "/" + pid + "/environ", QByteArray("HOME=/fixture") + '\0' + "WAYLAND_DISPLAY=" + display + '\0');
+            write(dir.path() + "/" + pid + "/environ", QByteArray("HOME=/fixture") + '\0'
+                + "XDG_RUNTIME_DIR=/run/user/fixture" + '\0' + "WAYLAND_DISPLAY=" + display + '\0');
         };
         put("10", QByteArray("/usr/bin/swayidle") + '\0' + "timeout" + '\0' + "600" + '\0' + "wlopm --off *" + '\0', "wayland-1");
         put("11", QByteArray("/usr/bin/hypridle") + '\0', "wayland-2");
         put("12", QByteArray("/usr/bin/unrelated") + '\0', "wayland-1");
-        auto found = runningIdleTools(dir.path(), getuid(), "wayland-1");
+        auto found = runningIdleTools(dir.path(), getuid(), scanner);
         QCOMPARE(found.size(), 1);
         QCOMPARE(found.first().name, "swayidle");
         QCOMPARE(found.first().environment.value("HOME"), "/fixture");
-        QVERIFY(runningIdleTools(dir.path(), getuid() + 1, "wayland-1").isEmpty());
+        QVERIFY(runningIdleTools(dir.path(), getuid() + 1, scanner).isEmpty());
         put("13", QByteArray("/nix/store/bin/.quickshell-wrapped") + '\0' + "-c" + '\0' + "caelestia" + '\0', "wayland-1");
         put("14", QByteArray("/usr/bin/swayidle") + '\0' + "timeout" + '\0' + "90" + '\0' + "wlopm --off *" + '\0', "");
-        found = runningIdleTools(dir.path(), getuid(), "wayland-1");
-        QCOMPARE(found.size(), 3);
+        found = runningIdleTools(dir.path(), getuid(), scanner);
+        QCOMPARE(found.size(), 2); // Unset display means wayland-0, not every session.
         QCOMPARE(found[1].name, ".quickshell-wrapped");
         write(dir.path() + "/14/environ", {});
-        QCOMPARE(runningIdleTools(dir.path(), getuid(), "wayland-1").size(), 3);
+        QCOMPARE(runningIdleTools(dir.path(), getuid(), scanner).size(), 2);
     }
     void processFiles()
     {
@@ -156,6 +160,42 @@ private slots:
         QVERIFY(!findSystemMonitorSleep({p}, false)); // no matching default config
         write(dir.path() + "/config/swayidle/config", "timeout 600 'niri msg action power-off-monitors'\n");
         found = findSystemMonitorSleep({p}, false); QVERIFY(found); QCOMPARE(found->seconds, 600);
+    }
+    void processSocketPaths_data()
+    {
+        QTest::addColumn<QString>("scannerDisplay");
+        QTest::addColumn<QString>("toolDisplay");
+        QTest::addColumn<QString>("toolRuntime");
+        QTest::addColumn<bool>("scannerFd");
+        QTest::addColumn<bool>("toolFd");
+        QTest::addColumn<bool>("matches");
+        QTest::newRow("relative-absolute") << "wayland-1" << "/run/user/fixture/wayland-1" << "/run/user/fixture" << false << false << true;
+        QTest::newRow("absolute-relative") << "/run/user/fixture/wayland-1" << "wayland-1" << "/run/user/fixture" << false << false << true;
+        QTest::newRow("default-scanner") << "" << "wayland-0" << "/run/user/fixture" << false << false << true;
+        QTest::newRow("default-tool") << "wayland-0" << "" << "/run/user/fixture" << false << false << true;
+        QTest::newRow("default-both") << "" << "" << "/run/user/fixture" << false << false << true;
+        QTest::newRow("default-different-session") << "wayland-1" << "" << "/run/user/fixture" << false << false << false;
+        QTest::newRow("different-runtime") << "wayland-1" << "wayland-1" << "/run/user/other" << false << false << false;
+        QTest::newRow("default-different-runtime") << "" << "wayland-0" << "/run/user/other" << false << false << false;
+        QTest::newRow("scanner-fd-unknown") << "" << "wayland-1" << "/run/user/other" << true << false << true;
+        QTest::newRow("tool-fd-unknown") << "wayland-1" << "" << "/run/user/other" << false << true << true;
+        QTest::newRow("normalized-path") << "wayland-1" << "/run/user/fixture/./wayland-1" << "/run/user/fixture" << false << false << true;
+    }
+    void processSocketPaths()
+    {
+        QFETCH(QString, scannerDisplay); QFETCH(QString, toolDisplay); QFETCH(QString, toolRuntime);
+        QFETCH(bool, scannerFd); QFETCH(bool, toolFd); QFETCH(bool, matches);
+        QTemporaryDir dir;
+        QProcessEnvironment scanner;
+        scanner.insert("XDG_RUNTIME_DIR", "/run/user/fixture");
+        if (!scannerDisplay.isEmpty()) scanner.insert("WAYLAND_DISPLAY", scannerDisplay);
+        if (scannerFd) scanner.insert("WAYLAND_SOCKET", "7");
+        auto environ = QByteArray("XDG_RUNTIME_DIR=") + toolRuntime.toUtf8() + '\0';
+        if (!toolDisplay.isEmpty()) environ += "WAYLAND_DISPLAY=" + toolDisplay.toUtf8() + '\0';
+        if (toolFd) environ += QByteArray("WAYLAND_SOCKET=8") + '\0';
+        write(dir.filePath("10/cmdline"), QByteArray("/usr/bin/swayidle") + '\0');
+        write(dir.filePath("10/environ"), environ);
+        QCOMPARE(runningIdleTools(dir.path(), getuid(), scanner).size(), matches ? 1 : 0);
     }
     void hypridleIncludes()
     {
@@ -368,6 +408,40 @@ private slots:
         write(dir.filePath("config/noctalia/override.toml"), "[idle.behavior.screen-off]\ntimeout = 120\n");
         const auto found = findSystemMonitorSleep({p}, false);
         QVERIFY(found); QCOMPARE(found->seconds, 120);
+    }
+    void noctaliaUnrelatedValues_data()
+    {
+        QTest::addColumn<QByteArray>("extra");
+        QTest::newRow("array") << QByteArray("[bar.main]\nstart = [\n 'clock', # ] ignored\n \"tray[\",\n]\n");
+        QTest::newRow("nested-array") << QByteArray("[bar.main]\nstart = [\n ['clock'],\n { label = 'a]#b', nested = [1, 2] },\n]\n");
+        QTest::newRow("inline-table") << QByteArray("[bar.main]\nstyle = { color = 'red', flags = [true, false] }\n");
+        QTest::newRow("array-tables") << QByteArray("[[shell.session.actions]]\naction = 'lock'\n[[shell.session.actions]]\naction = 'logout'\n");
+        QTest::newRow("multiline-literal") << QByteArray("[shell]\ncommand = '''\n[not.a.table]\n{{ unbalanced # and \"quotes\"\n'''\n");
+        QTest::newRow("multiline-basic") << QByteArray("[shell]\ncommand = \"\"\"\n[not.a.table]\n{{ unbalanced # and \\\"quotes\\\"\n\"\"\"\n");
+    }
+    void noctaliaUnrelatedValues()
+    {
+        QFETCH(QByteArray, extra);
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        const QByteArray idle = "[idle.behavior.screen-off]\ntimeout = 600\naction = 'screen_off'\n";
+        for (const auto &contents : {extra + idle, idle + extra}) {
+            write(dir.filePath("config/noctalia/config.toml"), contents);
+            const auto found = findSystemMonitorSleep({p}, false);
+            QVERIFY2(found, contents.constData()); QCOMPARE(found->seconds, 600);
+        }
+    }
+    void noctaliaFullConfiguration()
+    {
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        const auto fixture = QFINDTESTDATA("fixtures/noctalia-full.toml");
+        QVERIFY(!fixture.isEmpty());
+        QFile file(fixture);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        write(dir.filePath("config/noctalia/config.toml"), file.readAll());
+        const auto found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->seconds, 660);
     }
     void dankVersionsAndPrecedence_data()
     {

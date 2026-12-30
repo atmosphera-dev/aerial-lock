@@ -14,7 +14,7 @@ struct IdleToolProcess {
     QStringList arguments;
     QProcessEnvironment environment;
 };
-QList<IdleToolProcess> runningIdleTools(const QString &procRoot, uint uid, const QString &waylandDisplay);
+QList<IdleToolProcess> runningIdleTools(const QString &procRoot, uint uid, const QProcessEnvironment &scanner);
 bool turnsMonitorsOff(const QString &command);
 std::optional<SystemMonitorSleep> findSystemMonitorSleep(const QList<IdleToolProcess> &processes, bool onBattery);
 std::optional<SystemMonitorSleep> scanSystemMonitorSleep(bool onBattery);

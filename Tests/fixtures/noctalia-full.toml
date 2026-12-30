@@ -1,0 +1,71 @@
+# Noctalia 5 configuration assembled from the upstream v5 docs:
+# https://docs.noctalia.dev/v5/bar/
+# https://docs.noctalia.dev/v5/shell/
+# https://docs.noctalia.dev/v5/services/
+# Widget lists are formatted across lines; a session command uses TOML's
+# multi-line literal string syntax. Idle screen-off is explicitly enabled.
+[bar]
+order = ["main"]
+
+[bar.main]
+position = "top"
+enabled = true
+auto_hide = false
+reserve_space = true
+layer = "top"
+thickness = 34
+background_opacity = 1.0
+border = "outline"
+radius = 12
+margin_ends = 180
+margin_edge = 10
+padding = 14
+widget_spacing = 6
+start = [
+    "launcher",
+    "wallpaper", # comment containing ] and [
+    "workspaces",
+]
+center = [
+    "clock",
+]
+end = [
+    "media", "tray", "notifications", "clipboard", "network",
+    "bluetooth", "volume", "brightness", "battery", "control-center", "session",
+]
+
+[shell.session]
+[[shell.session.actions]]
+action = "lock"
+command = "swaylock -f"
+
+[[shell.session.actions]]
+action = "logout"
+enabled = true
+
+[[shell.session.actions]]
+action = "command"
+label = "Sleep"
+glyph = "bedtime"
+command = '''
+# A shell comment with unmatched brackets [ {
+systemctl suspend
+'''
+
+[idle]
+pre_action_fade_seconds = 2.0
+
+[idle.behavior.lock]
+timeout = 600
+command = "noctalia:session lock"
+enabled = false
+
+[idle.behavior.screen-off]
+timeout = 660
+action = "screen_off"
+enabled = true
+
+[idle.behavior.custom]
+timeout = 48
+command = "notify-send 'Idle' 'Going idle'"
+resume_command = "notify-send 'Idle' 'Back from idle'"

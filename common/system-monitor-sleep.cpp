@@ -16,11 +16,28 @@ std::optional<QByteArray> processFile(const QString &path)
     const auto bytes = file.read(limit + 1);
     return bytes.size() <= limit && file.error() == QFile::NoError ? std::optional(bytes) : std::nullopt;
 }
+
+QString waylandSocketPath(const QProcessEnvironment &environment)
+{
+    auto display = environment.value("WAYLAND_DISPLAY");
+    if (display.isEmpty()) {
+        if (environment.contains("WAYLAND_SOCKET")) return {};
+        display = "wayland-0";
+    }
+    if (QDir::isRelativePath(display)) {
+        const auto runtime = environment.value("XDG_RUNTIME_DIR");
+        if (runtime.isEmpty()) return {};
+        display = QDir(runtime).filePath(display);
+    }
+    return QDir::cleanPath(display);
+}
 }
 
-QList<IdleToolProcess> runningIdleTools(const QString &procRoot, uint uid, const QString &waylandDisplay)
+QList<IdleToolProcess> runningIdleTools(const QString &procRoot, uint uid, const QProcessEnvironment &scanner)
 {
     QList<IdleToolProcess> result;
+    const auto scannerSocket = waylandSocketPath(scanner);
+    if (scannerSocket.isEmpty() && !scanner.contains("WAYLAND_SOCKET")) return result;
     const QSet<QString> names{"swayidle", "hypridle", "qs", "quickshell", ".quickshell-wrapped", ".qs-wrapped",
         "noctalia", "noctalia-shell", ".noctalia-shell-wrapped", "caelestia-shell", ".caelestia-shell-wrapped"};
     for (const auto &entry : QDir(procRoot).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
@@ -39,8 +56,11 @@ QList<IdleToolProcess> runningIdleTools(const QString &procRoot, uint uid, const
             const auto equal = item.indexOf('=');
             if (equal > 0) env.insert(QString::fromUtf8(item.left(equal)), QString::fromUtf8(item.mid(equal + 1)));
         }
-        const auto display = env.value("WAYLAND_DISPLAY");
-        if (!display.isEmpty() && display != waylandDisplay) continue;
+        const auto socket = waylandSocketPath(env);
+        if (socket.isEmpty() && !env.contains("WAYLAND_SOCKET")) continue;
+        // Inherited-fd sessions have no known display path. Keep accepting
+        // those observations, but compare every pair of known socket paths.
+        if (!socket.isEmpty() && !scannerSocket.isEmpty() && socket != scannerSocket) continue;
         QStringList arguments;
         for (const auto &arg : raw) if (!arg.isEmpty()) arguments.append(QString::fromUtf8(arg));
         result.append({name, arguments, env});
@@ -70,6 +90,6 @@ std::optional<SystemMonitorSleep> findSystemMonitorSleep(const QList<IdleToolPro
 
 std::optional<SystemMonitorSleep> scanSystemMonitorSleep(bool onBattery)
 {
-    return findSystemMonitorSleep(runningIdleTools("/proc", getuid(), qEnvironmentVariable("WAYLAND_DISPLAY")), onBattery);
+    return findSystemMonitorSleep(runningIdleTools("/proc", getuid(), QProcessEnvironment::systemEnvironment()), onBattery);
 }
 }
