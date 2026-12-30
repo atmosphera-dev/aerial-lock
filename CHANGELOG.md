@@ -3,6 +3,30 @@
 Notable user-facing changes are recorded here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0] - 2026-12-30
+
+[Compare v0.5.4 and v0.6.0](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.4...v0.6.0)
+
+### Added
+
+- **Lock screen > Turn off monitors while locked** lets Aerial play for a time
+  you choose and then puts the monitors to sleep, on niri, Hyprland and Sway.
+  It is off by default. If swayidle, hypridle, Atmosphera, Noctalia,
+  DankMaterialShell or Caelestia already turns your monitors off, the setting
+  is unavailable and names the tool.
+
+### Fixed
+
+- Wake the monitors after Esc turned them off on Hyprland and Sway. With their
+  default settings the screen stayed black. Any key, click, touch or pointer
+  movement now wakes them, and so does unlocking without input, for example
+  with a fingerprint.
+- Close the wide gap before "AM" and "PM" in the lock screen clock.
+- Settings warns before overwriting a change that was made elsewhere while a
+  save was being retried.
+- Activity closes a source's connection problem once the source answers, even
+  when the cache is full.
+
 ## [0.5.4] - 2026-12-26
 
 [Compare v0.5.3 and v0.5.4](https://github.com/atmosphera-dev/aerial-lock/compare/v0.5.3...v0.5.4)
