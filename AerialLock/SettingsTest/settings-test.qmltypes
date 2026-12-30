@@ -10,12 +10,19 @@ Module {
         Property { name: "referenceSources"; type: "QAbstractItemModel"; isPointer: true; isReadonly: true }
         Property { name: "fixtureDirectory"; type: "QString"; isReadonly: true }
         Property { name: "previewDpr"; type: "int"; isReadonly: true }
+        Method { name: "usesRealMonitorSleep"; type: "bool" }
+        Method { name: "monitorSleepFixture"; type: "bool"; Parameter { name: "tool"; type: "QString" } Parameter { name: "seconds"; type: "int" } Parameter { name: "supported"; type: "bool" } }
+        Method { name: "resetMonitorSleepFixture" }
+        Method { name: "startMonitorTool"; type: "bool"; Parameter { name: "tool"; type: "QString" } Parameter { name: "monitors"; type: "bool" } }
+        Method { name: "monitorToolRunning"; type: "bool" }
+        Method { name: "stopMonitorTool"; type: "bool" }
         Method { name: "previewFrame"; type: "QVariantMap"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "previewTexturePixels"; type: "QSize"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "coldController"; type: "Aerial::Settings::SettingsController"; isPointer: true }
         Method { name: "setDecodeFixture"; type: "bool"; Parameter { name: "codec"; type: "QString" } Parameter { name: "decoder"; type: "QString" } Parameter { name: "serial"; type: "int" } }
         Method { name: "blockDecodeDismissal"; type: "bool"; Parameter { name: "block"; type: "bool" } }
         Method { name: "accessibleName"; type: "QString"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
+        Method { name: "accessibleDescription"; type: "QString"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "accessibleStep"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "up"; type: "bool" } }
         Signal { name: "windowCloseRequested" }
         Method { name: "makePreviewImage"; type: "QString" }
@@ -36,6 +43,7 @@ Module {
         Method { name: "edgePixelFixture"; type: "QString"; Parameter { name: "scale"; type: "double" } }
         Method { name: "viewfinderEdgeViolation"; type: "QString"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "railWidth"; type: "int" } Parameter { name: "inset"; type: "int" } Parameter { name: "top"; type: "bool" } Parameter { name: "bottom"; type: "bool" } }
         Method { name: "capture"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "name"; type: "QString" } }
+        Method { name: "frameContainsSurface"; type: "bool"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
         Method { name: "pixels"; type: "QVariantList"; Parameter { name: "item"; type: "QObject"; isPointer: true } Parameter { name: "points"; type: "QVariantList" } }
         Method { name: "framebufferColorEqual"; type: "bool"; Parameter { name: "sample"; type: "QColor" } Parameter { name: "expected"; type: "QColor" } }
         Method { name: "cancelTouch"; Parameter { name: "item"; type: "QObject"; isPointer: true } }
