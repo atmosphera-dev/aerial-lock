@@ -162,8 +162,9 @@ private slots:
         write(dir.path() + "/idle.conf", "timeout 800 'wlopm --off *'\n");
         auto found = findSystemMonitorSleep({p}, false);
         QVERIFY(found); QCOMPARE(found->tool, "swayidle"); QCOMPARE(found->seconds, 800);
+        p.arguments = {"-C", dir.filePath("absent.conf"), "timeout", "60", "loginctl lock-session"};
+        QVERIFY(!findSystemMonitorSleep({p}, false)); // explicit config isolates the negative case
         p.arguments = {"timeout", "60", "loginctl lock-session"};
-        QVERIFY(!findSystemMonitorSleep({p}, false)); // no matching default config
         write(dir.path() + "/config/swayidle/config", "timeout 600 'niri msg action power-off-monitors'\n");
         found = findSystemMonitorSleep({p}, false); QVERIFY(found); QCOMPARE(found->seconds, 600);
     }
@@ -278,7 +279,7 @@ private slots:
         QVERIFY(!findSystemMonitorSleep({p}, false));
         write(dir.path() + "/config/caelestia/shell.json", QByteArray(1024 * 1024 + 1, ' '));
         QVERIFY(!findSystemMonitorSleep({p}, false));
-        p = process("swayidle", dir.path(), {"timeout", "999999999999", "wlopm --off *"});
+        p = process("swayidle", dir.path(), {"-C", dir.filePath("absent.conf"), "timeout", "999999999999", "wlopm --off *"});
         QVERIFY(!findSystemMonitorSleep({p}, false));
     }
     void malformedIdle_data()
