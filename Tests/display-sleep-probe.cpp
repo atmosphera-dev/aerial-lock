@@ -222,21 +222,28 @@ private slots:
     void wakeDuringSleep_data() {
         QTest::addColumn<QByteArray>("reply");
         QTest::addColumn<QByteArray>("warning");
-        QTest::newRow("accepted") << QByteArray("{\"Ok\":\"Handled\"}\n") << QByteArray();
+        QTest::addColumn<bool>("reentrant");
+        QTest::newRow("accepted") << QByteArray("{\"Ok\":\"Handled\"}\n") << QByteArray() << false;
+        QTest::newRow("accepted-reentrant") << QByteArray("{\"Ok\":\"Handled\"}\n") << QByteArray() << true;
         QTest::newRow("refused") << QByteArray("{\"Err\":\"refused\"}\n")
-            << QByteArray("DisplaySleep: niri rejected the request");
+            << QByteArray("DisplaySleep: niri rejected the request") << false;
         QTest::newRow("timed-out") << QByteArray()
-            << QByteArray("DisplaySleep: niri request timed out");
+            << QByteArray("DisplaySleep: niri request timed out") << false;
     }
 
     void wakeDuringSleep() {
         QFETCH(QByteArray, reply);
         QFETCH(QByteArray, warning);
+        QFETCH(bool, reentrant);
         QTemporaryDir dir(QDir::temp().filePath("wake-XXXXXX"));
         QLocalServer server;
         QVERIFY(server.listen(dir.filePath("niri.sock")));
         qputenv("NIRI_SOCKET", QFile::encodeName(server.fullServerName()));
         DisplaySleep sleep;
+        if (reentrant)
+            connect(&sleep, &DisplaySleep::asleepChanged, &sleep, [&sleep] {
+                if (sleep.asleep()) sleep.requestWake();
+            });
         QVERIFY(sleep.metaObject()->indexOfProperty("asleep") >= 0);
         QVERIFY(sleep.requestSleep());
         QTRY_VERIFY(server.hasPendingConnections());
@@ -251,9 +258,81 @@ private slots:
             peer->write(reply);
             peer->flush();
         }
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *wake = server.nextPendingConnection();
+        QTRY_VERIFY(wake->canReadLine());
+        QCOMPARE(wake->readAll(), QByteArray("{\"Action\":{\"PowerOnMonitors\":{}}}\n"));
+        wake->write("{\"Ok\":\"Handled\"}\n");
+        wake->flush();
         QTRY_VERIFY(!sleep.findChild<QLocalSocket *>());
         QVERIFY(!sleep.property("asleep").toBool());
-        QVERIFY(!server.hasPendingConnections()); // niri needs no wake command.
+        QVERIFY(!server.hasPendingConnections());
+    }
+
+    void wakeAfterAcceptedNiriSleepUsesInputOnly() {
+        QTemporaryDir dir(QDir::temp().filePath("wake-XXXXXX"));
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("niri.sock")));
+        qputenv("NIRI_SOCKET", QFile::encodeName(server.fullServerName()));
+        DisplaySleep sleep;
+        QVERIFY(sleep.requestSleep());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_VERIFY(peer->canReadLine());
+        peer->readAll();
+        peer->write("{\"Ok\":\"Handled\"}\n");
+        peer->flush();
+        QTRY_VERIFY(!sleep.pending());
+        QVERIFY(sleep.asleep());
+        sleep.requestWake();
+        QVERIFY(!sleep.asleep());
+        QVERIFY(!sleep.pending());
+        QVERIFY(!server.hasPendingConnections());
+    }
+
+    void failedQueuedNiriWakeRetries_data() {
+        QTest::addColumn<bool>("timeout");
+        QTest::newRow("refused") << false;
+        QTest::newRow("timed-out") << true;
+    }
+
+    void failedQueuedNiriWakeRetries() {
+        QFETCH(bool, timeout);
+        QTest::failOnWarning(QRegularExpression(".*"));
+        QTemporaryDir dir(QDir::temp().filePath("wake-XXXXXX"));
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("niri.sock")));
+        qputenv("NIRI_SOCKET", QFile::encodeName(server.fullServerName()));
+        DisplaySleep sleep;
+        QVERIFY(sleep.requestSleep());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *off = server.nextPendingConnection();
+        QTRY_VERIFY(off->canReadLine());
+        off->readAll();
+        sleep.requestWake();
+        off->write("{\"Ok\":\"Handled\"}\n");
+        off->flush();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *wake = server.nextPendingConnection();
+        QTRY_VERIFY(wake->canReadLine());
+        QCOMPARE(wake->readAll(), QByteArray("{\"Action\":{\"PowerOnMonitors\":{}}}\n"));
+        QTest::ignoreMessage(QtWarningMsg, timeout ? "DisplaySleep: niri request timed out"
+                                                 : "DisplaySleep: niri rejected the request");
+        if (!timeout) {
+            wake->write("{\"Err\":\"refused\"}\n");
+            wake->flush();
+        }
+        QTRY_VERIFY(!sleep.pending());
+        QVERIFY(sleep.asleep());
+        sleep.requestWake();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *retry = server.nextPendingConnection();
+        QTRY_VERIFY(retry->canReadLine());
+        QCOMPARE(retry->readAll(), QByteArray("{\"Action\":{\"PowerOnMonitors\":{}}}\n"));
+        retry->write("{\"Ok\":\"Handled\"}\n");
+        retry->flush();
+        QTRY_VERIFY(!sleep.pending());
+        QVERIFY(!sleep.asleep());
     }
 
     void wakeCommands_data() {
@@ -538,9 +617,18 @@ private slots:
             sleep.releaseSleep();
         else
             sleep.requestWake();
+        if (unknown && !release) {
+            QTRY_VERIFY(server.hasPendingConnections());
+            auto *wake = server.nextPendingConnection();
+            QTRY_VERIFY(wake->canReadLine());
+            QCOMPARE(wake->readAll(), QByteArray("{\"Action\":{\"PowerOnMonitors\":{}}}\n"));
+            wake->write("{\"Ok\":\"Handled\"}\n");
+            wake->flush();
+            QTRY_VERIFY(!sleep.pending());
+        }
         QVERIFY(!sleep.asleep());
         QVERIFY(!sleep.pending());
-        QVERIFY(!server.hasPendingConnections()); // niri wakes on input/release.
+        QVERIFY(!server.hasPendingConnections()); // No duplicate wake; release needs none.
     }
 
     void processOutcome_data() {

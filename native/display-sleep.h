@@ -59,6 +59,7 @@ private:
     bool sleeping = false;
     bool waking = false;
     bool wakePending = false;
+    bool niriWakeRequired = false;
     bool requestSent = false;
 };
 
