@@ -318,31 +318,100 @@ int caelestia(const IdleToolProcess &p, bool)
     return settings ? MonitorSleepParsing::caelestia(*settings) : 0;
 }
 
-// Noctalia 5 uses TOML. Frame whole values before interpreting idle/include:
-// unrelated composites must not hide the timer, but unsupported idle/include
-// values must never expose a lower-layer timer as though no override existed.
-using Toml = QMap<QString, QVariant>;
-const QString invalidToml = QStringLiteral("@invalid");
+// Noctalia 5 uses TOML. Frame whole values, then interpret only the settings
+// this reader owns. Unsupported values at those paths must not expose a
+// lower-layer timer; unrelated options must not hide one.
+using Toml = QMap<QStringList, QVariant>;
+const QStringList invalidToml{QStringLiteral("@invalid")};
+enum class TomlSetting { Ignored, Container, Boolean, Number, String, Files };
+TomlSetting noctaliaSetting(const QStringList &parts)
+{
+    if (parts == QStringList{"idle"} || parts == QStringList{"idle", "behavior"} || parts == QStringList{"include"}
+        || (parts.size() == 3 && parts[0] == "idle" && parts[1] == "behavior"))
+        return TomlSetting::Container;
+    if (parts == QStringList{"include", "files"}) return TomlSetting::Files;
+    if (parts == QStringList{"include", "autoload"}) return TomlSetting::Boolean;
+    if (parts.size() != 4 || parts[0] != "idle" || parts[1] != "behavior") return TomlSetting::Ignored;
+    if (parts[3] == "enabled") return TomlSetting::Boolean;
+    if (parts[3] == "timeout" || parts[3] == "locked_timeout") return TomlSetting::Number;
+    if (parts[3] == "action" || parts[3] == "command") return TomlSetting::String;
+    return TomlSetting::Ignored;
+}
 QString tomlString(const QString &text)
 {
     if (text.startsWith('\'') && text.endsWith('\'') && text.size() >= 2) return text.mid(1, text.size() - 2);
     const auto array = QJsonDocument::fromJson(('[' + text + ']').toUtf8());
     return array.isArray() && array.array().size() == 1 && array.array().first().isString() ? array.array().first().toString() : QString();
 }
-QString tomlKey(const QString &key)
+std::optional<QString> tomlQuotedKey(const QString &text, qsizetype &position)
+{
+    const auto quote = text[position++];
+    QString result;
+    while (position < text.size()) {
+        auto c = text[position++];
+        if (c == quote) return result;
+        if ((c.unicode() < 0x20 && c != '\t') || c.unicode() == 0x7f) return {};
+        if (quote == '"' && c == '\\') {
+            if (position == text.size()) return {};
+            c = text[position++];
+            if (c == 'u' || c == 'U') {
+                const int width = c == 'u' ? 4 : 8;
+                const auto digits = text.mid(position, width);
+                if (digits.size() != width || !QRegularExpression("^[0-9A-Fa-f]+$").match(digits).hasMatch()) return {};
+                bool ok = false;
+                const auto value = digits.toUInt(&ok, 16);
+                if (!ok || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return {};
+                const char32_t codepoint = value;
+                result += QString::fromUcs4(&codepoint, 1);
+                position += width;
+                continue;
+            }
+            if (c == 'b') c = '\b';
+            else if (c == 't') c = '\t';
+            else if (c == 'n') c = '\n';
+            else if (c == 'f') c = '\f';
+            else if (c == 'r') c = '\r';
+            else if (c != '"' && c != '\\') return {};
+        }
+        result += c;
+    }
+    return {};
+}
+QStringList tomlKey(const QString &text)
 {
     QStringList parts;
-    for (const auto &part : key.split('.')) {
-        const auto trimmed = part.trimmed();
-        if (trimmed.startsWith('"') || trimmed.startsWith('\'')) {
-            const auto decoded = tomlString(trimmed);
-            if (decoded.isEmpty() || decoded.contains('.')) return {};
-            parts.append(decoded);
+    qsizetype position = 0;
+    while (true) {
+        while (position < text.size() && (text[position] == ' ' || text[position] == '\t')) ++position;
+        if (position == text.size()) return {};
+        if (text[position] == '"' || text[position] == '\'') {
+            const auto part = tomlQuotedKey(text, position);
+            if (!part) return {};
+            parts.append(*part);
+        } else {
+            const auto match = QRegularExpression("^[A-Za-z0-9_-]+").match(text.mid(position));
+            if (!match.hasMatch()) return {};
+            parts.append(match.captured());
+            position += match.capturedLength();
         }
-        else if (QRegularExpression("^[A-Za-z0-9_-]+$").match(trimmed).hasMatch()) parts.append(trimmed);
-        else return {};
+        while (position < text.size() && (text[position] == ' ' || text[position] == '\t')) ++position;
+        if (position == text.size()) return parts;
+        if (text[position++] != '.') return {};
     }
-    return parts.join('.');
+}
+qsizetype tomlKeySeparator(const QString &text)
+{
+    QChar quote;
+    bool escaped = false;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const auto c = text[i];
+        if (escaped) { escaped = false; continue; }
+        if (quote == '"' && c == '\\') { escaped = true; continue; }
+        if (!quote.isNull()) { if (c == quote) quote = {}; }
+        else if (c == '"' || c == '\'') quote = c;
+        else if (c == '=') return i;
+    }
+    return -1;
 }
 
 struct TomlValue {
@@ -399,8 +468,8 @@ struct TomlValue {
 Toml tomlFields(const QString &contents)
 {
     Toml result;
-    QSet<QString> declaredTables;
-    QString section, key;
+    QSet<QStringList> declaredTables;
+    QStringList section, key;
     TomlValue pending;
     const auto invalid = [] { return Toml{{invalidToml, true}}; };
     for (const auto &raw : contents.split('\n')) {
@@ -413,18 +482,18 @@ Toml tomlFields(const QString &contents)
                 section = tomlKey(line.mid(width, line.size() - 2 * width));
                 if (section.isEmpty()) return invalid();
                 if (array) {
-                    if (section.startsWith("idle") || section.startsWith("include")) return invalid();
+                    if (noctaliaSetting(section) != TomlSetting::Ignored) return invalid();
                 } else {
                     if (declaredTables.contains(section)) return invalid();
                     declaredTables.insert(section);
                 }
                 continue;
             }
-            const auto equal = raw.indexOf('=');
+            const auto equal = tomlKeySeparator(raw);
             if (equal < 0) return invalid();
             key = tomlKey(raw.left(equal));
             if (key.isEmpty()) return invalid();
-            if (!section.isEmpty()) key = section + '.' + key;
+            if (!section.isEmpty()) key = section + key;
             pending.append(raw.mid(equal + 1));
         } else {
             pending.append(raw);
@@ -435,11 +504,13 @@ Toml tomlFields(const QString &contents)
         pending = {};
         const auto field = key;
         key.clear();
-        if (!field.startsWith("idle") && !field.startsWith("include")) continue;
+        const auto setting = noctaliaSetting(field);
+        if (setting == TomlSetting::Ignored) continue;
+        if (setting == TomlSetting::Container) return invalid();
         key = field;
         if (result.contains(key)) return invalid();
         if (value.contains("\"\"\"") || value.contains("'''")) return invalid();
-        if (key == "include.files") {
+        if (setting == TomlSetting::Files) {
             QStringList files;
             if (!value.startsWith('[') || !value.endsWith(']')) return invalid();
             const QRegularExpression quoted(R"toml("((?:\\.|[^"\\])*)"|'([^']*)')toml");
@@ -454,8 +525,10 @@ Toml tomlFields(const QString &contents)
                 inner = inner.mid(1).trimmed();
             }
             result[key] = files;
-        } else if (value == "true" || value == "false") result[key] = value == "true";
-        else if (value.startsWith('"') || value.startsWith('\'')) {
+        } else if (setting == TomlSetting::Boolean) {
+            if (value != "true" && value != "false") return invalid();
+            result[key] = value == "true";
+        } else if (setting == TomlSetting::String) {
             const auto string = tomlString(value);
             if (string.isNull()) return invalid();
             result[key] = string;
@@ -464,7 +537,7 @@ Toml tomlFields(const QString &contents)
             bool ok = false;
             const auto number = value.toDouble(&ok);
             if (ok && std::isfinite(number)) result[key] = number;
-            else if (key.startsWith("idle") || key.startsWith("include")) return invalid();
+            else return invalid();
         }
         key.clear();
     }
@@ -476,7 +549,7 @@ void overlayToml(Toml &base, const Toml &overlay)
 {
     for (auto it = overlay.begin(); it != overlay.end(); ++it) {
         for (auto old = base.begin(); old != base.end();) {
-            if (old.key().startsWith(it.key() + '.')) old = base.erase(old);
+            if (old.key().size() > it.key().size() && old.key().mid(0, it.key().size()) == it.key()) old = base.erase(old);
             else ++old;
         }
         base[it.key()] = *it;
@@ -488,7 +561,7 @@ Toml loadToml(const QString &path, const QProcessEnvironment &env, ReadBudget &b
     if (!text) return {};
     const auto fields = tomlFields(*text);
     Toml result;
-    for (const auto &entry : fields.value("include.files").toStringList()) {
+    for (const auto &entry : fields.value({"include", "files"}).toStringList()) {
         const auto included = expandPath(entry, env, QFileInfo(path).absolutePath());
         if (QFileInfo(included).isDir()) {
             for (const auto &file : matchingFiles(included, "*.toml"))
@@ -503,7 +576,7 @@ void loadTomlDirectory(Toml &result, const QString &path, const QProcessEnvironm
     const auto files = matchingFiles(path, "*.toml");
     QStringList selected;
     for (const auto &file : files) {
-        if (const auto text = readFile(path + '/' + file); text && tomlFields(QString::fromUtf8(*text)).value("include.autoload") == QVariant(false))
+        if (const auto text = readFile(path + '/' + file); text && tomlFields(QString::fromUtf8(*text)).value({"include", "autoload"}) == QVariant(false))
             selected.append(file);
     }
     for (const auto &file : selected.isEmpty() ? files : selected)
@@ -526,21 +599,21 @@ int noctalia(const IdleToolProcess &p, bool)
         if (const auto text = stateBudget.read(state + "/noctalia/settings.toml", 0))
             overlayToml(fields, tomlFields(*text)); // state layer never follows includes
     if (budget.failed || stateBudget.failed || fields.contains(invalidToml)) return 0;
-    QSet<QString> behaviors;
+    QSet<QStringList> behaviors;
     for (auto it = fields.begin(); it != fields.end(); ++it)
-        if (it.key().startsWith("idle.behavior.")) behaviors.insert(it.key().section('.', 0, -2));
+        if (it.key().size() == 4 && it.key()[0] == "idle" && it.key()[1] == "behavior") behaviors.insert(it.key().mid(0, 3));
     int result = 0;
     for (const auto &behavior : behaviors) {
-        const auto enabled = fields.value(behavior + ".enabled", true);
+        const auto enabled = fields.value(behavior + QStringList{"enabled"}, true);
         if (enabled.metaType().id() != QMetaType::Bool) return 0;
         if (!enabled.toBool()) continue;
-        const auto timeout = fields.value(behavior + ".timeout", 0.0);
-        const auto lockedTimeout = fields.value(behavior + ".locked_timeout", 0.0);
-        const auto actionValue = fields.value(behavior + ".action", "command");
+        const auto timeout = fields.value(behavior + QStringList{"timeout"}, 0.0);
+        const auto lockedTimeout = fields.value(behavior + QStringList{"locked_timeout"}, 0.0);
+        const auto actionValue = fields.value(behavior + QStringList{"action"}, "command");
         if (timeout.metaType().id() != QMetaType::Double || lockedTimeout.metaType().id() != QMetaType::Double
             || actionValue.metaType().id() != QMetaType::QString) return 0;
         const auto action = actionValue.toString();
-        if (action != "screen_off" && (action != "command" || !turnsMonitorsOff(fields.value(behavior + ".command").toString()))) continue;
+        if (action != "screen_off" && (action != "command" || !turnsMonitorsOff(fields.value(behavior + QStringList{"command"}).toString()))) continue;
         // Noctalia's locked timeout follows its own lock screen, not Aerial.
         result = earlier(result, secondsValue(timeout.toString()));
     }
@@ -638,7 +711,7 @@ int hypridle(const QString &contents)
         else if (listener && key == "timeout") timeout = secondsValue(value);
         else if (listener && key == "on-timeout") command = value;
     }
-    return result;
+    return listener ? 0 : result;
 }
 int shellIdle(const QJsonObject &settings)
 {

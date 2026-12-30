@@ -74,6 +74,12 @@ private slots:
         QCOMPARE(MonitorSleepParsing::hypridle("listener {\n timeout = 60\n on-timeout = $undefined\n}"), 0);
         QCOMPARE(MonitorSleepParsing::hypridle("listener {\n timeout = 60\n on-timeout = hyprctl dispatch dpms off\n"), 0);
     }
+    void hypridleUnclosedAfterMatch()
+    {
+        QCOMPARE(MonitorSleepParsing::hypridle(
+            "listener {\n timeout = 600\n on-timeout = hyprctl dispatch dpms off\n}\n"
+            "listener {\n timeout = 900\n on-timeout = true\n"), 0);
+    }
     void malformedSwayidleFile_data()
     {
         QTest::addColumn<QString>("contents");
@@ -160,6 +166,27 @@ private slots:
         QVERIFY(!findSystemMonitorSleep({p}, false)); // no matching default config
         write(dir.path() + "/config/swayidle/config", "timeout 600 'niri msg action power-off-monitors'\n");
         found = findSystemMonitorSleep({p}, false); QVERIFY(found); QCOMPARE(found->seconds, 600);
+    }
+    void processEmptyOperands_data()
+    {
+        QTest::addColumn<QByteArray>("operands");
+        QTest::addColumn<QStringList>("expected");
+        QTest::newRow("interior") << QByteArray("-C\0\0timeout\0" "600\0true\0", 21)
+            << QStringList{"-C", "", "timeout", "600", "true"};
+        QTest::newRow("final-empty") << QByteArray("-C\0\0", 4) << QStringList{"-C", ""};
+        QTest::newRow("unterminated-final") << QByteArray("-C\0", 3) + "config" << QStringList{"-C", "config"};
+    }
+    void processEmptyOperands()
+    {
+        QFETCH(QByteArray, operands); QFETCH(QStringList, expected);
+        QTemporaryDir dir;
+        QProcessEnvironment scanner;
+        scanner.insert("XDG_RUNTIME_DIR", "/run/user/fixture");
+        write(dir.filePath("10/cmdline"), QByteArray("/usr/bin/swayidle") + '\0' + operands);
+        write(dir.filePath("10/environ"), QByteArray("XDG_RUNTIME_DIR=/run/user/fixture") + '\0');
+        const auto found = runningIdleTools(dir.path(), getuid(), scanner);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().arguments, expected);
     }
     void processSocketPaths_data()
     {
@@ -418,6 +445,20 @@ private slots:
         QTest::newRow("array-tables") << QByteArray("[[shell.session.actions]]\naction = 'lock'\n[[shell.session.actions]]\naction = 'logout'\n");
         QTest::newRow("multiline-literal") << QByteArray("[shell]\ncommand = '''\n[not.a.table]\n{{ unbalanced # and \"quotes\"\n'''\n");
         QTest::newRow("multiline-basic") << QByteArray("[shell]\ncommand = \"\"\"\n[not.a.table]\n{{ unbalanced # and \\\"quotes\\\"\n\"\"\"\n");
+        QTest::newRow("behavior-order") << QByteArray("[idle]\nbehavior_order = [\n 'screen-off',\n 'lock',\n]\n");
+        QTest::newRow("idle-inline") << QByteArray("[idle]\nfuture = { flags = [true, false] }\n");
+        QTest::newRow("include-inline") << QByteArray("[include]\nfuture = { paths = ['a', 'b'] }\n");
+        QTest::newRow("behavior-array") << QByteArray("[idle.behavior.other]\nfuture = [1, 2]\n");
+        QTest::newRow("idle-array-tables") << QByteArray("[[idle.future]]\nvalue = [1, 2]\n[[idle.future]]\nvalue = [3]\n");
+        QTest::newRow("include-array-tables") << QByteArray("[[include.future]]\nvalue = { path = 'a' }\n");
+        QTest::newRow("behavior-array-tables") << QByteArray("[[idle.behavior.screen-off.future]]\nvalue = [1, 2]\n");
+        QTest::newRow("idle-multiline") << QByteArray("[idle]\nfuture = '''\nnot a setting [\n'''\n");
+        QTest::newRow("include-multiline") << QByteArray("[include]\nfuture = \"\"\"\nnot a setting {\n\"\"\"\n");
+        QTest::newRow("prefixes") << QByteArray("idle_future = [1]\ninclude_future = { flag = true }\n");
+        QTest::newRow("quoted-monitor-table") << QByteArray("[bar.main.monitor.\"Dell Inc. = # ] U2720Q\"]\nstart = ['clock']\n");
+        QTest::newRow("quoted-key") << QByteArray("\"a.b = # ] key with spaces\" = { flags = [true] }\n");
+        QTest::newRow("quoted-table-and-key") << QByteArray("[plugin_settings.'a.b = # ] plugin']\n'a.b = # ] key with spaces' = [1, 2]\n");
+        QTest::newRow("quoted-root-is-not-a-path") << QByteArray("\"idle.behavior.screen-off\" = { enabled = false }\n");
     }
     void noctaliaUnrelatedValues()
     {
@@ -442,6 +483,67 @@ private slots:
         write(dir.filePath("config/noctalia/config.toml"), file.readAll());
         const auto found = findSystemMonitorSleep({p}, false);
         QVERIFY(found); QCOMPARE(found->seconds, 660);
+    }
+    void noctaliaReleasedSettings()
+    {
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        // Unmodified settings.toml written by Noctalia v5.8.0's config-set IPC.
+        const auto fixture = QFINDTESTDATA("fixtures/noctalia-5.8.0-settings.toml");
+        QVERIFY(!fixture.isEmpty());
+        QFile file(fixture);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        write(dir.filePath("state/noctalia/settings.toml"), file.readAll());
+        const auto found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->tool, "Noctalia"); QCOMPARE(found->seconds, 600);
+    }
+    void noctaliaReadFieldsRejectUnsupported_data()
+    {
+        QTest::addColumn<QByteArray>("overlay");
+        QTest::newRow("idle-inline") << QByteArray("idle = { behavior = {} }\n");
+        QTest::newRow("behavior-inline") << QByteArray("[idle]\nbehavior = {}\n");
+        QTest::newRow("named-behavior-inline") << QByteArray("[idle.behavior]\nscreen-off = { enabled = false }\n");
+        QTest::newRow("include-inline") << QByteArray("include = { files = [] }\n");
+        QTest::newRow("idle-array-tables") << QByteArray("[[idle]]\nfuture = true\n");
+        QTest::newRow("behavior-array-tables") << QByteArray("[[idle.behavior]]\nfuture = true\n");
+        QTest::newRow("named-behavior-array-tables") << QByteArray("[[idle.behavior.screen-off]]\nfuture = true\n");
+        QTest::newRow("include-array-tables") << QByteArray("[[include]]\nfuture = true\n");
+        QTest::newRow("enabled-array") << QByteArray("[idle.behavior.screen-off]\nenabled = [true]\n");
+        QTest::newRow("timeout-inline") << QByteArray("[idle.behavior.screen-off]\ntimeout = { seconds = 60 }\n");
+        QTest::newRow("locked-timeout-string") << QByteArray("[idle.behavior.screen-off]\nlocked_timeout = '60'\n");
+        QTest::newRow("action-array") << QByteArray("[idle.behavior.screen-off]\naction = ['screen_off']\n");
+        QTest::newRow("command-number") << QByteArray("[idle.behavior.screen-off]\ncommand = 42\n");
+        QTest::newRow("autoload-string") << QByteArray("[include]\nautoload = 'false'\n");
+        QTest::newRow("files-inline") << QByteArray("[include]\nfiles = { path = 'base.toml' }\n");
+    }
+    void noctaliaReadFieldsRejectUnsupported()
+    {
+        QFETCH(QByteArray, overlay);
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        write(dir.filePath("config/noctalia/config.toml"),
+            "[idle.behavior.screen-off]\ntimeout = 600\naction = 'screen_off'\n");
+        write(dir.filePath("state/noctalia/settings.toml"), overlay);
+        QVERIFY(!findSystemMonitorSleep({p}, false));
+    }
+    void noctaliaQuotedBehaviorNames_data()
+    {
+        QTest::addColumn<QByteArray>("contents");
+        QTest::newRow("table") << QByteArray("[idle.behavior.\"screen.off = # ] name\"]\ntimeout = 600\naction = 'screen_off'\n");
+        QTest::newRow("dotted-keys") << QByteArray("idle.behavior.'screen.off = # ] name'.timeout = 600\nidle.behavior.'screen.off = # ] name'.action = 'screen_off'\n");
+        QTest::newRow("unicode-escape") << QByteArray("[idle.behavior.\"screen\\U0001F4FA.off\"]\ntimeout = 600\naction = 'screen_off'\n");
+        QTest::newRow("escaped-quote") << QByteArray("[idle.behavior.\"screen.\\\"off\\\\name\"]\ntimeout = 600\naction = 'screen_off'\n");
+    }
+    void noctaliaQuotedBehaviorNames()
+    {
+        QFETCH(QByteArray, contents);
+        QTemporaryDir dir;
+        auto p = process("noctalia", dir.path());
+        write(dir.filePath("config/noctalia/config.toml"), contents);
+        // A different, nested path must not override a literal dotted name.
+        write(dir.filePath("state/noctalia/settings.toml"), "[idle.behavior.screen.off]\nenabled = false\n");
+        const auto found = findSystemMonitorSleep({p}, false);
+        QVERIFY(found); QCOMPARE(found->seconds, 600);
     }
     void dankVersionsAndPrecedence_data()
     {

@@ -47,6 +47,7 @@ QList<IdleToolProcess> runningIdleTools(const QString &procRoot, uint uid, const
         const auto cmdline = processFile(entry.filePath() + "/cmdline");
         if (!cmdline || cmdline->isEmpty()) continue;
         auto raw = cmdline->split('\0');
+        if (cmdline->endsWith('\0')) raw.removeLast();
         const auto name = QFileInfo(QString::fromUtf8(raw.takeFirst())).fileName();
         if (!names.contains(name)) continue;
         const auto environ = processFile(entry.filePath() + "/environ");
@@ -62,7 +63,7 @@ QList<IdleToolProcess> runningIdleTools(const QString &procRoot, uint uid, const
         // those observations, but compare every pair of known socket paths.
         if (!socket.isEmpty() && !scannerSocket.isEmpty() && socket != scannerSocket) continue;
         QStringList arguments;
-        for (const auto &arg : raw) if (!arg.isEmpty()) arguments.append(QString::fromUtf8(arg));
+        for (const auto &arg : raw) arguments.append(QString::fromUtf8(arg));
         result.append({name, arguments, env});
     }
     return result;
