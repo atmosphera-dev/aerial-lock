@@ -55,15 +55,6 @@ DisplayRequestOutcome commandOutcome(SleepTarget::Kind kind, bool started, bool 
 }
 }
 
-SleepTarget selectSleepTarget(const QProcessEnvironment &env) {
-    const auto niri = env.value(QStringLiteral("NIRI_SOCKET"));
-    if (!niri.isEmpty()) return {SleepTarget::Niri, niri};
-    if (!env.value(QStringLiteral("HYPRLAND_INSTANCE_SIGNATURE")).isEmpty())
-        return {SleepTarget::Hyprland, {}};
-    if (!env.value(QStringLiteral("SWAYSOCK")).isEmpty()) return {SleepTarget::Sway, {}};
-    return {SleepTarget::None, {}};
-}
-
 DisplayRequestOutcome classifyDisplayRequest(bool sent, bool answered, bool accepted) {
     if (!sent)
         return DisplayRequestOutcome::Refused;
@@ -145,6 +136,7 @@ void DisplaySleep::releaseSleep() {
     commands.clear();
     waking = false;
     wakePending = false;
+    niriWakeRequired = false;
     // Clear ownership before notifications: duplicate/reentrant release paths
     // must not send another wake. Arming alone has no native request to undo.
     setAsleep(false);
@@ -187,8 +179,12 @@ void DisplaySleep::beginWake() {
     const auto target = selectSleepTarget(QProcessEnvironment::systemEnvironment());
     switch (target.kind) {
     case SleepTarget::Niri:
-        // niri has already woken on this input; no IPC action is needed.
-        completeRequest();
+        // Input after an accepted sleep wakes niri itself. Input queued before
+        // "off" completed, or an unknown result, needs an explicit reversal.
+        if (niriWakeRequired)
+            startSocket(target.socketPath);
+        else
+            completeRequest();
         break;
     case SleepTarget::Hyprland:
     case SleepTarget::Sway:
@@ -205,6 +201,12 @@ void DisplaySleep::completeRequest(DisplayRequestOutcome outcome, const char *er
     // next action synchronously from asleepChanged.
     const bool wasWaking = std::exchange(waking, false);
     const bool queued = std::exchange(wakePending, false);
+    // Publish the wake requirement before asleepChanged: a consumer can request
+    // wake reentrantly from that notification.
+    if (!wasWaking)
+        niriWakeRequired = queued || outcome == DisplayRequestOutcome::Unknown;
+    else if (outcome == DisplayRequestOutcome::Accepted)
+        niriWakeRequired = false;
     if (error)
         reportFailure(error);
     if (outcome == DisplayRequestOutcome::Accepted)
@@ -223,9 +225,10 @@ void DisplaySleep::startSocket(const QString &path) {
     requestSent = false;
     socket = new QLocalSocket(this);
     connect(socket, &QLocalSocket::connected, this, [this] {
-        const auto written = socket->write(niriRequest, sizeof(niriRequest) - 1);
+        const QByteArray request = waking ? "{\"Action\":{\"PowerOnMonitors\":{}}}\n" : niriRequest;
+        const auto written = socket->write(request);
         requestSent = written > 0;
-        if (written != sizeof(niriRequest) - 1)
+        if (written != request.size())
             finishSocket("cannot send niri request");
     });
     connect(socket, &QLocalSocket::readyRead, this, [this] {

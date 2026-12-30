@@ -29,6 +29,7 @@ C.ApplicationWindow {
     minimumWidth: 640; minimumHeight: 480
     title: "Aerial"
     color: VF.Viewfinder.bg
+    onActiveChanged: if (active) root.controller.refreshMonitorSleep()
     onClosing: close => {
         close.accepted = root.controller.requestWindowClose()
         if (close.accepted) root.closeAccepted()

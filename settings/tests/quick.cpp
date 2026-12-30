@@ -38,8 +38,14 @@ public:
     QAbstractItemModel *referenceSources() { return &referenceRows; }
     QString fixtureDirectory() const { return fixture.root.path(); }
     int previewDpr() const { return qEnvironmentVariableIntValue("AERIAL_PREVIEW_DPR"); }
-    QuickHarness(Aerial::Settings::Test::Fixture &fixture, InterActive::Appearance &appearanceState)
-        : SettingsController(*fixture.service), fixture(fixture), appearanceState(appearanceState)
+    const bool realMonitorSleep = qEnvironmentVariableIsSet("AERIAL_MONITOR_REAL");
+    const QProcessEnvironment monitorEnvironment = QProcessEnvironment::systemEnvironment();
+    std::shared_ptr<std::optional<Aerial::SystemMonitorSleep>> monitorAnswer;
+    QProcess idleTool;
+    QuickHarness(Aerial::Settings::Test::Fixture &fixture, InterActive::Appearance &appearanceState,
+        std::shared_ptr<std::optional<Aerial::SystemMonitorSleep>> answer = std::make_shared<std::optional<Aerial::SystemMonitorSleep>>())
+        : SettingsController(*fixture.service, nullptr, qEnvironmentVariableIsSet("AERIAL_MONITOR_REAL") ? MonitorSleepRead()
+            : MonitorSleepRead([answer](bool) { return *answer; })), fixture(fixture), appearanceState(appearanceState), monitorAnswer(std::move(answer))
     {
         // QuickTest supplies the view instead of WindowController.
         colorSession()->attachView();
@@ -55,7 +61,55 @@ public:
         for (int i = 0; i < rows.size(); ++i) { auto entry = rows[i].toMap(); entry["canMoveUp"] = i > 0; entry["canMoveDown"] = i + 1 < rows.size(); rows[i] = entry; }
         referenceRows.synchronize(rows);
     }
-    ~QuickHarness() override { colorSession()->detachView(); }
+    ~QuickHarness() override { stopMonitorTool(); restoreMonitorEnvironment(); colorSession()->detachView(); }
+    Q_INVOKABLE bool usesRealMonitorSleep() const { return realMonitorSleep; }
+    void restoreMonitorEnvironment()
+    {
+        for (const auto *key : {"NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"})
+            if (monitorEnvironment.contains(key)) qputenv(key, monitorEnvironment.value(key).toUtf8()); else qunsetenv(key);
+    }
+    Q_INVOKABLE bool monitorSleepFixture(const QString &tool, int seconds, bool supported)
+    {
+        if (realMonitorSleep || monitorSleep().value("checking").toBool()) return false;
+        *monitorAnswer = tool.isEmpty() ? std::nullopt : std::optional(Aerial::SystemMonitorSleep{tool, seconds});
+        restoreMonitorEnvironment();
+        if (supported) {
+            if (qEnvironmentVariableIsEmpty("NIRI_SOCKET")) qputenv("NIRI_SOCKET", "/test-monitor-support");
+        }
+        else { qunsetenv("NIRI_SOCKET"); qunsetenv("HYPRLAND_INSTANCE_SIGNATURE"); qunsetenv("SWAYSOCK"); }
+        refreshMonitorSleep();
+        return true;
+    }
+    Q_INVOKABLE void resetMonitorSleepFixture()
+    {
+        if (!realMonitorSleep && !monitorSleep().value("checking").toBool()) {
+            monitorAnswer->reset();
+            restoreMonitorEnvironment();
+            refreshMonitorSleep();
+        }
+    }
+    Q_INVOKABLE bool startMonitorTool(const QString &tool, bool monitors)
+    {
+        if (!realMonitorSleep || (tool != "swayidle" && tool != "hypridle") || !stopMonitorTool()) return false;
+        idleTool.setProcessEnvironment(monitorEnvironment);
+        if (tool == "swayidle") idleTool.start(tool, {"-w", "timeout", "600", monitors ? "niri msg action power-off-monitors" : "true"});
+        else {
+            const auto path = fixture.root.filePath("hypridle.conf");
+            QSaveFile file(path);
+            const auto contents = QByteArray("listener {\n timeout = 600\n on-timeout = ")
+                + (monitors ? "hyprctl dispatch dpms off" : "true") + "\n}\n";
+            if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit()) return false;
+            idleTool.start(tool, {"-c", path});
+        }
+        return idleTool.waitForStarted(5000);
+    }
+    Q_INVOKABLE bool monitorToolRunning() const { return idleTool.state() == QProcess::Running; }
+    Q_INVOKABLE bool stopMonitorTool()
+    {
+        if (idleTool.state() == QProcess::NotRunning) return true;
+        idleTool.terminate();
+        return idleTool.waitForFinished(5000);
+    }
     Q_INVOKABLE bool requestWindowClose()
     {
         emit windowCloseRequested();
@@ -93,6 +147,11 @@ public:
     {
         const auto *interface = QAccessible::queryAccessibleInterface(object);
         return interface ? interface->text(QAccessible::Name) : QString();
+    }
+    Q_INVOKABLE QString accessibleDescription(QObject *object)
+    {
+        const auto *interface = QAccessible::queryAccessibleInterface(object);
+        return interface ? interface->text(QAccessible::Description) : QString();
     }
     // The entry point of the accessibility bridge. The caller asserts the outcome.
     Q_INVOKABLE bool accessibleStep(QObject *object, bool up)
@@ -338,6 +397,15 @@ public:
         QFile report(directory + '/' + name + ".json");
         if (!report.open(QIODevice::WriteOnly) || report.write(QJsonDocument(geometry).toJson()) < 0) return false;
         return item->window()->grabWindow().save(directory + '/' + name + ".png");
+    }
+    Q_INVOKABLE bool frameContainsSurface(QObject *object)
+    {
+        const auto *item = qobject_cast<QQuickItem *>(object);
+        if (!item || !item->window()) return false;
+        const auto image = item->window()->grabWindow();
+        const auto dpr = image.devicePixelRatio();
+        const auto origin = item->mapToScene({0, 0});
+        return !image.isNull() && image.rect().contains(QRectF(origin * dpr, item->size() * dpr).toAlignedRect());
     }
     Q_INVOKABLE QString edgeViolation(QObject *object, int sidebarWidth, int edge)
     {

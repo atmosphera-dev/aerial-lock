@@ -96,6 +96,7 @@ INPUT_OBJS += $(OBJDIR)/format-settings.o $(OBJDIR)/formats.o
 INPUT_OBJS += $(OBJDIR)/appearance-portal.o $(OBJDIR)/desktop-appearance.o $(OBJDIR)/moc-appearance-portal.o $(OBJDIR)/moc-desktop-appearance.o
 INPUT_OBJS += $(OBJDIR)/output-power.o $(OBJDIR)/moc-output-power.o $(OBJDIR)/playable-videos.o
 INPUT_OBJS += $(OBJDIR)/display-sleep.o $(OBJDIR)/moc-display-sleep.o
+INPUT_OBJS += $(OBJDIR)/system-monitor-sleep-reader.o $(OBJDIR)/moc-system-monitor-sleep-reader.o $(OBJDIR)/system-monitor-sleep.o $(OBJDIR)/idle-tool-config.o
 INPUT_OBJS += $(OBJDIR)/segment-still.o $(OBJDIR)/moc-segment-still.o $(OBJDIR)/local-probe.o
 GUARD_PLUGIN := native/qt-plugins/generic/libAerialLockConnectionGuard.so
 INPUT_PLUGIN := native/qt-plugins/generic/libAerialLockSurfaceInput.so
@@ -273,7 +274,7 @@ $(filter %output-power.o,$(INPUT_OBJS)):
 $(OBJDIR)/moc-display-sleep.cpp: native/display-sleep.h | $(OBJDIR)
 	/usr/lib/qt6/moc $$(pkg-config --cflags Qt6Core) $< -o $@
 
-$(OBJDIR)/display-sleep.o: native/display-sleep.cpp native/display-sleep.h $(OBJDIR)/native-config
+$(OBJDIR)/display-sleep.o: native/display-sleep.cpp native/display-sleep.h common/sleep-target.h $(OBJDIR)/native-config
 $(OBJDIR)/moc-display-sleep.o: $(OBJDIR)/moc-display-sleep.cpp $(OBJDIR)/native-config
 $(filter %display-sleep.o,$(INPUT_OBJS)):
 	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $(filter %.cpp,$^) $$(pkg-config --cflags Qt6Network) -o $@
@@ -312,6 +313,21 @@ emergency/aerial-lock-emergency: $(EMERGENCY_OBJS)
 $(INPUT_PLUGIN): $(INPUT_OBJS)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(QT_PIC_FLAGS) -shared -o $@ $(INPUT_OBJS) $$(pkg-config --libs Qt6Quick Qt6DBus Qt6Network Qt6Concurrent) -ldl
+
+$(OBJDIR)/system-monitor-sleep-reader.o: native/system-monitor-sleep-reader.cpp native/system-monitor-sleep-reader.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/moc-system-monitor-sleep-reader.cpp: native/system-monitor-sleep-reader.h | $(OBJDIR)
+	/usr/lib/qt6/moc $< -o $@
+
+$(OBJDIR)/moc-system-monitor-sleep-reader.o: $(OBJDIR)/moc-system-monitor-sleep-reader.cpp
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/system-monitor-sleep.o: common/system-monitor-sleep.cpp common/system-monitor-sleep.h common/idle-tool-config.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
+
+$(OBJDIR)/idle-tool-config.o: common/idle-tool-config.cpp common/idle-tool-config.h common/system-monitor-sleep.h
+	$(CXX) -std=c++17 $(CPPFLAGS) $(CXXFLAGS) $(QT_PIC_FLAGS) -c $< $$(pkg-config --cflags Qt6Core) -o $@
 
 idle/ext-idle-notify-v1-client.h: $(IDLE_NOTIFY_XML)
 	wayland-scanner client-header $< $@

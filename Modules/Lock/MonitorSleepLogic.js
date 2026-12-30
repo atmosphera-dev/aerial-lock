@@ -25,3 +25,14 @@ function wakeForInput({asleep, pending}) {
 function wakeForResume({asleep, pending, wasIdle, isIdle}) {
     return wakeForInput({asleep, pending}) && wasIdle && !isIdle
 }
+
+function timerReady({secure, sleepEnabled, timerIdle, allowed, asleep, pending, arming}) {
+    return secure && sleepEnabled && timerIdle && allowed
+        && !asleep && !pending && !arming
+}
+
+function acceptTimerScan({secure, sleepEnabled, timerIdle, allowed, asleep, pending, arming, scanGeneration, idleGeneration, scanOnBattery, onBattery}) {
+    return scanGeneration === idleGeneration
+        && scanOnBattery === onBattery
+        && timerReady({secure, sleepEnabled, timerIdle, allowed, asleep, pending, arming})
+}

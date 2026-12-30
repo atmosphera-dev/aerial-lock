@@ -54,6 +54,11 @@ TestCase {
         verify(waitForPolish(test.Window.window));
     }
     function cleanupTestCase() { Harness.releaseSurface(surface); }
+    function cleanup() {
+        tryVerify(() => !Harness.monitorSleep.checking);
+        Harness.resetMonitorSleepFixture();
+        tryVerify(() => !Harness.monitorSleep.checking);
+    }
     function edit(key, value) {
         const descriptor = key === "acquisition.automatic.enabled" ? "automatic" : key;
         // Equality to a default does not prove the external override arrived.
@@ -381,6 +386,155 @@ TestCase {
         click(lock, decrease); saved(key, 5340);
         compare(timeout.value, "89 min");
         edit(key, 360);
+    }
+
+    function monitorRow() {
+        page = SettingsController.LockPage;
+        const row = named(lock, "monitorSleepRow");
+        reveal(lock, row);
+        return row;
+    }
+    function refreshMonitor() {
+        tryVerify(() => !Harness.monitorSleep.checking);
+        Harness.refreshMonitorSleep();
+        tryVerify(() => !Harness.monitorSleep.checking);
+    }
+    function monitorFrame(name) {
+        const control = named(lock, "monitorSleepEnabled");
+        const track = named(control, "switchTrack"), knob = named(control, "switchKnob");
+        mouseMove(surface, rail.width + 8, 8);
+        tryVerify(() => Math.abs(knob.x - (control.visualPosition * (track.width - knob.width - 8) + 4)) < 0.05);
+        // Niri's initial tiled configure can arrive after the floating request.
+        // Wait on the rendered geometry, not just QWindow's requested size.
+        tryVerify(() => {
+            if (!Harness.frameContainsSurface(surface)) {
+                verify(Harness.resizeSurface(surface, 920, 760));
+                return false;
+            }
+            return true;
+        });
+        frame(name, lock);
+    }
+    function test_monitorSleepControls() {
+        if (Harness.usesRealMonitorSleep()) return;
+        tryVerify(() => !Harness.monitorSleep.checking);
+        verify(Harness.monitorSleepFixture("", 0, true));
+        tryVerify(() => !Harness.monitorSleep.checking && Harness.monitorSleep.available);
+        const row = monitorRow(), control = named(row, "monitorSleepEnabled"), stepper = named(row, "monitorSleepTimeout");
+        const enabled = "lockScreen.monitorSleep.enabled", seconds = "lockScreen.monitorSleep.seconds";
+        edit(enabled, false); edit(seconds, 600);
+        compare(row.title, "Turn off monitors while locked");
+        compare(row.detail, "Aerial plays this long, then the monitors sleep");
+        compare(control.checked, false);
+        click(lock, control); saved(enabled, true);
+        control.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space); saved(enabled, false);
+        keyClick(Qt.Key_Space); saved(enabled, true);
+        edit(seconds, 90);
+        const decrease = descendant(stepper, c => c.glyph === "minus");
+        click(lock, decrease); saved(seconds, 60);
+        verify(!decrease.enabled);
+        verify(Harness.monitorSleepFixture("hypridle", 90, true));
+        tryVerify(() => !Harness.monitorSleep.checking && !row.enabled);
+        compare(row.detail, "hypridle already turns them off after 1 min 30 s");
+        compare(row.opacity, 1);
+        compare(row.contentOpacity, 0.5);
+        compare(row.keepDetailReadable, true);
+        compare(row.Accessible.description, row.detail);
+        compare(control.Accessible.description, row.detail);
+        compare(Harness.accessibleDescription(control), row.detail);
+        compare(control.checked, false);
+        verify(!control.enabled && !stepper.enabled);
+        click(lock, control);
+        control.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Space);
+        decrease.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Return);
+        saved(enabled, true); saved(seconds, 60);
+        verify(Harness.monitorSleepFixture("", 0, false));
+        tryVerify(() => !Harness.monitorSleep.checking);
+        compare(row.detail, "Aerial can't turn off monitors on this compositor");
+        verify(!row.enabled && !control.checked);
+        verify(Harness.monitorSleepFixture("", 0, true));
+        tryVerify(() => !Harness.monitorSleep.checking && row.enabled);
+        tryCompare(control, "checked", true);
+        saved(enabled, true);
+    }
+    function test_realMonitorSleepTools() {
+        if (!Harness.usesRealMonitorSleep() || !Harness.monitorSleep.supported) return;
+        const row = monitorRow(), control = named(row, "monitorSleepEnabled");
+        edit("lockScreen.monitorSleep.enabled", true);
+        for (const tool of ["swayidle", "hypridle"]) {
+            verify(Harness.startMonitorTool(tool, true));
+            tryVerify(() => Harness.monitorToolRunning());
+            page = SettingsController.DownloadsPage;
+            page = SettingsController.LockPage;
+            tryVerify(() => Harness.monitorSleep.tool === tool && !Harness.monitorSleep.available);
+            compare(row.detail, tool + " already turns them off after 10 min");
+            verify(!row.enabled && !control.checked);
+            compare(Harness.saved("lockScreen.monitorSleep.enabled"), true);
+            for (const dark of [false, true]) {
+                verify(Harness.appearance(dark));
+                monitorFrame("monitor-" + tool + "-blocked-" + (dark ? "dark" : "light"));
+            }
+            verify(Harness.monitorToolRunning());
+            verify(Harness.stopMonitorTool());
+            refreshMonitor();
+            verify(row.enabled && control.checked);
+            verify(!Harness.monitorToolRunning());
+            verify(Harness.startMonitorTool(tool, false));
+            tryVerify(() => Harness.monitorToolRunning());
+            refreshMonitor();
+            verify(row.enabled && control.checked);
+            verify(Harness.monitorToolRunning());
+            verify(Harness.stopMonitorTool());
+            refreshMonitor();
+            verify(row.enabled && control.checked);
+        }
+    }
+    function test_monitorSleepSaveErrors_data() {
+        return [
+            { tag: "enabled", key: "lockScreen.monitorSleep.enabled", invalid: "invalid", valid: true },
+            { tag: "seconds", key: "lockScreen.monitorSleep.seconds", invalid: -1, valid: 600 }
+        ];
+    }
+    function test_monitorSleepSaveErrors(data) {
+        if (Harness.usesRealMonitorSleep()) return;
+        tryVerify(() => !Harness.monitorSleep.checking);
+        verify(Harness.monitorSleepFixture("", 0, true));
+        tryVerify(() => !Harness.monitorSleep.checking && Harness.monitorSleep.available);
+        const row = monitorRow();
+        Harness.edit(data.key, data.invalid);
+        tryVerify(() => !Harness.controls[data.key].pending && Harness.controls[data.key].error.length > 0);
+        compare(row.error, Harness.controls[data.key].error);
+        const message = descendant(row, c => c.text === row.error);
+        verify(message && message.visible);
+        Harness.edit(data.key, data.valid);
+        saved(data.key, data.valid);
+        tryCompare(row, "error", "");
+    }
+    function test_monitorSleepFrames() {
+        if (!Harness.usesRealMonitorSleep() || !Harness.monitorSleep.supported || !Harness.nativeRendering(surface)) return;
+        const row = monitorRow(), control = named(row, "monitorSleepEnabled");
+        refreshMonitor(); verify(row.enabled);
+        for (const dark of [false, true]) {
+            verify(Harness.appearance(dark));
+            const suffix = dark ? "dark" : "light";
+            edit("lockScreen.monitorSleep.enabled", false);
+            monitorFrame("monitor-off-" + suffix);
+            click(lock, control); saved("lockScreen.monitorSleep.enabled", true);
+            monitorFrame("monitor-on-" + suffix);
+        }
+    }
+    function test_unsupportedMonitorFrames() {
+        if (!Harness.usesRealMonitorSleep() || !Harness.nativeRendering(surface) || Harness.monitorSleep.supported) return;
+        const row = monitorRow(), control = named(row, "monitorSleepEnabled");
+        edit("lockScreen.monitorSleep.enabled", true);
+        for (const dark of [false, true]) {
+            verify(Harness.appearance(dark));
+            verify(!row.enabled && !control.checked);
+            compare(row.detail, "Aerial can't turn off monitors on this compositor");
+            compare(Harness.saved("lockScreen.monitorSleep.enabled"), true);
+            monitorFrame("monitor-unsupported-" + (dark ? "dark" : "light"));
+        }
     }
 
     function test_opaqueColorReplacesTranslucentMatch() {

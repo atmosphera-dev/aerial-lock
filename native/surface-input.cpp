@@ -5,6 +5,7 @@
 #include "auth-context.h"
 #include "power-actions.h"
 #include "display-sleep.h"
+#include "system-monitor-sleep-reader.h"
 #include "output-power.h"
 #include "local-config.h"
 #include "../common/still-image-resolver.h"
@@ -49,6 +50,7 @@ public:
             qmlRegisterType<AuthContext>("AerialLock.Native", 1, 0, "AuthContext");
             qmlRegisterType<PowerActions>("AerialLock.Native", 1, 0, "PowerActions");
             qmlRegisterType<Aerial::DisplaySleep>("AerialLock.Native", 1, 0, "DisplaySleep");
+            qmlRegisterType<Aerial::SystemMonitorSleepReader>("AerialLock.Native", 1, 0, "SystemMonitorSleepReader");
             qmlRegisterType<Aerial::OutputPower>("AerialLock.Native", 1, 0, "OutputPower");
             qmlRegisterType<LocalConfig>("AerialLock.Native", 1, 0, "LocalConfig");
             qmlRegisterType<Aerial::StillImageResolver>("AerialLock.Native", 1, 0, "StillImageResolver");

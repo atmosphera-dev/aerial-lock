@@ -32,6 +32,8 @@ ViewPage {
     property real savedIdleSeconds: 300
     readonly property var idleTimeout: controls["idle.timeoutSeconds"] ?? ({})
     readonly property real idleSeconds: idleTimeout.value ?? 0
+    readonly property var monitorSleep: controller.monitorSleep
+    readonly property var monitorTimeout: controls["lockScreen.monitorSleep.seconds"] ?? ({})
     readonly property var catalogue: controller.themes.clockFonts
     readonly property var selectedFixture: preview(selectedTheme)
     readonly property var fontTiles: Fonts.fontTiles(catalogue)
@@ -162,6 +164,7 @@ ViewPage {
         wallClock.refresh()
         root.controller.refreshWallpaper()
         root.controller.refreshVideoInventory()
+        root.controller.refreshMonitorSleep()
     }
     onClockTimeChanged: updatePreviewTime()
     onLiveChanged: updatePreviewTime()
@@ -744,6 +747,33 @@ ViewPage {
                 checked: root.idleSeconds > 0
                 Accessible.name: "Lock when idle"
                 onToggled: root.controller.edit("idle.timeoutSeconds", checked ? root.savedIdleSeconds : 0)
+            }
+        }
+        VF.SettingRow {
+            objectName: "monitorSleepRow"
+            Layout.fillWidth: true
+            title: qsTr("Turn off monitors while locked")
+            glyph: "monitor"
+            error: root.controls["lockScreen.monitorSleep.enabled"]?.error || root.monitorTimeout.error || ""
+            detail: root.monitorSleep.available ? qsTr("Aerial plays this long, then the monitors sleep") : root.monitorSleep.reason
+            contentOpacity: root.monitorSleep.available ? 1 : 0.5
+            keepDetailReadable: true
+            enabled: root.monitorSleep.available
+            Accessible.name: title
+            Accessible.description: detail
+            VF.Stepper {
+                objectName: "monitorSleepTimeout"
+                value: root.idleDuration(root.monitorTimeout.value ?? 600)
+                canDecrement: root.monitorTimeout.canDecrease ?? false
+                canIncrement: root.monitorTimeout.canIncrease ?? false
+                onStepped: direction => root.controller.stepMonitorSleep(direction)
+            }
+            VF.Switch {
+                objectName: "monitorSleepEnabled"
+                checked: root.monitorSleep.available && (root.controls["lockScreen.monitorSleep.enabled"]?.on ?? false)
+                Accessible.name: qsTr("Turn off monitors while locked")
+                Accessible.description: root.monitorSleep.reason
+                onToggled: root.controller.edit("lockScreen.monitorSleep.enabled", checked)
             }
         }
         Repeater {

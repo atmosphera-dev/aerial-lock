@@ -23,6 +23,7 @@ Module {
         isCreatable: false
         Enum { name: "Page"; values: ["OverviewPage", "SourcesPage", "DownloadsPage", "LockPage", "ActivityPage", "AboutPage"] }
         Property { name: "controls"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "monitorSleep"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
         Property { name: "videoInventory"; type: "QVariantMap"; isReadonly: true }
         Property { name: "backgroundPower"; type: "QString"; isReadonly: true }
         Property { name: "panel"; type: "QString"; isReadonly: true }
@@ -72,6 +73,8 @@ Module {
         Method { name: "clockFontSample"; type: "QString"; Parameter { name: "at"; type: "QDateTime" } }
         Method { name: "setClockFont"; Parameter { name: "theme"; type: "QString" } Parameter { name: "family"; type: "QString" } }
         Method { name: "stepIdleTimeout"; Parameter { name: "direction"; type: "int" } }
+        Method { name: "stepMonitorSleep"; Parameter { name: "direction"; type: "int" } }
+        Method { name: "refreshMonitorSleep" }
         Method { name: "setStorageLimitGb"; type: "bool"; Parameter { name: "gb"; type: "QString" } }
         Method { name: "formatNumber"; type: "QString"; Parameter { name: "value"; type: "double" } }
         Method { name: "regions"; type: "QVariantList"; Parameter { name: "filter"; type: "QString" } }

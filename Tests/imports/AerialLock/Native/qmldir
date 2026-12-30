@@ -1,0 +1,3 @@
+module AerialLock.Native
+DisplaySleep 1.0 DisplaySleep.qml
+SystemMonitorSleepReader 1.0 SystemMonitorSleepReader.qml

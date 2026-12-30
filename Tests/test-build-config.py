@@ -263,6 +263,7 @@ def paths(fixture, runtime):
         "appearance-portal.o", "desktop-appearance.o", "moc-appearance-portal.o", "moc-desktop-appearance.o",
         "output-power.o", "moc-output-power.o",
         "display-sleep.o", "moc-display-sleep.o",
+        "system-monitor-sleep-reader.o", "moc-system-monitor-sleep-reader.o", "system-monitor-sleep.o", "idle-tool-config.o",
         "segment-still.o", "moc-segment-still.o",
         "still-image.o", "still-image-resolver.o", "moc-still-image-resolver.o", "playable-videos.o",
         "aerial-main.o", "aerial-service.o", "companion_adaptor.o", "policy-monitor.o",

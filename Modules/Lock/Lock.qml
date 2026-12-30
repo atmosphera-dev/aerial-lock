@@ -417,9 +417,16 @@ Scope {
         id: monitorSleep
         secure: root.locked && root.secure && !root.tearingDown
         powers: Object.values(root.surfacePower)
+        logger: root.logger
+        sleepEnabled: root.config.data.lockScreen?.monitorSleep?.enabled ?? false
+        sleepSeconds: root.config.data.lockScreen?.monitorSleep?.seconds ?? 600
+        allowed: root.displaySleepAllowed
+        onBattery: companion.power === "battery"
     }
+    readonly property bool displaySleepAllowed: lockContext.displaySleepAllowed
+        && !root.unlockInProgress && !lockContext.power.interactionActive
     function requestDisplaySleep() {
-        if (lockContext.displaySleepAllowed && !root.unlockInProgress && !lockContext.power.interactionActive)
+        if (root.displaySleepAllowed)
             monitorSleep.requestSleep()
     }
 

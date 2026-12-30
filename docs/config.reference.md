@@ -379,6 +379,8 @@ settings. A masked service cannot be activated; unmask before manual use.
 | `formats.clock` | `"system"` (default), `"12"` or `"24"`. Applies to the lock clock and settings time displays. |
 | `formats.sizes` | `"decimal"` (default, GB) or `"binary"` (GiB). Display only; byte limits do not change. |
 | `lockScreen.clockFonts` | Map from theme ID (filename without `.qml`) to a named font, e.g. `{"Enfield":"Inter"}`. The picker includes the bundled catalogue, Outfit and `System font`. A missing or empty entry follows that theme's default. |
+| `lockScreen.monitorSleep.enabled` | Turn off monitors while locked (default `false`). Settings keeps this value but shows it off and unavailable when a running idle tool already turns monitors off, or the compositor is unsupported. |
+| `lockScreen.monitorSleep.seconds` | Integer seconds, at least `60` (default `600`). Settings uses the same minute stepper as idle locking. |
 | `lockScreen.matchDesktopAppearance` | Prefer night and mixed videos in dark mode, or day and mixed videos in light mode (default `false`). |
 | `lockScreen.video.enabled` | Play video on the lock screen (default `true`). When disabled, the picture chain takes over without starting a player. |
 | `lockScreen.video.onBattery` | Allow lock screen video on battery (default `true`). When `false`, video is held on known battery power and can resume on AC. Unknown power does not suppress playback. |
@@ -388,6 +390,12 @@ settings. A masked service cannot be activated; unmask before manual use.
 | `lockScreen.details.caption.show` | Show timed captions when the catalogue provides them (default `true`). |
 | `lockScreen.details.name.position` / `lockScreen.details.caption.position` | Independently choose `"top-left"`, `"top-right"`, `"bottom-left"` (default), `"bottom-right"` or `"center"`. When they share an area, the name appears above the caption. Text wraps and leaves room for the theme's controls. |
 | `lockScreen.details.source` | Legacy option for custom themes that display the configured source name (default `false`). |
+
+The monitor timer starts when the lock is secure and restarts after input or
+waking. Aerial checks for running system monitor-sleep tools at each due idle
+period, off the GUI thread. If one is configured, it steps aside until the next
+input without changing the saved setting. A failed sleep is retried only after
+another idle period. These settings are read once per lock.
 
 Change formats under Overview > App > Formats and the font and video details under
 Lock screen. For example, `aerialctl config set formats.clock '"24"'` sets the

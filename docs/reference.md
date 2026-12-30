@@ -740,6 +740,17 @@ supervisor never performs takeover-and-unlock automatically.
 
 ## Video playback and hardware decoding
 
+In Settings > Lock screen, **Turn off monitors while locked** optionally sleeps
+the monitors after a secure lock has been untouched for the chosen period
+(off by default, 10 minutes when enabled, minimum 1 minute). It is independent
+of aerial-idle's timer for starting a lock. Key, click, touch and pointer input
+restart the period. niri, Hyprland and Sway are supported.
+
+At each due idle period the locker checks running system idle tools on a worker.
+If one already turns monitors off, Aerial steps aside until the next input;
+Settings explains the conflict and keeps the saved preference. A power
+confirmation postpones sleep until it closes if the lock is still idle.
+
 Aerial pauses video and accent sampling on each powered-off lock screen output
 when it can read a matching DRM connector in `/sys/class/drm`. It resumes the
 same video when the output wakes. While the monitor showing the password panel
